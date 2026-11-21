@@ -53,7 +53,7 @@ public class CreateClockCommand implements Command {
         String period = null;
         String clockName = null;
         for (int i = 1; i < objv.length; i++) {
-            if (objv[i].toString().startsWith("-")) {
+            if (!TclHashIdentifiedObject.isNonFlagObjectArg(interp, objv[i]) && objv[i].toString().startsWith("-")) {
                 switch (objv[i].toString()) {
                     case "-period":
                         period = objv[++i].toString();

@@ -47,7 +47,7 @@ public class ResizePBlockCommand implements Command {
         String pblockName = null;
         String toAdd = null;
         for (int i = 1; i < objv.length; i++) {
-            if (objv[i].toString().startsWith("-")) {
+            if (!TclHashIdentifiedObject.isNonFlagObjectArg(interp, objv[i]) && objv[i].toString().startsWith("-")) {
                 switch (objv[i].toString()) {
                     case "-quiet":
                     case "-verbose":

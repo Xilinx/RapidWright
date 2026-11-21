@@ -64,7 +64,7 @@ public class AddCellsToPblockCommand<T> implements Command {
                 ()->"Did not find pblock "+pblockName
         );
 
-        if (objv[2].toString().equals("-top")) {
+        if (!TclHashIdentifiedObject.isNonFlagObjectArg(interp, objv[2]) && objv[2].toString().equals("-top")) {
             pBlockConstraint.getCells().add("");
             return;
         }

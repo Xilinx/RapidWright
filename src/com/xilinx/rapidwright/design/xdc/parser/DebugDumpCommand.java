@@ -24,7 +24,6 @@ package com.xilinx.rapidwright.design.xdc.parser;
 
 import tcl.lang.Command;
 import tcl.lang.Interp;
-import tcl.lang.ReflectObject;
 import tcl.lang.TclException;
 import tcl.lang.TclList;
 import tcl.lang.TclObject;
@@ -57,9 +56,9 @@ public class DebugDumpCommand implements Command {
             } catch (TclException e) {
                 throw new RuntimeException(e);
             }
-        } else if (tclObject.getInternalRep() instanceof ReflectObject) {
+        } else if (TclHashIdentifiedObject.isWrappedObject(tclObject)) {
             try {
-                Object refl = ReflectObject.get(interp, tclObject);
+                Object refl = TclHashIdentifiedObject.unwrapObject(interp, tclObject);
                 System.out.println("reflect object "+tclObject+" "+refl);
             } catch (TclException e) {
                 throw new RuntimeException(e);

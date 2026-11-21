@@ -24,7 +24,6 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
 import java.util.Collections;
-import java.util.Comparator;
 import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -86,6 +85,14 @@ public class GetNetsCommand<T> implements Command {
         TclObject patternArg = null;
 
         for (int i = 1; i < argv.length; i++) {
+            if (TclHashIdentifiedObject.isNonFlagObjectArg(interp, argv[i])) {
+                if (patternArg != null) {
+                    interp.setResult(UnsupportedCmdResult.makeTclObj(interp, argv, cellLookup, true, true));
+                    return;
+                }
+                patternArg = argv[i];
+                continue;
+            }
             String item = argv[i].toString();
             switch (item) {
                 case "-hier":
@@ -246,14 +253,19 @@ public class GetNetsCommand<T> implements Command {
             expanded = matched;
         }
 
-        List<EDIFHierNet> result = new ArrayList<>();
-        for (EDIFHierNet n : expanded) {
-            if (filter == null || filter.test(prop -> getNetProperty(n, prop))) {
-                result.add(n);
+        List<EDIFHierNet> result;
+        if (filter == null) {
+            result = new ArrayList<>(expanded);
+        } else {
+            result = new ArrayList<>();
+            for (EDIFHierNet n : expanded) {
+                if (filter.test(prop -> getNetProperty(n, prop))) {
+                    result.add(n);
+                }
             }
         }
 
-        result.sort(Comparator.comparing(EDIFHierNet::getHierarchicalNetName));
+        XDCTools.sortByKey(result, EDIFHierNet::getHierarchicalNetName);
         TclObject list = TclList.newInstance();
         for (EDIFHierNet net : result) {
             TclList.append(interp, list, TclHashIdentifiedObject.createReflectObject(interp, EDIFHierNet.class, net));

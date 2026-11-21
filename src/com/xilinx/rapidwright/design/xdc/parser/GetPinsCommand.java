@@ -25,7 +25,6 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
 import java.util.Collections;
-import java.util.Comparator;
 import java.util.HashSet;
 import java.util.IdentityHashMap;
 import java.util.LinkedHashSet;
@@ -92,6 +91,14 @@ public class GetPinsCommand<T> implements Command {
         TclObject patternArg = null;
 
         for (int i = 1; i < argv.length; i++) {
+            if (TclHashIdentifiedObject.isNonFlagObjectArg(interp, argv[i])) {
+                if (patternArg != null) {
+                    interp.setResult(UnsupportedCmdResult.makeTclObj(interp, argv, cellLookup, false, false));
+                    return;
+                }
+                patternArg = argv[i];
+                continue;
+            }
             String item = argv[i].toString();
             switch (item) {
                 case "-hier":
@@ -205,7 +212,7 @@ public class GetPinsCommand<T> implements Command {
             }
         }
 
-        result.sort(Comparator.comparing(PinObject.Pin::getFullName));
+        XDCTools.sortByKey(result, PinObject.Pin::getFullName);
         TclObject list = TclList.newInstance();
         for (PinObject.Pin pin : result) {
             TclList.append(interp, list, TclHashIdentifiedObject.createReflectObject(interp, PinObject.Pin.class, pin));

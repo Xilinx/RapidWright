@@ -152,16 +152,18 @@ public abstract class EdifCellLookup<T> {
         return getHierCellInstsFromWildcardName(getRoot(), cellName);
     }
 
+    T getLiteralHierCellInst(T base, String cellName) {
+        String unescaped = FilterExpression.unescapeSdcLiteral(cellName);
+        if (base.equals(getRoot())) {
+            return getInstFromOriginalName(unescaped);
+        }
+        String baseName = getAbsoluteOriginalName(base);
+        return getInstFromOriginalName(baseName.isEmpty() ? unescaped : baseName + EDIFTools.EDIF_HIER_SEP + unescaped);
+    }
+
     public Stream<T> getHierCellInstsFromWildcardName(T base, String cellName) {
         if (!FilterExpression.hasUnescapedWildcard(cellName)) {
-            String unescaped = FilterExpression.unescapeSdcLiteral(cellName);
-            T res;
-            if (base.equals(getRoot())) {
-                res = getInstFromOriginalName(unescaped);
-            } else {
-                String baseName = getAbsoluteOriginalName(base);
-                res = getInstFromOriginalName(baseName.isEmpty() ? unescaped : baseName + EDIFTools.EDIF_HIER_SEP + unescaped);
-            }
+            T res = getLiteralHierCellInst(base, cellName);
             if (res == null) {
                 return Stream.empty();
             }
