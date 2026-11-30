@@ -30,6 +30,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.BiPredicate;
+import java.util.function.Consumer;
 import java.util.function.Predicate;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
@@ -37,6 +38,7 @@ import java.util.stream.IntStream;
 import java.util.stream.Stream;
 
 import com.xilinx.rapidwright.edif.EDIFHierCellInst;
+import com.xilinx.rapidwright.edif.EDIFNetlist;
 import com.xilinx.rapidwright.edif.EDIFTools;
 import org.apache.commons.io.FilenameUtils;
 import org.jetbrains.annotations.NotNull;
@@ -62,6 +64,64 @@ public abstract class EdifCellLookup<T> {
     private volatile List<T> allCells;
     /** {@link #getAllCellInsts()} reuses one list of all cells (see {@link #setCacheAllCellInsts(boolean)}). */
     private volatile boolean cacheAllCellInsts;
+    /** Current instance scope for relative queries; null means {@link #getRoot()}. */
+    private T currentInstance;
+    /** False when an unresolved {@code current_instance} left the scope unknown. */
+    private boolean scopeValid = true;
+
+    /** @return The backing {@link EDIFNetlist}, or {@code null} if this lookup does not expose one. */
+    public EDIFNetlist getNetlist() {
+        return null;
+    }
+
+    /** @return The current instance scope ({@link #getRoot()} when at the top level). */
+    public T getCurrentInstance() {
+        return currentInstance != null ? currentInstance : getRoot();
+    }
+
+    /** Sets the current instance scope ({@code null} resets to the top-level root). */
+    public void setCurrentInstance(T inst) {
+        this.currentInstance = inst;
+        this.scopeValid = true;
+    }
+
+    /** Resets the current instance scope back to the top-level root. */
+    public void resetCurrentInstance() {
+        this.currentInstance = null;
+        this.scopeValid = true;
+    }
+
+    /** @return True if the current scope is valid (no failed {@code current_instance} is active). */
+    public boolean isScopeValid() {
+        return scopeValid;
+    }
+
+    /** Marks whether the current instance scope is valid. */
+    public void setScopeValid(boolean valid) {
+        this.scopeValid = valid;
+    }
+
+    /** @return True when the current instance is the top-level root. */
+    public boolean isAtRootScope() {
+        return currentInstance == null || currentInstance.equals(getRoot());
+    }
+
+    /**
+     * @return Absolute final name of the active {@code current_instance} scope, or empty string when at root scope
+     *         or when the scope is invalid.
+     */
+    public String getCurrentInstanceFinalName() {
+        if (isAtRootScope() || !isScopeValid()) {
+            return "";
+        }
+        String scope = getAbsoluteFinalName(getCurrentInstance());
+        return scope == null ? "" : scope;
+    }
+
+    /** @return Parent cell of {@code cell}, or {@code null} at root / if unsupported. */
+    public T getParent(T cell) {
+        return null;
+    }
 
     /**
      * Convert a cell to a Tcl Object
@@ -88,8 +148,19 @@ public abstract class EdifCellLookup<T> {
     }
 
     public Stream<T> getHierCellInstsFromWildcardName(String cellName) {
-        if (!cellName.contains("*")) {
-            T res = getInstFromOriginalName(cellName);
+        return getHierCellInstsFromWildcardName(getRoot(), cellName);
+    }
+
+    public Stream<T> getHierCellInstsFromWildcardName(T base, String cellName) {
+        if (!FilterExpression.hasUnescapedWildcard(cellName)) {
+            String unescaped = FilterExpression.unescapeSdcLiteral(cellName);
+            T res;
+            if (base.equals(getRoot())) {
+                res = getInstFromOriginalName(unescaped);
+            } else {
+                String baseName = getAbsoluteOriginalName(base);
+                res = getInstFromOriginalName(baseName.isEmpty() ? unescaped : baseName + EDIFTools.EDIF_HIER_SEP + unescaped);
+            }
             if (res == null) {
                 return Stream.empty();
             }
@@ -97,21 +168,57 @@ public abstract class EdifCellLookup<T> {
         }
         // (each part's pattern split into tokens once, not once per child)
         Map<String, WildcardPattern> patterns = new ConcurrentHashMap<>();
-        return getChildBySomeAbsoluteName(cellName,
-                (s, item) -> wildcardPattern(patterns, s).matches(getRelativeOriginalName(item)),
+        return getChildBySomeAbsoluteName(base, cellName,
+                (s, item) -> sdcWildcardPattern(patterns, s).matches(getRelativeOriginalName(item)),
                 isChildLookupByOriginalName() ? patterns : null);
     }
 
     public Stream<T> getHierCellInstsFromRegexpName(String cellName) {
+        return getHierCellInstsFromRegexpName(getRoot(), cellName, false);
+    }
+
+    public Stream<T> getHierCellInstsFromRegexpName(T base, String cellName, boolean nocase) {
         // (each part's pattern compiled once, not once per child)
+        int flags = nocase ? Pattern.CASE_INSENSITIVE : 0;
         Map<String, Pattern> patterns = new ConcurrentHashMap<>();
-        return getChildBySomeAbsoluteName(cellName,
-                (s, item) -> patterns.computeIfAbsent(s, Pattern::compile).matcher(getRelativeOriginalName(item)).matches());
+        return getChildBySomeAbsoluteName(base, cellName,
+                (s, item) -> patterns.computeIfAbsent(s, p -> Pattern.compile(p, flags))
+                        .matcher(getRelativeOriginalName(item)).matches(),
+                null);
     }
 
     /** @return The wildcard pattern of a name part, split into tokens once per lookup. */
     protected static WildcardPattern wildcardPattern(Map<String, WildcardPattern> patterns, String part) {
         return patterns.computeIfAbsent(part, WildcardPattern::new);
+    }
+
+    /** @return The SDC wildcard pattern (with backslash escapes) of a name part, cached once per lookup. */
+    protected static WildcardPattern sdcWildcardPattern(Map<String, WildcardPattern> patterns, String part) {
+        return patterns.computeIfAbsent(part, WildcardPattern::sdc);
+    }
+
+    /**
+     * Collects all strict descendants of {@code base} whose relative original name matches at least one pattern in
+     * {@code patterns}. Subclasses with a per-parse local-name index (such as {@link RegularEdifCellLookup}) override
+     * this to avoid scanning the full hierarchy.
+     */
+    public void collectHierCellInstsByLocalWildcard(T base, List<WildcardPattern> patterns, Consumer<T> out) {
+        if (patterns.isEmpty()) {
+            return;
+        }
+        T effectiveBase = base != null ? base : getRoot();
+        getAllCellInstsUnder(effectiveBase).forEach(eci -> {
+            if (eci.equals(effectiveBase)) {
+                return;
+            }
+            String local = getRelativeOriginalName(eci);
+            for (WildcardPattern wp : patterns) {
+                if (wp.matches(local)) {
+                    out.accept(eci);
+                    return;
+                }
+            }
+        });
     }
 
     /**
@@ -139,30 +246,51 @@ public abstract class EdifCellLookup<T> {
         return new WildcardPattern(pattern).matches(name);
     }
 
-    /** A wildcard pattern split into its tokens once, matched as {@link FilenameUtils#wildcardMatch}. */
+    /**
+     * A wildcard pattern split into its tokens once. By default matches as {@link FilenameUtils#wildcardMatch};
+     * {@link #sdc(String)} additionally interprets SDC backslash escapes ({@code \*}, {@code \?}, {@code \[},
+     * {@code \]}, {@code \\}) and normalizes {@code *?} to {@code ?*}.
+     */
     public static final class WildcardPattern {
+        private static final String WILD_STAR = new String("*");
+        private static final String WILD_QMARK = new String("?");
+
         private final String[] tokens;
 
         public WildcardPattern(String pattern) {
+            this(pattern, false);
+        }
+
+        public WildcardPattern(String pattern, boolean sdcEscapes) {
             List<String> list = new ArrayList<>();
             StringBuilder buffer = new StringBuilder();
-            char prev = 0;
+            boolean prevWasStar = false;
             for (int i = 0; i < pattern.length(); i++) {
                 char ch = pattern.charAt(i);
-                if (ch == '?' || ch == '*') {
+                if (sdcEscapes && ch == '\\' && i + 1 < pattern.length()) {
+                    buffer.append(pattern.charAt(++i));
+                    prevWasStar = false;
+                } else if (ch == '?' || ch == '*') {
                     if (buffer.length() != 0) {
                         list.add(buffer.toString());
                         buffer.setLength(0);
                     }
                     if (ch == '?') {
-                        list.add("?");
-                    } else if (prev != '*') {
-                        list.add("*");
+                        if (sdcEscapes && prevWasStar) {
+                            list.set(list.size() - 1, WILD_QMARK);
+                            list.add(WILD_STAR);
+                        } else {
+                            list.add(WILD_QMARK);
+                            prevWasStar = false;
+                        }
+                    } else if (!prevWasStar) {
+                        list.add(WILD_STAR);
+                        prevWasStar = true;
                     }
                 } else {
                     buffer.append(ch);
+                    prevWasStar = false;
                 }
-                prev = ch;
             }
             if (buffer.length() != 0 || list.isEmpty()) {
                 list.add(buffer.toString());
@@ -170,8 +298,39 @@ public abstract class EdifCellLookup<T> {
             tokens = list.toArray(new String[0]);
         }
 
-        /** @return True if the name matches (the algorithm of FilenameUtils#wildcardMatch, case-sensitive). */
+        /** @return A wildcard pattern supporting SDC backslash escapes. */
+        public static WildcardPattern sdc(String pattern) {
+            return new WildcardPattern(pattern, true);
+        }
+
+        /** @return True if this pattern contains no unescaped wildcards and matches a single literal string. */
+        public boolean isLiteral() {
+            return tokens.length == 1 && tokens[0] != WILD_STAR && tokens[0] != WILD_QMARK;
+        }
+
+        /** @return The literal string matched by this pattern, or {@code null} if it contains wildcards. */
+        public String getLiteral() {
+            return isLiteral() ? tokens[0] : null;
+        }
+
+        /** @return True if this pattern matches every string (equivalent to {@code "*"}). */
+        public boolean matchesAll() {
+            return tokens.length == 1 && tokens[0] == WILD_STAR;
+        }
+
+        /** @return The fixed literal prefix before the first wildcard token, or empty string if none. */
+        public String getLiteralPrefix() {
+            return (tokens.length > 0 && tokens[0] != WILD_STAR && tokens[0] != WILD_QMARK) ? tokens[0] : "";
+        }
+
+        /** @return True if the name matches (case-sensitive). */
         public boolean matches(String name) {
+            if (isLiteral()) {
+                return tokens[0].equals(name);
+            }
+            if (matchesAll()) {
+                return true;
+            }
             boolean anyChars = false;
             int textIdx = 0;
             int wcsIdx = 0;
@@ -185,13 +344,13 @@ public abstract class EdifCellLookup<T> {
                 }
                 while (wcsIdx < tokens.length) {
                     String t = tokens[wcsIdx];
-                    if (t.equals("?")) {
+                    if (t == WILD_QMARK) {
                         textIdx++;
                         if (textIdx > name.length()) {
                             break;
                         }
                         anyChars = false;
-                    } else if (t.equals("*")) {
+                    } else if (t == WILD_STAR) {
                         anyChars = true;
                         if (wcsIdx == tokens.length - 1) {
                             textIdx = name.length();
@@ -236,15 +395,18 @@ public abstract class EdifCellLookup<T> {
         if (level==parts.length) {
             return Stream.of(current);
         }
-        if (namePatterns != null && parts[level].indexOf('*') < 0 && parts[level].indexOf('?') < 0) {
-            // A part without wildcards matches only the child of that name
-            T child = getChild(current, parts[level]);
-            return child == null ? Stream.empty()
-                    : getChildBySomeAbsoluteNameWorker(parts, level + 1, child, filter, namePatterns);
+        if (namePatterns != null) {
+            WildcardPattern wp = sdcWildcardPattern(namePatterns, parts[level]);
+            if (wp.isLiteral()) {
+                // A part without unescaped wildcards matches only the child of that name
+                T child = getChild(current, wp.getLiteral());
+                return child == null ? Stream.empty()
+                        : getChildBySomeAbsoluteNameWorker(parts, level + 1, child, filter, namePatterns);
+            }
+            Stream<? extends T> children = getChildrenWithName(current, parts[level], filter, wp);
+            return children.flatMap(c -> getChildBySomeAbsoluteNameWorker(parts, level + 1, c, filter, namePatterns));
         }
-        Stream<? extends T> children = namePatterns != null
-                ? getChildrenWithName(current, parts[level], filter, wildcardPattern(namePatterns, parts[level]))
-                : getChildrenOf(current).filter(child -> filter.test(parts[level], child));
+        Stream<? extends T> children = getChildrenOf(current).filter(child -> filter.test(parts[level], child));
         return children.flatMap(c->getChildBySomeAbsoluteNameWorker(parts, level+1, c, filter, namePatterns));
     }
 
@@ -277,8 +439,13 @@ public abstract class EdifCellLookup<T> {
      */
     protected Stream<T> getChildBySomeAbsoluteName(String name, BiPredicate<String, T> filter,
                                                    Map<String, WildcardPattern> namePatterns) {
+        return getChildBySomeAbsoluteName(getRoot(), name, filter, namePatterns);
+    }
 
-        if (name.isEmpty()) return Stream.of(getRoot());
+    protected Stream<T> getChildBySomeAbsoluteName(T base, String name, BiPredicate<String, T> filter,
+                                                   Map<String, WildcardPattern> namePatterns) {
+
+        if (name.isEmpty()) return Stream.of(base);
 
         String[] parts = name.split(EDIFTools.EDIF_HIER_SEP);
 
@@ -287,19 +454,32 @@ public abstract class EdifCellLookup<T> {
             parts[parts.length-1] = parts[parts.length-1] + EDIFTools.EDIF_HIER_SEP;
         }
 
-        return getChildBySomeAbsoluteNameWorker(parts, 0, getRoot(), filter, namePatterns);
+        return getChildBySomeAbsoluteNameWorker(parts, 0, base, filter, namePatterns);
     }
 
 
 
 
     public Predicate<T> getAbsoluteRegexFilter(String cellNames) {
-        return eci -> getAbsoluteOriginalName(eci).matches(cellNames);
+        return getAbsoluteRegexFilter(cellNames, false);
+    }
+
+    public Predicate<T> getAbsoluteRegexFilter(String cellNames, boolean nocase) {
+        Pattern p = Pattern.compile(cellNames, nocase ? Pattern.CASE_INSENSITIVE : 0);
+        return eci -> p.matcher(getAbsoluteOriginalName(eci)).matches();
     }
 
     public Predicate<T> getAbsoluteWildcardFilter(String cellNames) {
         WildcardPattern p = new WildcardPattern(cellNames);
         return eci -> p.matches(getAbsoluteOriginalName(eci));
+    }
+
+    /** @return All cells rooted at {@code base} (reusing the cached list when {@code base} is root). */
+    public Stream<T> getAllCellInstsUnder(T base) {
+        if (base == null || base.equals(getRoot())) {
+            return getAllCellInsts();
+        }
+        return allCellInsts(base);
     }
 
     /**

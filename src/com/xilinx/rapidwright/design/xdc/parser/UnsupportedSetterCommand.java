@@ -55,7 +55,7 @@ public class UnsupportedSetterCommand implements Command {
             replacedCommand.cmdProc(interp, objv);
         } else {
             List<UnsupportedConstraintElement> constraint = UnsupportedConstraintElement.commandToUnsupportedConstraints(interp, objv, cellLookup);
-            constraints.getUnsupportedConstraints().add(constraint);
+            constraints.addUnsupportedConstraint(constraint, cellLookup);
 
             interp.resetResult();
         }

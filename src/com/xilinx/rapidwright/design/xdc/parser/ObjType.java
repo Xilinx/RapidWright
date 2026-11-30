@@ -25,6 +25,7 @@ package com.xilinx.rapidwright.design.xdc.parser;
 public enum ObjType {
     Design("current_design"),
     Cell("get_cells"),
+    Net("get_nets"),
     Port("get_ports"),
     Pin("get_pins"),
     PBlock("get_pblocks");

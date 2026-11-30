@@ -22,7 +22,9 @@
 
 package com.xilinx.rapidwright.design.xdc.parser;
 
+import java.util.Collections;
 import java.util.List;
+import java.util.stream.Collectors;
 
 import com.xilinx.rapidwright.design.xdc.ClockConstraint;
 import com.xilinx.rapidwright.design.xdc.UnsupportedConstraintElement;
@@ -70,18 +72,24 @@ public class CreateClockCommand implements Command {
                 }
             } else {
                 DesignObject obj = DesignObject.requireUnwrapTclObject(interp, objv[i], cellLookup);
-                if (obj instanceof UnsupportedCmdResult<?>) {
+                if (obj instanceof UnsupportedCmdResult<?> || obj instanceof NetObject<?>) {
 
                     List<UnsupportedConstraintElement> constraint = UnsupportedConstraintElement.commandToUnsupportedConstraints(interp, objv, cellLookup);
-                    constraints.getUnsupportedConstraints().add(constraint);
+                    constraints.addUnsupportedConstraint(constraint, cellLookup);
 
                     interp.resetResult();
                     return;
                 }
-                if (!(obj instanceof NameDesignObject) || (((NameDesignObject) obj).getType() != ObjType.Port && ((NameDesignObject) obj).getType() != ObjType.Pin)) {
+                if (obj instanceof PinObject<?>) {
+                    ports = ((PinObject<?>) obj).getPins().stream().map(PinObject.Pin::getFullName).collect(Collectors.toList());
+                } else if (obj instanceof CellObject<?> && ((CellObject<?>) obj).getCells().isEmpty()) {
+                    ports = Collections.emptyList();
+                } else if (obj instanceof NameDesignObject
+                        && (((NameDesignObject) obj).getType() == ObjType.Port || ((NameDesignObject) obj).getType() == ObjType.Pin)) {
+                    ports = ((NameDesignObject) obj).getObjects();
+                } else {
                     throw new RuntimeException("expected port or pin but got " + obj.toXdc()+" (a "+obj.getClass());
                 }
-                ports = ((NameDesignObject) obj).getObjects();
 
                 if (i + 1 != objv.length) {
                     throw new RuntimeException("Extra elements after port name");

@@ -25,6 +25,8 @@ package com.xilinx.rapidwright.design.xdc.parser;
 import java.util.Arrays;
 import java.util.function.Consumer;
 
+import com.xilinx.rapidwright.edif.EDIFHierNet;
+import com.xilinx.rapidwright.edif.EDIFHierPortInst;
 import tcl.lang.Interp;
 import tcl.lang.ReflectObject;
 import tcl.lang.TclException;
@@ -82,8 +84,16 @@ public class TclHashIdentifiedObject {
     public static <T> String unpackAsString(Interp interp, String s, EdifCellLookup<T> lookup) {
         StringBuilder sb = new StringBuilder();
         unpack(interp, s, sb::append, obj -> {
-            T t = lookup.castCellInst(obj);
-            sb.append(lookup.getAbsoluteOriginalName(t));
+            if (obj instanceof EDIFHierNet) {
+                sb.append(((EDIFHierNet) obj).getHierarchicalNetName());
+            } else if (obj instanceof PinObject.Pin) {
+                sb.append(((PinObject.Pin) obj).getFullName());
+            } else if (obj instanceof EDIFHierPortInst) {
+                sb.append(obj.toString());
+            } else {
+                T t = lookup.castCellInst(obj);
+                sb.append(lookup.getAbsoluteOriginalName(t));
+            }
         });
         return sb.toString();
     }

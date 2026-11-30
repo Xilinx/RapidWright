@@ -22,11 +22,14 @@
 
 package com.xilinx.rapidwright.design.xdc.parser;
 
+import java.util.ArrayList;
 import java.util.List;
-import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
 import com.xilinx.rapidwright.design.xdc.UnsupportedConstraintElement;
+import com.xilinx.rapidwright.design.xdc.UnsupportedConstraintElement.DesignObjectQueryElement;
+import com.xilinx.rapidwright.design.xdc.UnsupportedConstraintElement.DesignObjectQueryElement.QueryItem;
+import com.xilinx.rapidwright.design.xdc.UnsupportedConstraintElement.DesignObjectQueryElement.QueryKind;
 
 /**
  * Tcl representation of a list of cells
@@ -35,61 +38,42 @@ import com.xilinx.rapidwright.design.xdc.UnsupportedConstraintElement;
 public class CellObject<T> extends DesignObject<T> {
     private final List<T> cells;
     private final EdifCellLookup<? super T> cellLookup;
+    private final String scope;
 
     public CellObject(List<T> cells, EdifCellLookup<? super T> cellLookup) {
         this.cells = cells;
         this.cellLookup = cellLookup;
+        this.scope = cellLookup != null ? cellLookup.getCurrentInstanceFinalName() : "";
     }
 
-    public String toXdc() {
-        if (cells.size()==1) {
-            String onlyCell = cellLookup.getAbsoluteFinalName(cells.get(0));
-            if (cells.size() == 1 && !onlyCell.contains("[")) {
-                return "[get_cells " + onlyCell + "]";
-            }
-        }
+    private String effectiveScope(String activeScope) {
+        return activeScope != null ? activeScope : scope;
+    }
 
-        return "[get_cells {" + cells.stream().map(cellLookup::getAbsoluteFinalName).collect(Collectors.joining(" ")) + "}]";
+    @Override
+    public String toXdc() {
+        return toXdc(scope);
+    }
+
+    @Override
+    public String toXdc(String activeScope) {
+        String effective = effectiveScope(activeScope);
+        return UnsupportedConstraintElement.toXdc(toUnsupportedConstraintElement(effective), effective);
     }
 
     @Override
     public Stream<UnsupportedConstraintElement> toUnsupportedConstraintElement() {
-        if (cells.isEmpty()) {
-            return Stream.of(
-                    new UnsupportedConstraintElement.SyntaxConstraintElement("["),
-                    new UnsupportedConstraintElement.NameConstraintElement("get_cells"),
-                    new UnsupportedConstraintElement.SyntaxConstraintElement(" ["),
-                    new UnsupportedConstraintElement.NameConstraintElement("list"),
-                    new UnsupportedConstraintElement.SyntaxConstraintElement("]]")
-            );
-        }
-        if (cells.size()==1) {
-            String onlyCell = cellLookup.getAbsoluteFinalName(cells.get(0));
-            if (!onlyCell.contains("[")) {
-                return Stream.of(
-                        new UnsupportedConstraintElement.SyntaxConstraintElement("["),
-                        new UnsupportedConstraintElement.NameConstraintElement("get_cells"),
-                        new UnsupportedConstraintElement.SyntaxConstraintElement(" "),
-                        new UnsupportedConstraintElement.CellConstraintElement(onlyCell),
-                        new UnsupportedConstraintElement.SyntaxConstraintElement("]")
-                );
-            }
-        }
+        return toUnsupportedConstraintElement(scope);
+    }
 
-        Stream<UnsupportedConstraintElement> cellStream = cells.stream()
-                .map(cellLookup::getAbsoluteFinalName)
-                .map(UnsupportedConstraintElement.CellConstraintElement::new)
-                .flatMap(UnsupportedConstraintElement.addSpacesBetween());
-        return UnsupportedConstraintElement.wrapStream(cellStream, Stream.of(
-                new UnsupportedConstraintElement.SyntaxConstraintElement("["),
-                new UnsupportedConstraintElement.NameConstraintElement("get_cells"),
-                new UnsupportedConstraintElement.SyntaxConstraintElement(" "),
-                new UnsupportedConstraintElement.SyntaxConstraintElement("{")
-                ), Stream.of(
-
-                new UnsupportedConstraintElement.SyntaxConstraintElement("}"),
-                new UnsupportedConstraintElement.SyntaxConstraintElement("]")
-        ));
+    @Override
+    public Stream<UnsupportedConstraintElement> toUnsupportedConstraintElement(String activeScope) {
+        String effective = effectiveScope(activeScope);
+        List<QueryItem> items = new ArrayList<>(cells.size());
+        for (T cell : cells) {
+            items.add(QueryItem.forCell(cellLookup.getAbsoluteFinalName(cell)));
+        }
+        return Stream.of(new DesignObjectQueryElement(QueryKind.CELL, items, effective));
     }
 
     public List<T> getCells() {

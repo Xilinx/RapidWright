@@ -30,21 +30,23 @@ import java.nio.file.Paths;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
-import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.List;
-import java.util.Map;
-import java.util.Objects;
 import java.util.Set;
 import java.util.function.Function;
 import java.util.function.Predicate;
+import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
-import com.xilinx.rapidwright.design.xdc.UnsupportedConstraintElement;
+import com.xilinx.rapidwright.edif.EDIFHierCellInst;
+import com.xilinx.rapidwright.edif.EDIFHierNet;
+import com.xilinx.rapidwright.edif.EDIFHierPortInst;
+import com.xilinx.rapidwright.edif.EDIFPortInst;
+import com.xilinx.rapidwright.edif.EDIFTools;
 import com.xilinx.rapidwright.util.Pair;
 import tcl.lang.Command;
-import tcl.lang.ExprValue;
 import tcl.lang.Interp;
 import tcl.lang.TclException;
 import tcl.lang.TclList;
@@ -55,6 +57,9 @@ import tcl.lang.TclObject;
  */
 public class GetCellsCommand<T> implements Command {
 
+    private static final Set<String> SUPPORTED_FILTER_PROPS = new HashSet<>(Arrays.asList(
+            "NAME", "REF_NAME", "ORIG_REF_NAME", "PARENT", "IS_PRIMITIVE"));
+
     private final EdifCellLookup<T> cellLookup;
 
     public GetCellsCommand(EdifCellLookup<T> cellLookup) {
@@ -63,9 +68,15 @@ public class GetCellsCommand<T> implements Command {
 
     @Override
     public void cmdProc(Interp interp, TclObject[] argv) throws TclException {
+        if (!cellLookup.isScopeValid()) {
+            interp.setResult(UnsupportedCmdResult.makeTclObj(interp, argv, cellLookup, false, false));
+            return;
+        }
         boolean hierFlag = false;
         boolean regexpFlag = false;
+        boolean nocaseFlag = false;
         TclObject filter = null;
+        TclObject ofArg = null;
         TclObject cellName = null;
 
         for (int i = 1; i < argv.length; i++) {
@@ -76,18 +87,31 @@ public class GetCellsCommand<T> implements Command {
                     hierFlag = true;
                     break;
                 case "-filter":
+                    if (i + 1 >= argv.length) {
+                        interp.setResult(UnsupportedCmdResult.makeTclObj(interp, argv, cellLookup, false, false));
+                        return;
+                    }
                     filter = argv[++i];
                     break;
                 case "-regexp":
                     regexpFlag = true;
                     break;
+                case "-nocase":
+                    nocaseFlag = true;
+                    break;
                 case "-quiet":
+                case "-verbose":
                     //Ignore
                     break;
                 case "-of_objects":
+                case "-of_object":
                 case "-of":
-                    interp.setResult(UnsupportedCmdResult.makeTclObj(interp, argv, cellLookup, false, false));
-                    return;
+                    if (i + 1 >= argv.length) {
+                        interp.setResult(UnsupportedCmdResult.makeTclObj(interp, argv, cellLookup, false, false));
+                        return;
+                    }
+                    ofArg = argv[++i];
+                    break;
                 default:
                     if (cellName != null) {
                         String s = new UnsupportedCmdResult<>(interp, argv, cellLookup, false, false).toString();
@@ -99,159 +123,292 @@ public class GetCellsCommand<T> implements Command {
 
         }
 
+        if (ofArg != null) {
+            FilterExpression ofFilter = null;
+            if (filter != null) {
+                String filterStr = TclHashIdentifiedObject.unpackAsString(interp, filter.toString(), cellLookup);
+                ofFilter = FilterExpression.parse(filterStr, SUPPORTED_FILTER_PROPS, regexpFlag, nocaseFlag);
+                if (ofFilter == null) {
+                    interp.setResult(UnsupportedCmdResult.makeTclObj(interp, argv, cellLookup, false, false));
+                    return;
+                }
+            }
+            if (cellName != null || !getCellsOfObjects(interp, ofArg, ofFilter)) {
+                interp.setResult(UnsupportedCmdResult.makeTclObj(interp, argv, cellLookup, false, false));
+            }
+            return;
+        }
+
         if (cellName != null && !regexpFlag && filter == null && !hierFlag) {
             simpleGetCells(interp, cellName);
         } else {
-            String cellNameStr = cellName != null ?  TclHashIdentifiedObject.unpackAsString(interp, cellName.toString(), cellLookup) : null;
-            if (!complexGetCells(interp, hierFlag, regexpFlag, cellNameStr, filter, argv)) {
+            if (!complexGetCells(interp, hierFlag, regexpFlag, nocaseFlag, cellName, filter, argv)) {
                 interp.setResult(UnsupportedCmdResult.makeTclObj(interp, argv, cellLookup, false, false));
             }
         }
     }
 
-    /**
-     * This only supports OR-in together different == clauses.
-     *
-     * @param interp
-     * @param expr
-     * @return
-     */
-    private static Map<String, Set<String>> parseFilterExpression(Interp interp, String expr) {
-        //Remove unneeded parens
-        if (expr.matches("\\([^)]*\\)")) {
-            expr = expr.substring(1, expr.length() - 1);
+    private boolean getCellsOfObjects(Interp interp, TclObject ofArg, FilterExpression filter) throws TclException {
+        if (cellLookup.getNetlist() == null) {
+            return false;
         }
-        if (expr.contains("&&") || expr.contains("(")) {
-            try {
-                ExprValue exprValue = interp.evalExpression(expr.toString());
-            } catch (TclException e) {
-                //Ignore
+        List<Object> refs = new ArrayList<>();
+        if (!DesignObject.flattenReflectObjects(interp, ofArg, refs)) {
+            return false;
+        }
+        Set<T> cells = new LinkedHashSet<>();
+        for (Object ref : refs) {
+            if (ref instanceof PinObject.Pin) {
+                addCellOfPin(((PinObject.Pin) ref).getCellInst(), cells);
+            } else if (ref instanceof EDIFHierPortInst) {
+                EDIFHierPortInst hpi = (EDIFHierPortInst) ref;
+                if (hpi.getPortInst().getCellInst() != null) {
+                    addCellOfPin(hpi.getFullHierarchicalInst(), cells);
+                }
+            } else if (ref instanceof PinObject<?>) {
+                for (PinObject.Pin p : ((PinObject<?>) ref).getPins()) {
+                    addCellOfPin(p.getCellInst(), cells);
+                }
+            } else if (ref instanceof EDIFHierNet) {
+                addCellsOfNet((EDIFHierNet) ref, cells);
+            } else if (ref instanceof NetObject<?>) {
+                for (EDIFHierNet n : ((NetObject<?>) ref).getNets()) {
+                    addCellsOfNet(n, cells);
+                }
+            } else if (cellLookup.getCellClass().isInstance(ref)) {
+                cells.add(cellLookup.castCellInst(ref));
+            } else if (ref instanceof CellObject<?>) {
+                for (Object c : ((CellObject<?>) ref).getCells()) {
+                    cells.add(cellLookup.castCellInst(c));
+                }
+            } else {
+                return false;
             }
-            return null; //Give up
         }
-        String[] split = expr.split("\\s*\\|\\|\\s*");
-
-        Map<String, Set<String>> oredClauses = new HashMap<>();
-        for (String s : split) {
-            String[] clause = s.split("\\s*==\\s*");
-            if (clause.length != 2) {
-                return null; //Give up
+        List<T> sorted;
+        if (filter == null) {
+            sorted = new ArrayList<>(cells);
+        } else {
+            sorted = new ArrayList<>();
+            for (T cell : cells) {
+                if (filter.test(prop -> getCellProperty(cell, prop))) {
+                    sorted.add(cell);
+                }
             }
-            oredClauses.computeIfAbsent(clause[0], x -> new HashSet<>()).add(clause[1]);
         }
-
-        Set<String> refname = oredClauses.get("REF_NAME");
-        Set<String> origrefname = oredClauses.get("ORIG_REF_NAME");
-        if (!Objects.equals(refname, origrefname)) {
-            throw new RuntimeException("expression too complex: " + expr);
+        sorted.sort(Comparator.comparing(cellLookup::getAbsoluteOriginalName));
+        TclObject list = TclList.newInstance();
+        for (T cell : sorted) {
+            TclList.append(interp, list, cellLookup.toReflectObj(interp, cell));
         }
-        oredClauses.remove("ORIG_REF_NAME");
+        interp.setResult(list);
+        return true;
+    }
 
-        return oredClauses;
+    private void addCellOfPin(EDIFHierCellInst hci, Set<T> out) {
+        if (hci != null && !hci.isTopLevelInst()) {
+            if (cellLookup.getCellClass().isInstance(hci)) {
+                out.add(cellLookup.castCellInst(hci));
+            } else {
+                T c = cellLookup.getInstFromOriginalName(hci.getFullHierarchicalInstName());
+                if (c != null) out.add(c);
+            }
+        }
+    }
+
+    private void addCellsOfNet(EDIFHierNet net, Set<T> out) {
+        if (net == null) {
+            return;
+        }
+        EDIFHierCellInst parent = net.getHierarchicalInst();
+        for (EDIFPortInst pi : net.getNet().getPortInsts()) {
+            if (pi.getCellInst() != null) {
+                EDIFHierCellInst hci = parent.getChild(pi.getCellInst());
+                if (cellLookup.getCellClass().isInstance(hci)) {
+                    out.add(cellLookup.castCellInst(hci));
+                } else {
+                    T c = cellLookup.getInstFromOriginalName(hci.getFullHierarchicalInstName());
+                    if (c != null) out.add(c);
+                }
+            }
+        }
+    }
+
+    private String getCellParentName(T cell) {
+        T parent = cellLookup.getParent(cell);
+        if (parent != null) {
+            return parent.equals(cellLookup.getRoot()) ? "" : cellLookup.getAbsoluteOriginalName(parent);
+        }
+        String full = cellLookup.getAbsoluteOriginalName(cell);
+        int slash = full.lastIndexOf(EDIFTools.EDIF_HIER_SEP);
+        return slash > 0 ? full.substring(0, slash) : "";
+    }
+
+    private String getCellProperty(T cell, String prop) {
+        switch (prop) {
+            case "NAME":
+                return cellLookup.getAbsoluteOriginalName(cell);
+            case "ORIG_REF_NAME":
+                return cellLookup.getCellType(cell);
+            case "REF_NAME": {
+                EDIFHierCellInst hci = cellLookup.toEdifHierCellInst(cell);
+                if (hci != null) {
+                    return hci.getCellType().getName();
+                }
+                return cellLookup.getCellType(cell);
+            }
+            case "PARENT":
+                return getCellParentName(cell);
+            case "IS_PRIMITIVE": {
+                EDIFHierCellInst hci = cellLookup.toEdifHierCellInst(cell);
+                return hci != null ? (hci.getCellType().isPrimitive() ? "1" : "0") : null;
+            }
+            default:
+                return null;
+        }
     }
 
     private static int cellDebugCallCout = 0;
 
-    private boolean complexGetCells(Interp interp, boolean hierFlag, boolean regexFlag, String cellNames, TclObject filterArg, TclObject[] argv) throws TclException {
+    private boolean complexGetCells(Interp interp, boolean hierFlag, boolean regexFlag, boolean nocaseFlag,
+                                    TclObject cellNameObj, TclObject filterArg, TclObject[] argv) throws TclException {
         Stream<T> candidateSupplier = null;
         List<Pair<Predicate<T>, Function<T, String>>> filter = new ArrayList<>();
+        T base = cellLookup.getCurrentInstance();
 
         if (!hierFlag) {
             return false;
         }
 
+        FilterExpression parsedFilter = null;
         if (filterArg != null) {
-            Map<String, Set<String>> s = parseFilterExpression(interp, filterArg.toString());
-            if (s==null) {
+            String filterStr = TclHashIdentifiedObject.unpackAsString(interp, filterArg.toString(), cellLookup);
+            parsedFilter = FilterExpression.parse(filterStr, SUPPORTED_FILTER_PROPS, regexFlag, nocaseFlag);
+            if (parsedFilter == null) {
                 return false;
             }
-
-            if (s.size() > 1) {
-                return false;
-            }
-            String entryType = s.keySet().iterator().next();
-            Set<String> values = s.get(entryType);
-            if (Objects.equals(entryType, "REF_NAME")) {
-                filter.add(new Pair<>(cellLookup.getCellTypeFilter(values), e -> {
-                    return "checked if " + cellLookup.getCellType(e) + " is in " + values;
-                }));
-            } else if (Objects.equals(entryType, "PARENT")) {
-                List<T> roots = values.stream()
-                        .map(r-> TclHashIdentifiedObject.unpackAsString(interp, r, cellLookup))
-                        .flatMap(cellLookup::getHierCellInstsFromWildcardName)
-                        .collect(Collectors.toList());
+            Set<String> reqParents = parsedFilter.extractRequiredParentEquals();
+            if (reqParents != null) {
+                T root = cellLookup.getRoot();
+                boolean atRoot = cellLookup.isAtRootScope();
+                String basePrefix = atRoot ? "" : cellLookup.getAbsoluteOriginalName(base);
+                List<T> roots = new ArrayList<>();
+                for (String r : reqParents) {
+                    Stream<T> matchedRoots = cellLookup.getHierCellInstsFromWildcardName(root, r);
+                    matchedRoots.forEach(p -> {
+                        if (atRoot || p.equals(base)
+                                || cellLookup.getAbsoluteOriginalName(p).startsWith(basePrefix + "/")) {
+                            roots.add(p);
+                        }
+                    });
+                }
                 candidateSupplier = roots.stream().flatMap(cellLookup::getChildrenOf);
-                System.out.println("Supplying candidates from direct children of " + roots + ". raw roots: " + values);
+                System.out.println("Supplying candidates from direct children of " + roots + ". raw roots: " + reqParents);
             }
+            final FilterExpression cellFilter = parsedFilter;
+            filter.add(new Pair<>(
+                    eci -> cellFilter.test(prop -> getCellProperty(eci, prop)),
+                    eci -> "checked filter " + filterStr + " on " + eci));
         }
 
-        if (cellNames != null) {
+        List<T> indexedCells = null;
+        if (cellNameObj != null) {
             if (regexFlag) {
+                String cellNames = TclHashIdentifiedObject.unpackAsString(interp, cellNameObj.toString(), cellLookup);
+                Pattern rx = Pattern.compile(cellNames, nocaseFlag ? Pattern.CASE_INSENSITIVE : 0);
+                String basePrefix = cellLookup.isAtRootScope() ? "" : cellLookup.getAbsoluteOriginalName(base);
+                String basePrefixSlash = basePrefix.isEmpty() ? "" : basePrefix + "/";
                 if (candidateSupplier == null) {
-                    candidateSupplier = cellLookup.getHierCellInstsFromRegexpName(cellNames);
-                } else {
-                    filter.add(new Pair<>(cellLookup.getAbsoluteRegexFilter(cellNames), eci -> "Checking if " + eci + " matches regex " + cellNames));
+                    candidateSupplier = cellLookup.getAllCellInstsUnder(base).filter(c -> !c.equals(base));
                 }
+                filter.add(new Pair<>(eci -> {
+                    String full = cellLookup.getAbsoluteOriginalName(eci);
+                    String rel = (!basePrefixSlash.isEmpty() && full.startsWith(basePrefixSlash))
+                            ? full.substring(basePrefixSlash.length()) : full;
+                    return rx.matcher(rel).matches();
+                }, eci -> "Checking if " + eci + " matches regex " + cellNames));
             } else {
+                // Vivado UG835: -hierarchical without -regexp applies each pattern to the local cell name at every
+                // level of the hierarchy under current_instance
+                List<EdifCellLookup.WildcardPattern> patterns = extractWildcardPatterns(interp, cellNameObj);
                 if (candidateSupplier == null) {
-                    candidateSupplier = cellLookup.getHierCellInstsFromWildcardName(cellNames);
+                    indexedCells = new ArrayList<>();
+                    final FilterExpression cellFilter = parsedFilter;
+                    final List<T> outList = indexedCells;
+                    cellLookup.collectHierCellInstsByLocalWildcard(base, patterns, eci -> {
+                        if (cellFilter == null || cellFilter.test(prop -> getCellProperty(eci, prop))) {
+                            outList.add(eci);
+                        }
+                    });
                 } else {
-                    filter.add(new Pair<>(cellLookup.getAbsoluteWildcardFilter(cellNames), eci -> "Checking if " + eci + " matches wildcard " + cellNames));
+                    filter.add(new Pair<>(eci -> {
+                        String local = cellLookup.getRelativeOriginalName(eci);
+                        for (EdifCellLookup.WildcardPattern wp : patterns) {
+                            if (wp.matches(local)) {
+                                return true;
+                            }
+                        }
+                        return false;
+                    }, eci -> "Checking if " + eci + " matches local wildcard " + patterns));
                 }
             }
         }
 
-        if (candidateSupplier == null) {
-            System.out.println("Supplying candidates from all cells");
-            candidateSupplier = cellLookup.getAllCellInsts();
-        }
-        boolean debugFiltering = false;
         List<T> cells;
-        if (!debugFiltering) {
-            Stream<T> resultStream = candidateSupplier;
-            for (Pair<Predicate<T>,?> filterStage : filter) {
-                resultStream = resultStream.filter(filterStage.getFirst());
+        if (indexedCells != null) {
+            cells = indexedCells;
+        } else {
+            if (candidateSupplier == null) {
+                System.out.println("Supplying candidates from all cells");
+                candidateSupplier = cellLookup.getAllCellInstsUnder(base);
             }
-            cells = resultStream.collect(Collectors.toList());
-        } else{
-            Path debugFile = Paths.get("./debugCellFiltering/"+(cellDebugCallCout++)+".txt");
-            try {
-                Files.createDirectories(debugFile.getParent());
-            } catch (IOException e) {
-                throw new RuntimeException(e);
-            }
-            System.out.println("Writing debug info to "+debugFile);
-            try (PrintStream ps = new PrintStream(Files.newOutputStream(debugFile))) {
-                ps.println("Debugging for "+ Arrays.toString(argv));
+            boolean debugFiltering = false;
+            if (!debugFiltering) {
+                Stream<T> resultStream = candidateSupplier;
+                for (Pair<Predicate<T>, ?> filterStage : filter) {
+                    resultStream = resultStream.filter(filterStage.getFirst());
+                }
+                cells = resultStream.collect(Collectors.toList());
+            } else {
+                Path debugFile = Paths.get("./debugCellFiltering/" + (cellDebugCallCout++) + ".txt");
+                try {
+                    Files.createDirectories(debugFile.getParent());
+                } catch (IOException e) {
+                    throw new RuntimeException(e);
+                }
+                System.out.println("Writing debug info to " + debugFile);
+                try (PrintStream ps = new PrintStream(Files.newOutputStream(debugFile))) {
+                    ps.println("Debugging for " + Arrays.toString(argv));
 
-                ps.println("hierFlag = " + hierFlag);
-                ps.println("regexFlag = " + regexFlag);
-                ps.println("cellNames = " + cellNames);
-                ps.println("filterArg = " + filterArg);
+                    ps.println("hierFlag = " + hierFlag);
+                    ps.println("regexFlag = " + regexFlag);
+                    ps.println("cellNames = " + cellNameObj);
+                    ps.println("filterArg = " + filterArg);
 
-                cells = new ArrayList<>();
-                Iterable<T> iterable = candidateSupplier::iterator;
-                for (T eci : iterable) {
-                    ps.println("checking eci: " + eci);
-                    boolean in = true;
-                    for (int i = 0; i < filter.size(); i++) {
-                        Predicate<T> f = filter.get(i).getFirst();
-                        boolean test = f.test(eci);
-                        if (!test) {
-                            ps.println("\tFiltered out by filter " + i + ": " + filter.get(i).getSecond().apply(eci));
-                            in = false;
-                            break;
-                        } else {
-                            ps.println("\taccepted by filter " + i + ": " + filter.get(i).getSecond().apply(eci));
+                    cells = new ArrayList<>();
+                    Iterable<T> iterable = candidateSupplier::iterator;
+                    for (T eci : iterable) {
+                        ps.println("checking eci: " + eci);
+                        boolean in = true;
+                        for (int i = 0; i < filter.size(); i++) {
+                            Predicate<T> f = filter.get(i).getFirst();
+                            boolean test = f.test(eci);
+                            if (!test) {
+                                ps.println("\tFiltered out by filter " + i + ": " + filter.get(i).getSecond().apply(eci));
+                                in = false;
+                                break;
+                            } else {
+                                ps.println("\taccepted by filter " + i + ": " + filter.get(i).getSecond().apply(eci));
+                            }
+                        }
+                        if (in) {
+                            ps.println("\tadding!");
+                            cells.add(eci);
                         }
                     }
-                    if (in) {
-                        ps.println("\tadding!");
-                        cells.add(eci);
-                    }
+                } catch (IOException e) {
+                    throw new RuntimeException(e);
                 }
-            } catch (IOException e) {
-                throw new RuntimeException(e);
             }
         }
 
@@ -272,30 +429,37 @@ public class GetCellsCommand<T> implements Command {
         return true;
     }
 
-
-    private void simpleGetCells(Interp interp, TclObject cellName) throws TclException {
-        if (cellName.getInternalRep() instanceof TclList) {
-            System.out.println("started get cells list");
-            TclObject[] elements = TclList.getElements(interp, cellName);
-            String[] cellNames = new String[elements.length];
-            for (int i=0; i<cellNames.length; i++){
-                cellNames[i] = TclHashIdentifiedObject.unpackAsString(interp, elements[i].toString(), cellLookup);
+    private List<EdifCellLookup.WildcardPattern> extractWildcardPatterns(Interp interp, TclObject cellNameObj) {
+        List<String> raw = XDCTools.extractPatterns(interp, cellNameObj, null);
+        List<EdifCellLookup.WildcardPattern> out = new ArrayList<>(raw.size());
+        for (String item : raw) {
+            String unpacked = TclHashIdentifiedObject.unpackAsString(interp, item, cellLookup);
+            if (!unpacked.isEmpty()) {
+                out.add(EdifCellLookup.WildcardPattern.sdc(unpacked));
             }
-            System.out.println("started get cells list find objects");
-            simpleGetCellsList(interp, cellNames);
-
-            System.out.println("finished get cells list");
-        } else {
-            String cellNameStr = TclHashIdentifiedObject.unpackAsString(interp, cellName.toString(), cellLookup);
-            String[] cellNames = cellNameStr.split(" ");
-            simpleGetCellsList(interp, cellNames);
         }
+        return out;
     }
 
-    private void simpleGetCellsList(Interp interp, String[] cellNames) throws TclException {
+    private void simpleGetCells(Interp interp, TclObject cellName) throws TclException {
+        List<String> rawPatterns = XDCTools.extractPatterns(interp, cellName, null);
+        String[] cellNames = new String[rawPatterns.size()];
+        boolean[] fromHandle = new boolean[rawPatterns.size()];
+        for (int i = 0; i < rawPatterns.size(); i++) {
+            String raw = rawPatterns.get(i);
+            fromHandle[i] = TclHashIdentifiedObject.containsStringifiedObject(raw);
+            cellNames[i] = fromHandle[i] ? TclHashIdentifiedObject.unpackAsString(interp, raw, cellLookup) : raw;
+        }
+        simpleGetCellsList(interp, cellNames, fromHandle);
+    }
+
+    private void simpleGetCellsList(Interp interp, String[] cellNames, boolean[] fromHandle) throws TclException {
+        T base = cellLookup.getCurrentInstance();
         TclObject list = TclList.newInstance();
-        for (String cellName : cellNames) {
-            List<T> cells = cellLookup.getHierCellInstsFromWildcardName(cellName).collect(Collectors.toList());
+        for (int i = 0; i < cellNames.length; i++) {
+            String cellName = cellNames[i];
+            T searchBase = fromHandle[i] ? cellLookup.getRoot() : base;
+            List<T> cells = cellLookup.getHierCellInstsFromWildcardName(searchBase, cellName).collect(Collectors.toList());
             if (cells.isEmpty()) {
                 System.out.println("did not find cell for " + cellName);
             } else {

@@ -23,7 +23,13 @@
 package com.xilinx.rapidwright.design.xdc.parser;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
+
+import tcl.lang.Interp;
+import tcl.lang.TclException;
+import tcl.lang.TclList;
+import tcl.lang.TclObject;
 
 public class XDCTools {
     public static boolean stringNeedsBraces(String s) {
@@ -46,12 +52,64 @@ public class XDCTools {
      * @return True if the name has to be quoted to be read back as itself.
      */
     public static boolean nameNeedsQuoting(String name) {
-        if (stringNeedsBraces(name)) return true;
+        if (name.isEmpty() || stringNeedsBraces(name)) return true;
         for (int i = 0; i < name.length(); i++) {
             char c = name.charAt(i);
             if (Character.isWhitespace(c) || TCL_SPECIAL.indexOf(c) >= 0) return true;
         }
         return false;
+    }
+
+    /**
+     * Checks whether a pin/port name needs quoting as a single Tcl word, allowing numeric bus
+     * indices such as {@code reg[0]/C} to remain unbraced (matching Vivado and
+     * {@link com.xilinx.rapidwright.design.xdc.XDCParser}'s bracket resolver) while quoting
+     * non-numeric brackets, {@code $}, whitespace, braces, backslashes, quotes, semicolons,
+     * wildcards, and empty strings.
+     *
+     * @param name The pin or port name.
+     * @return True if the name must be quoted to be read back as itself.
+     */
+    public static boolean pinNameNeedsQuoting(String name) {
+        if (name.isEmpty()) return true;
+        int len = name.length();
+        for (int i = 0; i < len; i++) {
+            char c = name.charAt(i);
+            if (c == '[') {
+                int j = i + 1;
+                while (j < len && name.charAt(j) >= '0' && name.charAt(j) <= '9') {
+                    j++;
+                }
+                if (j == i + 1 || j >= len || name.charAt(j) != ']') {
+                    return true;
+                }
+                i = j;
+                continue;
+            }
+            if (c == ']' || Character.isWhitespace(c) || c == '*' || TCL_SPECIAL.indexOf(c) >= 0) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Checks whether a name can appear safely as an element inside a flat braced Tcl list
+     * {@code {a b c}} without splitting, list-quoting, or brace/backslash ambiguity.
+     *
+     * @param name The element string.
+     * @return True if the string is non-empty and contains no whitespace, braces, backslashes, or
+     *         double quotes.
+     */
+    public static boolean isSimpleTclListElement(String name) {
+        if (name.isEmpty()) return false;
+        for (int i = 0; i < name.length(); i++) {
+            char c = name.charAt(i);
+            if (Character.isWhitespace(c) || c == '{' || c == '}' || c == '\\' || c == '"') {
+                return false;
+            }
+        }
+        return true;
     }
 
     /**
@@ -65,18 +123,79 @@ public class XDCTools {
      */
     public static String quotedName(String name) {
         if (!nameNeedsQuoting(name)) return name;
-        if (name.indexOf('{') < 0 && name.indexOf('}') < 0 && name.indexOf('\\') < 0) {
+        if (name.indexOf('{') < 0 && name.indexOf('}') < 0 && name.indexOf('\\') < 0
+                && name.indexOf('\n') < 0 && name.indexOf('\r') < 0) {
             return '{' + name + '}';
         }
         StringBuilder sb = new StringBuilder(name.length() + 8);
         for (int i = 0; i < name.length(); i++) {
             char c = name.charAt(i);
-            if (Character.isWhitespace(c) || TCL_SPECIAL.indexOf(c) >= 0) {
-                sb.append('\\');
+            if (c == '\n') {
+                sb.append("\\n");
+            } else if (c == '\r') {
+                sb.append("\\r");
+            } else if (c == '\t') {
+                sb.append("\\t");
+            } else {
+                if (Character.isWhitespace(c) || TCL_SPECIAL.indexOf(c) >= 0) {
+                    sb.append('\\');
+                }
+                sb.append(c);
             }
-            sb.append(c);
         }
         return sb.toString();
+    }
+
+    /**
+     * Formats an object getter call such as {@code [get_cells ...]}, {@code [get_pins ...]}, or
+     * {@code [get_nets ...]} with safe Tcl quoting/list encoding for all names.
+     *
+     * @param command              The getter command name (e.g. {@code "get_cells"}).
+     * @param names                The object names in the collection.
+     * @param allowNumericBrackets Whether single-item numeric bus indices (e.g. {@code reg[0]/C})
+     *                             may remain unbraced.
+     * @return The formatted Tcl command substitution string.
+     */
+    public static String formatObjectQuery(String command, List<String> names, boolean allowNumericBrackets) {
+        if (names.isEmpty()) {
+            return "[" + command + " [list]]";
+        }
+        boolean allSimple = true;
+        for (String name : names) {
+            if (!isSimpleTclListElement(name)) {
+                allSimple = false;
+                break;
+            }
+        }
+        if (!allSimple) {
+            StringBuilder sb = new StringBuilder();
+            sb.append('[').append(command).append(" [list");
+            for (String name : names) {
+                sb.append(' ').append(quotedName(name));
+            }
+            return sb.append("]]").toString();
+        }
+        if (names.size() == 1) {
+            String only = names.get(0);
+            boolean needsQuote = allowNumericBrackets ? pinNameNeedsQuoting(only) : nameNeedsQuoting(only);
+            return "[" + command + " " + (needsQuote ? quotedName(only) : only) + "]";
+        }
+        return "[" + command + " {" + String.join(" ", names) + "}]";
+    }
+
+    /**
+     * Formats a single-object getter such as {@code [get_cells {name}]} or {@code [get_nets {name}]},
+     * falling back to {@code [list ...]} when {@code name} cannot safely appear inside a flat braced list.
+     *
+     * @param command The getter command name (e.g. {@code "get_cells"} or {@code "get_nets"}).
+     * @param name    The single object name.
+     * @return The formatted Tcl command substitution string.
+     */
+    public static String formatSingleBracedObjectQuery(String command, String name) {
+        if (isSimpleTclListElement(name)) {
+            return "[" + command + " {" + name + "}]";
+        }
+        return "[" + command + " [list " + quotedName(name) + "]]";
     }
 
     /**
@@ -144,6 +263,33 @@ public class XDCTools {
             words.add(word.toString());
         }
         return words;
+    }
+
+    /**
+     * Parses a Tcl pattern argument (scalar or Tcl list) into individual pattern strings using
+     * {@link TclList#getElements(Interp, TclObject)}. When {@code patternArg} is {@code null}, returns a singleton
+     * list containing {@code defaultPattern} (or an empty list if {@code defaultPattern} is {@code null}). If
+     * {@code patternArg} is not a syntactically valid Tcl list (e.g. a raw regular expression containing an unbalanced
+     * brace), falls back to treating its raw string value as a single pattern.
+     */
+    static List<String> extractPatterns(Interp interp, TclObject patternArg, String defaultPattern) {
+        if (patternArg == null) {
+            return defaultPattern == null ? Collections.emptyList() : Collections.singletonList(defaultPattern);
+        }
+        try {
+            TclObject[] elems = TclList.getElements(interp, patternArg);
+            List<String> out = new ArrayList<>(elems.length);
+            for (TclObject elem : elems) {
+                String s = elem.toString();
+                if (!s.isEmpty()) {
+                    out.add(s);
+                }
+            }
+            return out;
+        } catch (TclException e) {
+            String raw = patternArg.toString();
+            return raw.isEmpty() ? Collections.emptyList() : Collections.singletonList(raw);
+        }
     }
 
     /** Characters, besides whitespace, that Tcl gives a meaning to within a word */
