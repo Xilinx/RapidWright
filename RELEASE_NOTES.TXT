@@ -1,3 +1,27 @@
+============= RapidWright 2026.2.0-beta released on 2026-11-30 ================
+Notes:
+  - [EDIFNetlist] Read the EDN files of the Tcl load script in braces (#1558)
+  - [TestDesign] Wait for the DCP pieces left running by the export failure test (#1557)
+  - [Tests] Compile the tests with Java 8; machine-independent orphan net test #132 (#1556)
+  - [RWRoute] Keep the source of a net none of whose connections could be routed (#1555)
+  - [Tests] Fix the Versal timing-driven and polynomial generator tests with Vivado (#1553)
+  - [EDIFTools] Link out-of-context designs as such in the Tcl load script (#1554)
+  - [FittedCellArcLibrary] Do not use {@value} for the "<none>" constant (#1552)
+  - [ParallelEDIFParser] Do not follow netlist changes while linking port insts (#1550)
+  - [FileTools] Make isDataBinary() thread-safe (#1551)
+  - [RouteNodeGraph] Preserve nets that have PIPs without an end wire (#1548)
+  - [RWRoute] Versal timing model; refit UltraScale+ timing; clocks and hold (#1547)
+  - [EDIFTools/ParallelismTools] Address 2026.1.2 review comments (#1531)
+  - 2026.2.0 Device Unisims update
+  - [SiteInst] Map between site net and site wire indices 
+  - [Cell] Derive logical-to-physical pin mappings from the P2L array instead of caching a map per cell 
+  - [Node] Resolve wires via augmented tile patterns when base entry is missing 
+  - DCP file read/write fixes
+
+
+API Additions:
+
+
 ============= RapidWright 2026.1.2-beta released on 2026-11-11 ================
 Notes:
   - [LaunchTestsOnLsf] Run test jobs only on hosts with free /tmp space (#1530)
