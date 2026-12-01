@@ -28,7 +28,6 @@ import java.util.Optional;
 
 import tcl.lang.Command;
 import tcl.lang.Interp;
-import tcl.lang.ReflectObject;
 import tcl.lang.TclException;
 import tcl.lang.TclList;
 import tcl.lang.TclObject;
@@ -64,7 +63,7 @@ public class UnsupportedGetterCommand implements Command {
             if (obj.getInternalRep() instanceof TclList) {
                 TclObject[] elements = TclList.getElements(interp, obj);
                 return Arrays.stream(elements).anyMatch(elem -> containsUnsupportedCmdResults(lookup, interp, elem, true));
-            } else if (obj.getInternalRep() instanceof ReflectObject) {
+            } else if (TclHashIdentifiedObject.isWrappedObject(obj)) {
                 Optional<?> designObject = DesignObject.unwrapTclObject(interp, obj, lookup);
                 if (!designObject.isPresent()) {
                     return true;

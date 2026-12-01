@@ -29,7 +29,6 @@ import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.ArrayList;
 import java.util.Arrays;
-import java.util.Comparator;
 import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -80,6 +79,14 @@ public class GetCellsCommand<T> implements Command {
         TclObject cellName = null;
 
         for (int i = 1; i < argv.length; i++) {
+            if (TclHashIdentifiedObject.isNonFlagObjectArg(interp, argv[i])) {
+                if (cellName != null) {
+                    String s = new UnsupportedCmdResult<>(interp, argv, cellLookup, false, false).toString();
+                    throw new RuntimeException("Duplicate cell-name string or unsupported flag: "+s);
+                }
+                cellName = argv[i];
+                continue;
+            }
             String item = argv[i].toString();
             switch (item) {
                 case "-hier":
@@ -199,7 +206,7 @@ public class GetCellsCommand<T> implements Command {
                 }
             }
         }
-        sorted.sort(Comparator.comparing(cellLookup::getAbsoluteOriginalName));
+        XDCTools.sortByKey(sorted, cellLookup::getAbsoluteOriginalName);
         TclObject list = TclList.newInstance();
         for (T cell : sorted) {
             TclList.append(interp, list, cellLookup.toReflectObj(interp, cell));
@@ -426,14 +433,10 @@ public class GetCellsCommand<T> implements Command {
         if (cells.isEmpty()) {
             System.out.println("did not find cell for call "+Arrays.toString(argv));
         } else {
-            cells.stream().sorted(Comparator.comparing(cellLookup::getAbsoluteOriginalName))
-                    .forEach(cell-> {
-                        try {
-                            TclList.append(interp, list, cellLookup.toReflectObj(interp, cell));
-                        } catch (TclException e) {
-                            throw new RuntimeException(e);
-                        }
-                    });
+            XDCTools.sortByKey(cells, cellLookup::getAbsoluteOriginalName);
+            for (T cell : cells) {
+                TclList.append(interp, list, cellLookup.toReflectObj(interp, cell));
+            }
         }
         interp.setResult(list);
         return true;
@@ -456,37 +459,46 @@ public class GetCellsCommand<T> implements Command {
 
     private boolean simpleGetCells(Interp interp, TclObject cellName) throws TclException {
         List<String> rawPatterns = XDCTools.extractPatterns(interp, cellName, null);
-        String[] cellNames = new String[rawPatterns.size()];
-        boolean[] fromHandle = new boolean[rawPatterns.size()];
+        String[] names = new String[rawPatterns.size()];
+        boolean[] fromHandles = new boolean[rawPatterns.size()];
         for (int i = 0; i < rawPatterns.size(); i++) {
             String raw = rawPatterns.get(i);
-            fromHandle[i] = TclHashIdentifiedObject.containsStringifiedObject(raw);
-            String unpacked = fromHandle[i] ? TclHashIdentifiedObject.tryUnpackAsString(interp, raw, cellLookup) : raw;
-            if (unpacked == null) {
+            boolean fromHandle = TclHashIdentifiedObject.containsStringifiedObject(raw);
+            String name = fromHandle ? TclHashIdentifiedObject.tryUnpackAsString(interp, raw, cellLookup) : raw;
+            if (name == null) {
                 return false;
             }
-            cellNames[i] = unpacked;
+            names[i] = name;
+            fromHandles[i] = fromHandle;
         }
-        simpleGetCellsList(interp, cellNames, fromHandle);
+        T base = cellLookup.getCurrentInstance();
+        TclObject list = TclList.newInstance();
+        for (int i = 0; i < names.length; i++) {
+            appendSimpleCells(interp, list, base, names[i], fromHandles[i]);
+        }
+        interp.setResult(list);
         return true;
     }
 
-    private void simpleGetCellsList(Interp interp, String[] cellNames, boolean[] fromHandle) throws TclException {
-        T base = cellLookup.getCurrentInstance();
-        TclObject list = TclList.newInstance();
-        for (int i = 0; i < cellNames.length; i++) {
-            String cellName = cellNames[i];
-            T searchBase = fromHandle[i] ? cellLookup.getRoot() : base;
-            List<T> cells = cellLookup.getHierCellInstsFromWildcardName(searchBase, cellName).collect(Collectors.toList());
-            if (cells.isEmpty()) {
+    private void appendSimpleCells(Interp interp, TclObject list, T base, String cellName, boolean fromHandle) throws TclException {
+        T searchBase = fromHandle ? cellLookup.getRoot() : base;
+        if (cellLookup.isChildLookupByOriginalName() && !FilterExpression.hasUnescapedWildcard(cellName)) {
+            T res = cellLookup.getLiteralHierCellInst(searchBase, cellName);
+            if (res == null) {
                 System.out.println("did not find cell for " + cellName);
             } else {
-                cells.sort(Comparator.comparing(cellLookup::getAbsoluteOriginalName));
-                for (T cell : cells) {
-                    TclList.append(interp, list, cellLookup.toReflectObj(interp, cell));
-                }
+                TclList.append(interp, list, cellLookup.toReflectObj(interp, res));
+            }
+            return;
+        }
+        List<T> cells = cellLookup.getHierCellInstsFromWildcardName(searchBase, cellName).collect(Collectors.toList());
+        if (cells.isEmpty()) {
+            System.out.println("did not find cell for " + cellName);
+        } else {
+            XDCTools.sortByKey(cells, cellLookup::getAbsoluteOriginalName);
+            for (T cell : cells) {
+                TclList.append(interp, list, cellLookup.toReflectObj(interp, cell));
             }
         }
-        interp.setResult(list);
     }
 }

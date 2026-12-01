@@ -45,6 +45,7 @@ import com.xilinx.rapidwright.design.xdc.parser.ObjectGetterCommand;
 import com.xilinx.rapidwright.design.xdc.parser.RegularEdifCellLookup;
 import com.xilinx.rapidwright.design.xdc.parser.ResizePBlockCommand;
 import com.xilinx.rapidwright.design.xdc.parser.SetPropertyCommand;
+import com.xilinx.rapidwright.design.xdc.parser.TclHashIdentifiedObject;
 import com.xilinx.rapidwright.design.xdc.parser.UnsupportedGetterCommand;
 import com.xilinx.rapidwright.design.xdc.parser.UnsupportedIfCommand;
 import com.xilinx.rapidwright.design.xdc.parser.UnsupportedSetterCommand;
@@ -224,7 +225,11 @@ public class XDCParser {
                 }
             }
         }  finally {
-            interp.dispose();
+            try {
+                interp.dispose();
+            } finally {
+                TclHashIdentifiedObject.clear(interp);
+            }
             if (cellLookup != null) {
                 cellLookup.resetCurrentInstance();
                 if (!callerCaches) cellLookup.setCacheAllCellInsts(false);

@@ -80,8 +80,8 @@ public abstract class DesignObject<T> {
      * {@link UnsupportedCmdResult}.
      */
     static boolean flattenReflectObjects(Interp interp, TclObject obj, List<Object> out) throws TclException {
-        if (obj.getInternalRep() instanceof ReflectObject) {
-            Object ref = ReflectObject.get(interp, obj);
+        if (TclHashIdentifiedObject.isWrappedObject(obj)) {
+            Object ref = TclHashIdentifiedObject.unwrapObject(interp, obj);
             if (ref instanceof UnsupportedCmdResult<?>) {
                 return false;
             }
@@ -114,8 +114,8 @@ public abstract class DesignObject<T> {
      * @throws TclException
      */
     public static <T> Optional<DesignObject<T>> unwrapTclObject(Interp interp, TclObject obj, EdifCellLookup<T> lookup) throws TclException {
-        if (obj.getInternalRep() instanceof ReflectObject) {
-            return Optional.of(requireCastUnwrappedObject(ReflectObject.get(interp, obj), lookup));
+        if (TclHashIdentifiedObject.isWrappedObject(obj)) {
+            return Optional.of(requireCastUnwrappedObject(TclHashIdentifiedObject.unwrapObject(interp, obj), lookup));
         }
         if (obj.getInternalRep() instanceof TclList) {
             List<Object> refs = new ArrayList<>();
@@ -153,8 +153,8 @@ public abstract class DesignObject<T> {
 
     private static String objDebugInfo(Interp interp, TclObject obj) {
         try {
-            if (obj.getInternalRep() instanceof ReflectObject) {
-                Object ref = ReflectObject.get(interp, obj);
+            if (TclHashIdentifiedObject.isWrappedObject(obj)) {
+                Object ref = TclHashIdentifiedObject.unwrapObject(interp, obj);
                 return " is reflect object type " + ref.getClass() + ": " + ref;
             } else if (obj.getInternalRep() instanceof TclList) {
                 return " is list: ["+ Arrays.stream(TclList.getElements(interp, obj)).map(o->objDebugInfo(interp,o)).collect(Collectors.joining(", "))+"]";

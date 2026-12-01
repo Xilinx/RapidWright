@@ -76,6 +76,15 @@ public class CurrentInstanceCommand<T> implements Command {
     private void applyScopeChange(Interp interp, TclObject[] argv) throws TclException {
         TclObject arg = null;
         for (int i = 1; i < argv.length; i++) {
+            if (TclHashIdentifiedObject.isNonFlagObjectArg(interp, argv[i])) {
+                if (arg != null) {
+                    cellLookup.setScopeValid(false);
+                    interp.resetResult();
+                    return;
+                }
+                arg = argv[i];
+                continue;
+            }
             String s = argv[i].toString();
             if (s.equals("-quiet") || s.equals("-verbose")) {
                 continue;

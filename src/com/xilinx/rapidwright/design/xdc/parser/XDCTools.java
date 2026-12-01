@@ -23,11 +23,12 @@
 package com.xilinx.rapidwright.design.xdc.parser;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
+import java.util.function.Function;
 
 import tcl.lang.Interp;
-import tcl.lang.ReflectObject;
 import tcl.lang.TclException;
 import tcl.lang.TclList;
 import tcl.lang.TclObject;
@@ -277,8 +278,8 @@ public class XDCTools {
         if (patternArg == null) {
             return defaultPattern == null ? Collections.emptyList() : Collections.singletonList(defaultPattern);
         }
-        if (patternArg.getInternalRep() instanceof ReflectObject) {
-            // Avoid shimmering a ReflectObject in-place into a TclList, which would dispose its ReflectObject entry
+        if (TclHashIdentifiedObject.isWrappedObject(patternArg)) {
+            // Avoid shimmering a wrapped object handle in-place into a TclList
             String raw = patternArg.toString();
             return raw.isEmpty() ? Collections.emptyList() : Collections.singletonList(raw);
         }
@@ -295,6 +296,43 @@ public class XDCTools {
         } catch (TclException e) {
             String raw = patternArg.toString();
             return raw.isEmpty() ? Collections.emptyList() : Collections.singletonList(raw);
+        }
+    }
+
+    /**
+     * Sorts {@code items} in-place in ascending lexicographic order of {@code keyExtractor.apply(item)},
+     * computing each element's sort key at most once (Schwartzian transform) instead of O(log N) times
+     * during comparisons. Preserves the relative order of elements with equal keys (stable sort).
+     */
+    static <E> void sortByKey(List<E> items, Function<E, String> keyExtractor) {
+        int n = items.size();
+        if (n <= 1) {
+            return;
+        }
+        @SuppressWarnings("unchecked")
+        KeyedItem<E>[] keyed = new KeyedItem[n];
+        for (int i = 0; i < n; i++) {
+            E item = items.get(i);
+            keyed[i] = new KeyedItem<>(keyExtractor.apply(item), item);
+        }
+        Arrays.sort(keyed);
+        for (int i = 0; i < n; i++) {
+            items.set(i, keyed[i].item);
+        }
+    }
+
+    private static final class KeyedItem<E> implements Comparable<KeyedItem<E>> {
+        final String key;
+        final E item;
+
+        KeyedItem(String key, E item) {
+            this.key = key;
+            this.item = item;
+        }
+
+        @Override
+        public int compareTo(KeyedItem<E> other) {
+            return this.key.compareTo(other.key);
         }
     }
 
