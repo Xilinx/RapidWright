@@ -41,6 +41,8 @@ import com.xilinx.rapidwright.edif.EDIFTools;
 import com.xilinx.rapidwright.support.RapidWrightDCP;
 import com.xilinx.rapidwright.support.rwroute.RouterHelperSupport;
 import com.xilinx.rapidwright.timing.delayestimator.DelayEstimator;
+import com.xilinx.rapidwright.timing.family.Corner;
+import com.xilinx.rapidwright.timing.sta.FamilyArcProvider;
 import com.xilinx.rapidwright.util.Pair;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Assumptions;
@@ -412,19 +414,20 @@ public class TestRouterHelper {
     @ParameterizedTest
     @CsvSource({
             // Sink pin, the INT tile node it projects to, its expected delay (the fitted UltraScale+ model at
-            // SLOW_MAX: e.g. for B3, the delays of its six nodes after the source's), and
-            // whether to reverse the order that the net's PIPs are given in
-            "B3,INT_X54Y135/IMUX_W25,130,false",
-            "B3,INT_X54Y135/IMUX_W25,130,true",
-            "D5,INT_X54Y135/IMUX_W31,130,false",
-            "D5,INT_X54Y135/IMUX_W31,130,true",
-            "H3,INT_X54Y135/IMUX_W33,130,false",
-            "H3,INT_X54Y135/IMUX_W33,130,true",
+            // SLOW_MAX: e.g. for B3, the delays of the seven nodes from the source's to it and the fanout
+            // delays that they incur where the net branches), and whether to reverse the order that the
+            // net's PIPs are given in
+            "B3,INT_X54Y135/IMUX_W25,158,false",
+            "B3,INT_X54Y135/IMUX_W25,158,true",
+            "D5,INT_X54Y135/IMUX_W31,158,false",
+            "D5,INT_X54Y135/IMUX_W31,158,true",
+            "H3,INT_X54Y135/IMUX_W33,158,false",
+            "H3,INT_X54Y135/IMUX_W33,158,true",
             // A1 is the only sink reached through the reversed PIP below; walking that PIP in the
             // direction the device declares for it instead cuts A1 off from the two nodes ahead of it
-            // (part of its 179 ps)
-            "A1,INT_X54Y136/IMUX_W10,179,false",
-            "A1,INT_X54Y136/IMUX_W10,179,true"
+            // (part of its 203 ps)
+            "A1,INT_X54Y136/IMUX_W10,203,false",
+            "A1,INT_X54Y136/IMUX_W10,203,true"
     })
     public void testGetSourceToSinkINTNodeDelays(String sinkPinName, String sinkNodeName,
                                                  short expectedDelay, boolean reversePipOrder) {
@@ -477,16 +480,25 @@ public class TestRouterHelper {
         Map<SitePinInst, Pair<Node,Short>> sinkNodeDelays = RouterHelper.getSourceToSinkINTNodeDelays(net, estimator);
         Assertions.assertEquals(net.getSinkPins().size(), sinkNodeDelays.size());
 
-        Pair<Node,Short> nodeDelay = null;
-        for (Map.Entry<SitePinInst, Pair<Node,Short>> e : sinkNodeDelays.entrySet()) {
-            if (e.getKey().getName().equals(sinkPinName)) {
-                nodeDelay = e.getValue();
+        SitePinInst sink = null;
+        for (SitePinInst p : sinkNodeDelays.keySet()) {
+            if (p.getName().equals(sinkPinName)) {
+                sink = p;
                 break;
             }
         }
-        Assertions.assertNotNull(nodeDelay);
+        Assertions.assertNotNull(sink);
+        Pair<Node,Short> nodeDelay = sinkNodeDelays.get(sink);
         Assertions.assertEquals(sinkNodeName, nodeDelay.getFirst().toString());
         Assertions.assertEquals(expectedDelay, (short) nodeDelay.getSecond());
+
+        // With the pin delay, that is the route delay that the timing analysis charges this connection (the node
+        // of a slice input pin is its INT tile node), up to the rounding
+        FamilyArcProvider provider = new FamilyArcProvider(design, estimator, Corner.SLOW_MAX, estimator,
+                Corner.SLOW_MAX);
+        float routeDelay = provider.getRoutedDelays(net, net.getSource(), sink)[0];
+        Assertions.assertEquals(routeDelay - estimator.getPinDelay(net.getSource(), sink), nodeDelay.getSecond(),
+                0.51f);
     }
 
     /**
@@ -536,9 +548,9 @@ public class TestRouterHelper {
 
     /**
      * A direct connection (e.g. COUT -> CIN) projects onto no INT tile node, so the sink's own
-     * node stands in for one and no route delay is accumulated. When its PIP is present the sink
-     * is reached and reported with a zero delay; when it is absent the sink is unreached and
-     * omitted, leaving a caller free to estimate a delay for it.
+     * node stands in for one. When its PIP is present the sink is reached and reported with the
+     * delay of its dedicated route, which is that of the source's node; when it is absent the sink
+     * is unreached and omitted, leaving a caller free to estimate a delay for it.
      */
     @ParameterizedTest
     @ValueSource(booleans = {true, false})
@@ -567,7 +579,8 @@ public class TestRouterHelper {
                     "A routed direct connection must be reported as reached");
             // No INT tile node is walked through, so the sink node stands in for its INT node
             Assertions.assertEquals(sink.getConnectedNode(), sinkNodeDelay.getFirst());
-            Assertions.assertEquals((short) 0, sinkNodeDelay.getSecond().shortValue());
+            Assertions.assertEquals(RouterHelper.computeNodeDelay(estimator, source.getConnectedNode()),
+                    sinkNodeDelay.getSecond().shortValue());
         } else {
             Assertions.assertNull(sinkNodeDelay,
                     "An unrouted direct connection must not have a routed delay");

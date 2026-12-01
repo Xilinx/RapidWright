@@ -617,8 +617,13 @@ public class RouterHelper {
      * (e.g. COUT -> CIN), to the sink's own node. Sinks that are not reached are omitted, so that
      * a caller can tell one not routed to yet from one whose delay is genuinely zero.
      * Delay is charged no further than that node: its pinfeed delay is carried by the node itself,
-     * and any interface PIP beyond it is outside this model, so how the sink is reached from it
-     * does not change the delay.
+     * and neither the nodes beyond it nor the pin delay of the connection
+     * ({@link DelayEstimator#getPinDelay(SitePinInst, SitePinInst)}) are included.
+     * The delay is that of the nodes from the source's node to that node, as the timing analysis
+     * charges them to the connection: their node and transition delays and, with a delay estimator
+     * that has them, the fanout delays that they incur where the net's routing branches (see
+     * {@link DelayEstimator#getFanoutDelay(Node, int)} and {@link DelayEstimator#getFanoutLoadDelay(Node, int)};
+     * a sink pin counts as a load of the nodes leading to it once the routing reaches the pin's own node).
      * Delays are accumulated source-first over the routing trees from {@link NetTools#getNodeTrees(Net)}.
      * The net's routing is assumed to be loop-free and not multiply-driven.
      * @param net The target net; it may be partially routed, but it must not be static since a
@@ -632,28 +637,55 @@ public class RouterHelper {
             throw new RuntimeException("ERROR: Cannot compute route delays of static net " + net.getName());
         }
 
-        // NetTools supplies only source-rooted trees and handles reversed PIPs. Accumulate
-        // delays in source-to-sink order so each driver's delay is known before its fanouts.
-        Map<Node, Integer> delayMap = new HashMap<>();
-        Queue<NetTools.NodeTree> queue = new ArrayDeque<>();
-        for (NetTools.NodeTree root : NetTools.getNodeTrees(net)) {
-            delayMap.put(root, 0);
-            queue.add(root);
+        // NetTools supplies only source-rooted trees and handles reversed PIPs. List the nodes in
+        // source-to-sink order, each with its driver, so each driver's delay is known before its fanouts.
+        List<NetTools.NodeTree> nodes = new ArrayList<>(NetTools.getNodeTrees(net));
+        Map<Node, NetTools.NodeTree> drivers = new HashMap<>();
+        for (NetTools.NodeTree root : nodes) {
+            drivers.put(root, null);
         }
-        while (!queue.isEmpty()) {
-            NetTools.NodeTree driver = queue.remove();
-            int driverDelay = delayMap.get(driver);
+        for (int i = 0; i < nodes.size(); i++) {
+            NetTools.NodeTree driver = nodes.get(i);
             for (NetTools.NodeTree node : driver.fanouts) {
-                if (delayMap.containsKey(node)) {
+                if (!drivers.containsKey(node)) {
+                    drivers.put(node, driver);
+                    nodes.add(node);
+                }
+            }
+        }
+
+        // The number of sink pins that the routing reaches through each node, which its fanout load delay depends on
+        Map<Node, Integer> numLoads = new HashMap<>();
+        if (estimator.hasFanoutDelays()) {
+            for (SitePinInst sink : net.getSinkPins()) {
+                Node node = sink.getConnectedNode();
+                if (drivers.get(node) == null) {
+                    // The routing does not reach the pin's node through a PIP
                     continue;
                 }
-                int delay = driverDelay;
-                if (estimator.isInterconnectNode(node)) {
-                    delay += computeNodeDelay(estimator, node) + estimator.getExtraDelay(driver, node);
+                for (; node != null; node = drivers.get(node)) {
+                    numLoads.merge(node, 1, Integer::sum);
                 }
-                delayMap.put(node, delay);
-                queue.add(node);
             }
+        }
+
+        Map<Node, Float> delayMap = new HashMap<>();
+        for (NetTools.NodeTree node : nodes) {
+            // A source's node has no driver
+            NetTools.NodeTree driver = drivers.get(node);
+            float delay = 0;
+            if (driver != null) {
+                // Every route through the driver incurs the fanout delay of its branches
+                delay = delayMap.get(driver) + estimator.getFanoutDelay(driver, driver.fanouts.size());
+            }
+            if (estimator.isInterconnectNode(node)) {
+                delay += computeNodeDelay(estimator, node);
+                if (driver != null) {
+                    delay += estimator.getExtraDelay(driver, node);
+                }
+            }
+            delay += estimator.getFanoutLoadDelay(node, numLoads.getOrDefault(node, 0));
+            delayMap.put(node, delay);
         }
 
         Map<SitePinInst, Pair<Node,Short>> sinkNodeDelays = new HashMap<>();
@@ -668,12 +700,12 @@ public class RouterHelper {
                 }
             }
 
-            Integer delay = delayMap.get(sinkNode);
+            Float delay = delayMap.get(sinkNode);
             if (delay == null) {
                 // The net's routing does not reach this sink, so it has no route delay to recover
                 continue;
             }
-            sinkNodeDelays.put(sink, new Pair<>(sinkNode, delay.shortValue()));
+            sinkNodeDelays.put(sink, new Pair<>(sinkNode, (short) Math.round(delay)));
         }
 
         return sinkNodeDelays;
