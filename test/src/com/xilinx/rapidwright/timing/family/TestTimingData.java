@@ -58,7 +58,7 @@ public class TestTimingData {
      */
     @Test
     public void testChecksums() {
-        checkChecksums("ultrascaleplus", 0x9f0b6eaa3dbbadbbL, 0xf1dad110a2b14e7aL, 0x0efd6076d3c6b9bcL);
+        checkChecksums("ultrascaleplus", 0xfc641f458e1a9e83L, 0xf1dad110a2b14e7aL, 0x0efd6076d3c6b9bcL);
         checkChecksums("versal_gen1", 0x30e645994ede44a4L, 0xbc0708538958ec22L, 0x64d3151282fa3232L);
         checkChecksums("versal_gen2", 0x84dcb322dfced79aL, 0xb5e0e2bff21382edL, 0x87596191ac44bf4cL);
     }
@@ -119,6 +119,41 @@ public class TestTimingData {
         Assertions.assertEquals(0.952f, UltraScalePlusTimingFamily.getInterconnectParams(Corner.SLOW_MIN).getSpeedScale("3"));
         // UltraScale+ fanout delays scale like the other route delays
         Assertions.assertEquals(p.getSpeedScale("3"), p.getFanoutSpeedScale("3"));
+    }
+
+    /**
+     * The per-class interconnect factors of UltraScale+: only at the minimum corners and only for the grades whose
+     * minimum-corner delays do not scale in proportion across node classes (-3 and -1 at SLOW_MIN, -2LV and -1LV at both
+     * minimum corners), with -1L, -1M, -1Q and -2LVI as -1 and -2LV; the maximum corners and -2 / -2L keep one factor.
+     */
+    @Test
+    public void testUltraScalePlusClassSpeedScales() {
+        for (Corner c : new Corner[]{Corner.SLOW_MAX, Corner.FAST_MAX}) {
+            Assertions.assertFalse(UltraScalePlusTimingFamily.getInterconnectParams(c).hasClassSpeedScales(), c.name());
+        }
+        InterconnectParams sn = UltraScalePlusTimingFamily.getInterconnectParams(Corner.SLOW_MIN);
+        InterconnectParams fn = UltraScalePlusTimingFamily.getInterconnectParams(Corner.FAST_MIN);
+        for (String g : new String[]{"3", "1", "1L", "1M", "1Q", "2LV", "2LVI", "1LV"}) {
+            Assertions.assertNotNull(sn.getClassSpeedScales(g), g);
+        }
+        for (String g : new String[]{"2", "2L"}) {
+            Assertions.assertNull(sn.getClassSpeedScales(g), g);
+            Assertions.assertNull(fn.getClassSpeedScales(g), g);
+        }
+        for (String g : new String[]{"3", "1", "1L"}) {
+            Assertions.assertNull(fn.getClassSpeedScales(g), g);
+        }
+        Assertions.assertArrayEquals(sn.getClassSpeedScales("1"), sn.getClassSpeedScales("1L"));
+        Assertions.assertArrayEquals(sn.getClassSpeedScales("2LV"), sn.getClassSpeedScales("2LVI"));
+        Assertions.assertArrayEquals(fn.getClassSpeedScales("2LV"), fn.getClassSpeedScales("2LVI"));
+        // At -3 the local nodes gain more than the long wires: a bypass entry more than a LUT entry
+        float[] f3 = sn.getClassSpeedScales("3");
+        int bypass = sn.getNodeClassNames().indexOf("BYPASS");
+        int imux = sn.getNodeClassNames().indexOf("IMUX");
+        Assertions.assertTrue(f3[bypass] < f3[imux] - 0.2f, f3[bypass] + " " + f3[imux]);
+        // The single factors of the grades are unchanged
+        Assertions.assertEquals(0.952f, sn.getSpeedScale("3"));
+        Assertions.assertEquals(1.048f, sn.getSpeedScale("1"));
     }
 
     @Test

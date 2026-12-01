@@ -284,7 +284,9 @@ public final class TimingData {
      * ({@code colClassNames}, {@code colClassRegexes}, {@code rowClassNames}, {@code rowClassRegexes}), the keys
      * of the pin and track deltas, the corners ({@code corner.<n>}) with their terms per node class, their
      * transitions, speed grade and device factors and deltas ({@code <corner>.base} etc., see
-     * {@link InterconnectParams.Builder}), and the lookahead and pre-route delays.
+     * {@link InterconnectParams.Builder}; optionally per-class speed grade factors,
+     * {@code <corner>.classSpeedGrades} and {@code <corner>.classSpeedScales}), and the lookahead and pre-route
+     * delays.
      * @param corner The corner.
      * @return The parameters, shared by all callers.
      * @throws UnsupportedOperationException If the data has no interconnect delays of that corner.
@@ -337,6 +339,9 @@ public final class TimingData {
         }
         if (s.has(c + "fanoutSpeedGrades")) {
             b.setFanoutSpeedScales(s.getStrings(c + "fanoutSpeedGrades"), s.getFloats(c + "fanoutSpeedScales"));
+        }
+        if (s.has(c + "classSpeedGrades")) {
+            b.setClassSpeedScales(s.getStrings(c + "classSpeedGrades"), s.getFloatArrays(c + "classSpeedScales"));
         }
         return b.build();
     }
