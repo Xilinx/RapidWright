@@ -73,7 +73,7 @@ public class AddCellsToPblockCommand<T> implements Command {
         if (cellsDO instanceof UnsupportedCmdResult<?>) {
 
             List<UnsupportedConstraintElement> constraint = UnsupportedConstraintElement.commandToUnsupportedConstraints(interp, objv, cellLookup);
-            constraints.getUnsupportedConstraints().add(constraint);
+            constraints.addUnsupportedConstraint(constraint, cellLookup);
 
             interp.resetResult();
             return;

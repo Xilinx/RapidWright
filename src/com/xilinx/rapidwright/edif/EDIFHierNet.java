@@ -274,7 +274,28 @@ public class EDIFHierNet implements Comparable<EDIFHierNet> {
      * aliases.
      */
     public List<EDIFHierPortInst> getLeafHierPortInsts(boolean includeSourcePins, boolean includeSinkPins, boolean includeTopLevelPins, Set<EDIFHierNet> visited) {
-        if (!includeSourcePins && !includeSinkPins) {
+        return getLeafHierPortInsts(includeSourcePins, includeSinkPins, includeTopLevelPins, visited, true, false);
+    }
+
+    /**
+     * Gets all connected leaf port instances on this hierarchical net and its aliases. Setting
+     * {@code includeSourcePins}, {@code includeSinkPins}, and {@code includeInoutPins} to false will return an empty
+     * list.
+     *
+     * @param includeSourcePins A flag to include source (output) pins in the result.
+     * @param includeSinkPins A flag to include sink (input) pins in the result.
+     * @param includeTopLevelPins A flag to include top-level pins in the result.
+     * @param visited An initial set of EDIFHierNet-s that have already been visited and will not be visited again.
+     *        All visited alias nets are added to this set during traversal.
+     * @param throwOnMultipleSources If true, throws a {@link RuntimeException} when multiple drivers are encountered.
+     * @param includeInoutPins A flag to include bidirectional (inout) leaf pins (and top-level inout pins when
+     *        {@code includeTopLevelPins} is true).
+     * @return The list of matching leaf cell port instances connected to this hierarchical net and its aliases.
+     */
+    public List<EDIFHierPortInst> getLeafHierPortInsts(boolean includeSourcePins, boolean includeSinkPins,
+                                                       boolean includeTopLevelPins, Set<EDIFHierNet> visited,
+                                                       boolean throwOnMultipleSources, boolean includeInoutPins) {
+        if (!includeSourcePins && !includeSinkPins && !includeInoutPins) {
             return Collections.emptyList();
         }
 
@@ -293,17 +314,21 @@ public class EDIFHierNet implements Comparable<EDIFHierNet> {
 
                 boolean isCellPin = relP.getCellInst() != null && relP.getCellInst().getCellType().isLeafCellOrBlackBox();
                 if (isCellPin) {
-                    if ((includeSinkPins && p.isInput()) || (includeSourcePins && p.isOutput())) {
+                    if ((includeSinkPins && p.isInput())
+                            || (includeSourcePins && p.isOutput())
+                            || (includeInoutPins && relP.getDirection() == EDIFDirection.INOUT)) {
                         leafCellPins.add(p);
                     }
                 }
 
-                boolean isToplevelInput = p.getHierarchicalInst().isTopLevelInst() && relP.getCellInst() == null && p.isInput();
-                if (isToplevelInput || (isCellPin && p.isOutput())) {
-                    if (parentNet != null) {
-                        throw new RuntimeException("Multiple sources!");
+                if (throwOnMultipleSources) {
+                    boolean isToplevelInput = p.getHierarchicalInst().isTopLevelInst() && relP.getCellInst() == null && p.isInput();
+                    if (isToplevelInput || (isCellPin && p.isOutput())) {
+                        if (parentNet != null) {
+                            throw new RuntimeException("Multiple sources!");
+                        }
+                        parentNet = net;
                     }
-                    parentNet = net;
                 }
 
                 if (p.getPortInst().getCellInst() == null) {
@@ -312,9 +337,11 @@ public class EDIFHierNet implements Comparable<EDIFHierNet> {
                         final EDIFHierPortInst upPort = p.getPortInParent();
                         final EDIFHierNet upNet = (upPort != null) ? upPort.getHierarchicalNet() : null;
                         if (upNet != null) {
-                            queue.add(upPort.getHierarchicalNet());
+                            queue.add(upNet);
                         }
-                    } else if (includeTopLevelPins && ((includeSinkPins && p.isOutput()) || (includeSourcePins && p.isInput()))) {
+                    } else if (includeTopLevelPins && ((includeSinkPins && p.isOutput())
+                            || (includeSourcePins && p.isInput())
+                            || (includeInoutPins && relP.getDirection() == EDIFDirection.INOUT))) {
                         // Add top-level hierarchical port insts
                         leafCellPins.add(p);
                     }

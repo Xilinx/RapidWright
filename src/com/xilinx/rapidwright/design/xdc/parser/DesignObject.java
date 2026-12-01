@@ -32,6 +32,8 @@ import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
 import com.xilinx.rapidwright.design.xdc.UnsupportedConstraintElement;
+import com.xilinx.rapidwright.edif.EDIFHierNet;
+import com.xilinx.rapidwright.edif.EDIFHierPortInst;
 import tcl.lang.Interp;
 import tcl.lang.ReflectObject;
 import tcl.lang.TclException;
@@ -46,10 +48,11 @@ public abstract class DesignObject<T> {
     /**
      * Casting helper:
      * <ul>
-     *     <li>If the object is an instance of the cell class (T), casts and wraps it into a DesignObject o</li>
+     *     <li>If the object is an instance of the cell class (T), casts and wraps it into a DesignObject</li>
+     *     <li>If the object is an {@link EDIFHierNet} or {@link EDIFHierPortInst}, wraps it into a {@link NetObject} or {@link PinObject}</li>
      *     <li>Casts DesignObjects</li>
-     * </ul
-     * @param obj cell (T) or DesignObject
+     * </ul>
+     * @param obj cell (T), net, pin, or DesignObject
      * @param lookup the cell lookup
      * @return casted object
      * @param <T> the lookup's cell representation
@@ -58,7 +61,47 @@ public abstract class DesignObject<T> {
         if (lookup != null && lookup.getCellClass().isInstance(obj)) {
             return new CellObject<T>(Collections.singletonList(lookup.castCellInst(obj)), lookup);
         }
+        if (obj instanceof EDIFHierNet) {
+            return new NetObject<>(Collections.singletonList((EDIFHierNet) obj), lookup);
+        }
+        if (obj instanceof PinObject.Pin) {
+            return new PinObject<>(Collections.singletonList((PinObject.Pin) obj), lookup);
+        }
+        if (obj instanceof EDIFHierPortInst) {
+            return new PinObject<>(Collections.singletonList(PinObject.Pin.of((EDIFHierPortInst) obj)), lookup);
+        }
         return (DesignObject<T>) obj;
+    }
+
+    /**
+     * Recursively flattens a {@link TclObject} (which may be a {@link ReflectObject} or a possibly nested
+     * {@link TclList} of {@link ReflectObject}s, such as {@code [list [get_cells ...] [get_cells ...]]}) into the
+     * underlying Java objects. Returns {@code false} if any leaf element is not a {@link ReflectObject} or is an
+     * {@link UnsupportedCmdResult}.
+     */
+    static boolean flattenReflectObjects(Interp interp, TclObject obj, List<Object> out) throws TclException {
+        if (obj.getInternalRep() instanceof ReflectObject) {
+            Object ref = ReflectObject.get(interp, obj);
+            if (ref instanceof UnsupportedCmdResult<?>) {
+                return false;
+            }
+            out.add(ref);
+            return true;
+        }
+        if (obj.getInternalRep() instanceof TclList) {
+            TclObject[] elements = TclList.getElements(interp, obj);
+            for (TclObject e : elements) {
+                if (!flattenReflectObjects(interp, e, out)) {
+                    return false;
+                }
+            }
+            return true;
+        }
+        // Empty string in Tcl represents an empty list
+        if (obj.toString().isEmpty()) {
+            return true;
+        }
+        return false;
     }
 
     /**
@@ -71,28 +114,39 @@ public abstract class DesignObject<T> {
      * @throws TclException
      */
     public static <T> Optional<DesignObject<T>> unwrapTclObject(Interp interp, TclObject obj, EdifCellLookup<T> lookup) throws TclException {
-        if (obj.getInternalRep() instanceof TclList) {
-            TclObject[] elements = TclList.getElements(interp, obj);
-            if (!Arrays.stream(elements).allMatch(e-> {
-                try {
-                    return e.getInternalRep() instanceof ReflectObject &&lookup.getCellClass().isInstance(ReflectObject.get(interp,e));
-                } catch (TclException ex) {
-                    throw new RuntimeException(ex);
-                }
-            })) {
-                return Optional.empty();
-            }
-            List<T> cells = Arrays.stream(elements).map(x -> {
-                try {
-                    return lookup.castCellInst(ReflectObject.get(interp, x));
-                } catch (TclException e) {
-                    throw new RuntimeException(e);
-                }
-            }).collect(Collectors.toList());
-            return Optional.of(new CellObject<>(cells, lookup));
-        }
         if (obj.getInternalRep() instanceof ReflectObject) {
             return Optional.of(requireCastUnwrappedObject(ReflectObject.get(interp, obj), lookup));
+        }
+        if (obj.getInternalRep() instanceof TclList) {
+            List<Object> refs = new ArrayList<>();
+            if (!flattenReflectObjects(interp, obj, refs)) {
+                return Optional.empty();
+            }
+            if (refs.isEmpty()) {
+                return Optional.of(new CellObject<>(Collections.emptyList(), lookup));
+            }
+            if (lookup != null && refs.stream().allMatch(r -> lookup.getCellClass().isInstance(r))) {
+                List<T> cells = new ArrayList<>(refs.size());
+                for (Object r : refs) {
+                    cells.add(lookup.castCellInst(r));
+                }
+                return Optional.of(new CellObject<>(cells, lookup));
+            }
+            if (refs.stream().allMatch(r -> r instanceof EDIFHierNet)) {
+                List<EDIFHierNet> nets = new ArrayList<>(refs.size());
+                for (Object r : refs) {
+                    nets.add((EDIFHierNet) r);
+                }
+                return Optional.of(new NetObject<>(nets, lookup));
+            }
+            if (refs.stream().allMatch(r -> r instanceof PinObject.Pin || r instanceof EDIFHierPortInst)) {
+                List<PinObject.Pin> pins = new ArrayList<>(refs.size());
+                for (Object r : refs) {
+                    pins.add(r instanceof PinObject.Pin ? (PinObject.Pin) r : PinObject.Pin.of((EDIFHierPortInst) r));
+                }
+                return Optional.of(new PinObject<>(pins, lookup));
+            }
+            return Optional.empty();
         }
         return Optional.empty();
     }
@@ -132,5 +186,13 @@ public abstract class DesignObject<T> {
 
     public abstract String toXdc();
 
+    public String toXdc(String activeScope) {
+        return toXdc();
+    }
+
     public abstract Stream<UnsupportedConstraintElement> toUnsupportedConstraintElement();
+
+    public Stream<UnsupportedConstraintElement> toUnsupportedConstraintElement(String activeScope) {
+        return toUnsupportedConstraintElement();
+    }
 }

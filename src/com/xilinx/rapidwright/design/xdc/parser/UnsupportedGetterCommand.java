@@ -69,7 +69,8 @@ public class UnsupportedGetterCommand implements Command {
                 if (!designObject.isPresent()) {
                     return true;
                 }
-                return !isInList || !(designObject.get() instanceof CellObject<?>);
+                Object d = designObject.get();
+                return !isInList || !(d instanceof CellObject<?> || d instanceof NetObject<?> || d instanceof PinObject<?>);
             } else if (obj.getInternalRep() instanceof TclString) {
                 return TclHashIdentifiedObject.containsStringifiedObject(obj.toString());
             } else {

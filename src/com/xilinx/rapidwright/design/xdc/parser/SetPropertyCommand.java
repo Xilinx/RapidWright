@@ -36,9 +36,11 @@ import com.xilinx.rapidwright.device.Device;
 import com.xilinx.rapidwright.design.xdc.PackagePinConstraint;
 import com.xilinx.rapidwright.design.xdc.UnsupportedConstraintElement;
 import com.xilinx.rapidwright.design.xdc.XDCConstraints;
+import com.xilinx.rapidwright.edif.EDIFHierNet;
 import tcl.lang.Command;
 import tcl.lang.Interp;
 import tcl.lang.TclException;
+import tcl.lang.TclList;
 import tcl.lang.TclObject;
 
 /**
@@ -46,9 +48,19 @@ import tcl.lang.TclObject;
  * @param <T>
  */
 public class SetPropertyCommand<T> implements Command {
+    /**
+     * Optional observer notified on every property assignment (in Tcl execution order, after {@code -dict}
+     * expansion) with the property name, value, and target {@link DesignObject}.
+     */
+    @FunctionalInterface
+    public interface PropertyListener {
+        void onSetProperty(String key, String value, DesignObject<?> target);
+    }
+
     private final XDCConstraints constraints;
     private final Device dev;
-    private final  EdifCellLookup<T> cellLookup;
+    private final EdifCellLookup<T> cellLookup;
+    private PropertyListener listener;
 
     public SetPropertyCommand(XDCConstraints constraints, Device dev, EdifCellLookup<T> cellLookup) {
         this.constraints = constraints;
@@ -56,19 +68,36 @@ public class SetPropertyCommand<T> implements Command {
         this.cellLookup = cellLookup;
     }
 
+    public void setPropertyListener(PropertyListener listener) {
+        this.listener = listener;
+    }
+
     public void cmdProc(Interp interp, TclObject[] argv)
             throws TclException {
-        String k = argv[1].toString();
-        String v = argv[2].toString();
+        int idx = 1;
+        while (idx < argv.length - 1) {
+            String flag = argv[idx].toString();
+            if (flag.equals("-quiet") || flag.equals("-verbose")) {
+                idx++;
+            } else {
+                break;
+            }
+        }
+        if (idx + 2 > argv.length - 1) {
+            throw new TclException(interp, "wrong # args: should be \"set_property ?-quiet? name value objects\"");
+        }
+        String k = argv[idx].toString();
+        TclObject vObj = argv[idx + 1];
+        String v = vObj.toString();
         DesignObject<?> obj = DesignObject.requireUnwrapTclObject(interp, argv[argv.length - 1], cellLookup);
 
         if (k.equals("-dict")) {
-            String[] items = v.split(" ");
+            TclObject[] items = TclList.getElements(interp, vObj);
             if (items.length % 2 != 0) {
                 throw new TclException(interp, "found odd number of arguments in kv-dict");
             }
             for (int i = 0; i < items.length; i += 2) {
-                storeKV(items[i], items[i + 1], obj);
+                storeKV(items[i].toString(), items[i + 1].toString(), obj);
             }
         } else {
             storeKV(k, v, obj);
@@ -85,27 +114,40 @@ public class SetPropertyCommand<T> implements Command {
     }
 
     private void addUnsupportedKV(String k, String v, DesignObject<?> someObj) {
-        boolean needsBraces = XDCTools.stringNeedsBraces(v);
         Stream<UnsupportedConstraintElement> line = Stream.concat(
                 Stream.of(
                         new UnsupportedConstraintElement.NameConstraintElement("set_property"),
                         new UnsupportedConstraintElement.SyntaxConstraintElement(" "),
-                        new UnsupportedConstraintElement.NameConstraintElement(k),
-                        new UnsupportedConstraintElement.SyntaxConstraintElement(needsBraces ? " {" : " "),
-                        new UnsupportedConstraintElement.NameConstraintElement(v),
-                        new UnsupportedConstraintElement.SyntaxConstraintElement(needsBraces ? "} " : " ")
+                        new UnsupportedConstraintElement.NameConstraintElement(XDCTools.quotedName(k)),
+                        new UnsupportedConstraintElement.SyntaxConstraintElement(" "),
+                        new UnsupportedConstraintElement.NameConstraintElement(XDCTools.quotedName(v)),
+                        new UnsupportedConstraintElement.SyntaxConstraintElement(" ")
                 ),
                 someObj.toUnsupportedConstraintElement()
         );
         List<UnsupportedConstraintElement> l = line.collect(Collectors.toList());
-        constraints.getUnsupportedConstraints().add(l);
+        constraints.addUnsupportedConstraint(l, cellLookup);
     }
 
     private void storeKV(String k, String v, DesignObject<?> someObj) {
+        if (listener != null) {
+            listener.onSetProperty(k, v, someObj);
+        }
         if (someObj instanceof CellObject) {
             for (T cell : ((CellObject<T>) someObj).getCells()) {
                 constraints.getCellProperties().computeIfAbsent(cellLookup.getAbsoluteFinalName(cell), x -> new HashMap<>()).put(k, v);
             }
+            return;
+        }
+        if (someObj instanceof NetObject) {
+            String scope = cellLookup != null ? cellLookup.getCurrentInstanceFinalName() : "";
+            for (EDIFHierNet net : ((NetObject<?>) someObj).getNets()) {
+                constraints.setNetProperty(net.getHierarchicalNetName(), k, v, scope);
+            }
+            return;
+        }
+        if (someObj instanceof PinObject) {
+            addUnsupportedKV(k, v, someObj);
             return;
         }
         if (someObj instanceof UnsupportedCmdResult<?>) {
@@ -118,6 +160,8 @@ public class SetPropertyCommand<T> implements Command {
         NameDesignObject<?> obj = (NameDesignObject<?>) someObj;
         switch (obj.getType()) {
             case Design:
+            case Pin:
+            case Net:
                 addUnsupportedKV(k, v, obj);
                 break;
             case Cell:

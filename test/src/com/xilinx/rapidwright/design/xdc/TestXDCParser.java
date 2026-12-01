@@ -329,7 +329,7 @@ public class TestXDCParser {
                 ),
                 Arguments.of(
                         "set inst [get_cells core_inst/eth_mac_inst/rx_fifo/fifo_inst]\nset_max_delay [get_pins $inst/x/y]",
-                        Arrays.asList("set_max_delay [get_pins core_inst/eth_mac_inst/rx_fifo/fifo_inst/x/y]")
+                        Arrays.asList("set_max_delay [get_cells [list]]")
                 ),
                 Arguments.of(
                         "foreach fifo_inst [get_cells -hier -filter {(ORIG_REF_NAME == axis_async_fifo || REF_NAME == axis_async_fifo)}] {\n" +
@@ -950,6 +950,22 @@ public class TestXDCParser {
         expands.put(
                 "get_cells -quiet -hier -regexp {.*/sync_reg_reg\\[\\d+\\]} -filter {PARENT == sync_reset_inst}",
                 "get_cells {sync_reset_inst/sync_reg_reg[0] sync_reset_inst/sync_reg_reg[1] sync_reset_inst/sync_reg_reg[2] sync_reset_inst/sync_reg_reg[3]}"
+        );
+        expands.put(
+                "get_cells -of_objects [get_pins -of_objects [get_nets -segments -of_objects [get_pins -of_objects [get_cells core_inst/eth_mac_inst/rx_fifo/fifo_inst/m_rst_sync2_reg_reg] -filter {REF_PIN_NAME == D}]] -filter {IS_LEAF && DIRECTION == OUT}]",
+                "get_cells core_inst/eth_mac_inst/rx_fifo/fifo_inst/m_rst_sync1_reg_reg"
+        );
+        expands.put(
+                "get_cells -of_objects [get_pins -of_objects [get_nets -segments -of_objects [get_pins -of_objects [get_cells core_inst/eth_mac_inst/rx_fifo/fifo_inst/s_rst_sync2_reg_reg] -filter {REF_PIN_NAME == D}]] -filter {IS_LEAF && DIRECTION == OUT}]",
+                "get_cells {core_inst/eth_mac_inst/eth_mac_1g_rgmii_inst/rgmii_phy_if_inst/tx_rst_reg_reg[3]}"
+        );
+        expands.put(
+                "get_cells -of_objects [get_pins -of_objects [get_nets -segments -of_objects [get_pins -of_objects [get_cells core_inst/eth_mac_inst/tx_fifo/fifo_inst/m_rst_sync2_reg_reg] -filter {REF_PIN_NAME == D}]] -filter {IS_LEAF && DIRECTION == OUT}]",
+                "get_cells {core_inst/eth_mac_inst/eth_mac_1g_rgmii_inst/rgmii_phy_if_inst/tx_rst_reg_reg[3]}"
+        );
+        expands.put(
+                "get_cells -of_objects [get_pins -of_objects [get_nets -segments -of_objects [get_pins -of_objects [get_cells core_inst/eth_mac_inst/tx_fifo/fifo_inst/s_rst_sync2_reg_reg] -filter {REF_PIN_NAME == D}]] -filter {IS_LEAF && DIRECTION == OUT}]",
+                "get_cells core_inst/eth_mac_inst/tx_fifo/fifo_inst/s_rst_sync1_reg_reg"
         );
         expands.put(".000", ".0");
 

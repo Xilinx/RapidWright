@@ -47,32 +47,58 @@ public class UnsupportedCmdResult<T> extends DesignObject{
         this.lookup = lookup;
     }
 
+    private static boolean hasUnescapedDollar(String s) {
+        for (int i = 0; i < s.length(); i++) {
+            char c = s.charAt(i);
+            if (c == '\\' && i + 1 < s.length()) {
+                i++;
+            } else if (c == '$') {
+                return true;
+            }
+        }
+        return false;
+    }
+
     private static Function<UnsupportedConstraintElement, Stream<UnsupportedConstraintElement>> wrapDollarSigns() {
-        final boolean[] inBraces = {false};
+        final int[] braceDepth = {0};
+        final boolean[] insertedBrace = {false};
         return uce -> {
-            if (uce instanceof UnsupportedConstraintElement.CellConstraintElement || uce instanceof UnsupportedConstraintElement.NameConstraintElement) {
-                if (!inBraces[0] && uce.toXdc().contains("$")) {
-                    inBraces[0] = true;
+            if (uce instanceof UnsupportedConstraintElement.DesignObjectQueryElement
+                    || uce instanceof UnsupportedConstraintElement.QuotedWordConstraintElement
+                    || uce instanceof UnsupportedConstraintElement.NestedCommandConstraintElement) {
+                return Stream.of(uce);
+            }
+            if (!(uce instanceof UnsupportedConstraintElement.SyntaxConstraintElement)) {
+                if (braceDepth[0] == 0 && !insertedBrace[0]
+                        && (hasUnescapedDollar(uce.toXdc()) || hasUnescapedDollar(uce.toXdc("")))) {
+                    insertedBrace[0] = true;
                     return Stream.of(new UnsupportedConstraintElement.SyntaxConstraintElement("{"), uce);
                 }
                 return Stream.of(uce);
             } else {
                 String s = uce.toXdc();
                 StringBuilder sb = new StringBuilder();
-                for (char c : s.toCharArray()) {
+                for (int i = 0; i < s.length(); i++) {
+                    char c = s.charAt(i);
+                    if (c == '\\' && i + 1 < s.length()) {
+                        sb.append(c).append(s.charAt(++i));
+                        continue;
+                    }
                     switch (c) {
                         case '{':
-                            inBraces[0] = true;
+                            braceDepth[0]++;
                             sb.append(c);
                             break;
                         case '}':
-                            inBraces[0] = false;
+                            if (braceDepth[0] > 0) {
+                                braceDepth[0]--;
+                            }
                             sb.append(c);
                             break;
                         case ']':
-                            if (inBraces[0]) {
+                            if (insertedBrace[0]) {
                                 sb.append('}');
-                                inBraces[0] = false;
+                                insertedBrace[0] = false;
                             }
                             sb.append(c);
                             break;
@@ -112,8 +138,13 @@ public class UnsupportedCmdResult<T> extends DesignObject{
     }
 
     @Override
+    public String toXdc(String activeScope) {
+        return UnsupportedConstraintElement.toXdc(cmd.stream(), activeScope);
+    }
+
+    @Override
     public Stream<UnsupportedConstraintElement> toUnsupportedConstraintElement() {
-        return cmd.stream();
+        return Stream.of(new UnsupportedConstraintElement.NestedCommandConstraintElement(cmd));
     }
 
     public TclObject toReflectObj(Interp interp) throws TclException {

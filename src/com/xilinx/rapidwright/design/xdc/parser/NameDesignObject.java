@@ -23,13 +23,13 @@
 package com.xilinx.rapidwright.design.xdc.parser;
 
 import java.util.ArrayList;
-import java.util.Arrays;
-import java.util.Collections;
 import java.util.List;
-import java.util.function.Function;
 import java.util.stream.Stream;
 
 import com.xilinx.rapidwright.design.xdc.UnsupportedConstraintElement;
+import com.xilinx.rapidwright.design.xdc.UnsupportedConstraintElement.DesignObjectQueryElement;
+import com.xilinx.rapidwright.design.xdc.UnsupportedConstraintElement.DesignObjectQueryElement.QueryItem;
+import com.xilinx.rapidwright.design.xdc.UnsupportedConstraintElement.DesignObjectQueryElement.QueryKind;
 
 public class NameDesignObject<T> extends DesignObject<T> {
     private final ObjType type;
@@ -62,36 +62,20 @@ public class NameDesignObject<T> extends DesignObject<T> {
                     );
         }
 
-        if (objects.isEmpty()) {
-            return Stream.of(
-                    new UnsupportedConstraintElement.SyntaxConstraintElement("["),
-                    new UnsupportedConstraintElement.NameConstraintElement(type.getXdcCommand()),
-                    new UnsupportedConstraintElement.SyntaxConstraintElement(" ["),
-                    new UnsupportedConstraintElement.NameConstraintElement("list"),
-                    new UnsupportedConstraintElement.SyntaxConstraintElement("]]")
-            );
-
+        if (type == ObjType.Cell) {
+            List<QueryItem> items = new ArrayList<>(objects.size());
+            for (String obj : objects) {
+                items.add(QueryItem.forCell(obj));
+            }
+            return Stream.of(new DesignObjectQueryElement(QueryKind.CELL, items, ""));
         }
 
-        boolean braces = objects.size()!=1 || objects.stream().anyMatch(XDCTools::stringNeedsBraces);
-
-        List<UnsupportedConstraintElement> before = new ArrayList<>(Arrays.asList(
-                new UnsupportedConstraintElement.SyntaxConstraintElement("["),
-                new UnsupportedConstraintElement.NameConstraintElement(type.getXdcCommand()),
-                new UnsupportedConstraintElement.SyntaxConstraintElement(" ")
-        ));
-        List<UnsupportedConstraintElement> after = new ArrayList<>(Collections.singleton(
-
-                new UnsupportedConstraintElement.SyntaxConstraintElement("]")
-        ));
-        if (braces) {
-            before.add(new UnsupportedConstraintElement.SyntaxConstraintElement("{"));
-            after.add(0, new UnsupportedConstraintElement.SyntaxConstraintElement("}"));
-        }
-
-        Function<? super String, ? extends UnsupportedConstraintElement> uceConstructor = type == ObjType.Cell ? UnsupportedConstraintElement.CellConstraintElement::new : UnsupportedConstraintElement.NameConstraintElement::new;
-        Stream<UnsupportedConstraintElement> objs = objects.stream().map(uceConstructor).flatMap(UnsupportedConstraintElement.addSpacesBetween());
-        return UnsupportedConstraintElement.wrapStream(objs, before.stream(), after.stream());
+        String formatted = XDCTools.formatObjectQuery(
+                type.getXdcCommand(),
+                objects,
+                type == ObjType.Pin || type == ObjType.Port
+        );
+        return Stream.of(new UnsupportedConstraintElement.SyntaxConstraintElement(formatted));
     }
 
     public ObjType getType() {
