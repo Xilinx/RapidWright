@@ -97,4 +97,34 @@ public class TclHashIdentifiedObject {
         });
         return sb.toString();
     }
+
+    /**
+     * Unpacks any embedded cell, net, or pin handles in {@code s} into their canonical names, or returns {@code null}
+     * if {@code s} contains an unsupported handle (such as an {@link UnsupportedCmdResult}) that cannot be converted
+     * to a design-object name.
+     */
+    public static <T> String tryUnpackAsString(Interp interp, String s, EdifCellLookup<T> lookup) {
+        if (!containsStringifiedObject(s)) {
+            return s;
+        }
+        StringBuilder sb = new StringBuilder();
+        boolean[] unsupported = {false};
+        unpack(interp, s, sb::append, obj -> {
+            if (unsupported[0]) {
+                return;
+            }
+            if (obj instanceof EDIFHierNet) {
+                sb.append(((EDIFHierNet) obj).getHierarchicalNetName());
+            } else if (obj instanceof PinObject.Pin) {
+                sb.append(((PinObject.Pin) obj).getFullName());
+            } else if (obj instanceof EDIFHierPortInst) {
+                sb.append(obj.toString());
+            } else if (lookup.getCellClass().isInstance(obj)) {
+                sb.append(lookup.getAbsoluteOriginalName(lookup.castCellInst(obj)));
+            } else {
+                unsupported[0] = true;
+            }
+        });
+        return unsupported[0] ? null : sb.toString();
+    }
 }

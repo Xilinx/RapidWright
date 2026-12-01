@@ -24,7 +24,6 @@ package com.xilinx.rapidwright.design.xdc.parser;
 
 import java.util.Collections;
 import java.util.List;
-import java.util.stream.Collectors;
 
 import com.xilinx.rapidwright.design.xdc.ClockConstraint;
 import com.xilinx.rapidwright.design.xdc.UnsupportedConstraintElement;
@@ -72,7 +71,7 @@ public class CreateClockCommand implements Command {
                 }
             } else {
                 DesignObject obj = DesignObject.requireUnwrapTclObject(interp, objv[i], cellLookup);
-                if (obj instanceof UnsupportedCmdResult<?> || obj instanceof NetObject<?>) {
+                if (obj instanceof UnsupportedCmdResult<?> || obj instanceof NetObject<?> || obj instanceof PinObject<?>) {
 
                     List<UnsupportedConstraintElement> constraint = UnsupportedConstraintElement.commandToUnsupportedConstraints(interp, objv, cellLookup);
                     constraints.addUnsupportedConstraint(constraint, cellLookup);
@@ -80,9 +79,7 @@ public class CreateClockCommand implements Command {
                     interp.resetResult();
                     return;
                 }
-                if (obj instanceof PinObject<?>) {
-                    ports = ((PinObject<?>) obj).getPins().stream().map(PinObject.Pin::getFullName).collect(Collectors.toList());
-                } else if (obj instanceof CellObject<?> && ((CellObject<?>) obj).getCells().isEmpty()) {
+                if (obj instanceof CellObject<?> && ((CellObject<?>) obj).getCells().isEmpty()) {
                     ports = Collections.emptyList();
                 } else if (obj instanceof NameDesignObject
                         && (((NameDesignObject) obj).getType() == ObjType.Port || ((NameDesignObject) obj).getType() == ObjType.Pin)) {

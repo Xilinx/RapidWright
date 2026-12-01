@@ -126,8 +126,9 @@ public class GetCellsCommand<T> implements Command {
         if (ofArg != null) {
             FilterExpression ofFilter = null;
             if (filter != null) {
-                String filterStr = TclHashIdentifiedObject.unpackAsString(interp, filter.toString(), cellLookup);
-                ofFilter = FilterExpression.parse(filterStr, SUPPORTED_FILTER_PROPS, regexpFlag, nocaseFlag);
+                String filterStr = TclHashIdentifiedObject.tryUnpackAsString(interp, filter.toString(), cellLookup);
+                ofFilter = filterStr == null ? null
+                        : FilterExpression.parse(filterStr, SUPPORTED_FILTER_PROPS, regexpFlag, nocaseFlag);
                 if (ofFilter == null) {
                     interp.setResult(UnsupportedCmdResult.makeTclObj(interp, argv, cellLookup, false, false));
                     return;
@@ -140,7 +141,9 @@ public class GetCellsCommand<T> implements Command {
         }
 
         if (cellName != null && !regexpFlag && filter == null && !hierFlag) {
-            simpleGetCells(interp, cellName);
+            if (!simpleGetCells(interp, cellName)) {
+                interp.setResult(UnsupportedCmdResult.makeTclObj(interp, argv, cellLookup, false, false));
+            }
         } else {
             if (!complexGetCells(interp, hierFlag, regexpFlag, nocaseFlag, cellName, filter, argv)) {
                 interp.setResult(UnsupportedCmdResult.makeTclObj(interp, argv, cellLookup, false, false));
@@ -282,8 +285,9 @@ public class GetCellsCommand<T> implements Command {
 
         FilterExpression parsedFilter = null;
         if (filterArg != null) {
-            String filterStr = TclHashIdentifiedObject.unpackAsString(interp, filterArg.toString(), cellLookup);
-            parsedFilter = FilterExpression.parse(filterStr, SUPPORTED_FILTER_PROPS, regexFlag, nocaseFlag);
+            String filterStr = TclHashIdentifiedObject.tryUnpackAsString(interp, filterArg.toString(), cellLookup);
+            parsedFilter = filterStr == null ? null
+                    : FilterExpression.parse(filterStr, SUPPORTED_FILTER_PROPS, regexFlag, nocaseFlag);
             if (parsedFilter == null) {
                 return false;
             }
@@ -314,7 +318,10 @@ public class GetCellsCommand<T> implements Command {
         List<T> indexedCells = null;
         if (cellNameObj != null) {
             if (regexFlag) {
-                String cellNames = TclHashIdentifiedObject.unpackAsString(interp, cellNameObj.toString(), cellLookup);
+                String cellNames = TclHashIdentifiedObject.tryUnpackAsString(interp, cellNameObj.toString(), cellLookup);
+                if (cellNames == null) {
+                    return false;
+                }
                 Pattern rx = Pattern.compile(cellNames, nocaseFlag ? Pattern.CASE_INSENSITIVE : 0);
                 String basePrefix = cellLookup.isAtRootScope() ? "" : cellLookup.getAbsoluteOriginalName(base);
                 String basePrefixSlash = basePrefix.isEmpty() ? "" : basePrefix + "/";
@@ -331,6 +338,9 @@ public class GetCellsCommand<T> implements Command {
                 // Vivado UG835: -hierarchical without -regexp applies each pattern to the local cell name at every
                 // level of the hierarchy under current_instance
                 List<EdifCellLookup.WildcardPattern> patterns = extractWildcardPatterns(interp, cellNameObj);
+                if (patterns == null) {
+                    return false;
+                }
                 if (candidateSupplier == null) {
                     indexedCells = new ArrayList<>();
                     final FilterExpression cellFilter = parsedFilter;
@@ -360,7 +370,7 @@ public class GetCellsCommand<T> implements Command {
         } else {
             if (candidateSupplier == null) {
                 System.out.println("Supplying candidates from all cells");
-                candidateSupplier = cellLookup.getAllCellInstsUnder(base);
+                candidateSupplier = cellLookup.getAllCellInstsUnder(base).filter(c -> !c.equals(base));
             }
             boolean debugFiltering = false;
             if (!debugFiltering) {
@@ -433,7 +443,10 @@ public class GetCellsCommand<T> implements Command {
         List<String> raw = XDCTools.extractPatterns(interp, cellNameObj, null);
         List<EdifCellLookup.WildcardPattern> out = new ArrayList<>(raw.size());
         for (String item : raw) {
-            String unpacked = TclHashIdentifiedObject.unpackAsString(interp, item, cellLookup);
+            String unpacked = TclHashIdentifiedObject.tryUnpackAsString(interp, item, cellLookup);
+            if (unpacked == null) {
+                return null;
+            }
             if (!unpacked.isEmpty()) {
                 out.add(EdifCellLookup.WildcardPattern.sdc(unpacked));
             }
@@ -441,16 +454,21 @@ public class GetCellsCommand<T> implements Command {
         return out;
     }
 
-    private void simpleGetCells(Interp interp, TclObject cellName) throws TclException {
+    private boolean simpleGetCells(Interp interp, TclObject cellName) throws TclException {
         List<String> rawPatterns = XDCTools.extractPatterns(interp, cellName, null);
         String[] cellNames = new String[rawPatterns.size()];
         boolean[] fromHandle = new boolean[rawPatterns.size()];
         for (int i = 0; i < rawPatterns.size(); i++) {
             String raw = rawPatterns.get(i);
             fromHandle[i] = TclHashIdentifiedObject.containsStringifiedObject(raw);
-            cellNames[i] = fromHandle[i] ? TclHashIdentifiedObject.unpackAsString(interp, raw, cellLookup) : raw;
+            String unpacked = fromHandle[i] ? TclHashIdentifiedObject.tryUnpackAsString(interp, raw, cellLookup) : raw;
+            if (unpacked == null) {
+                return false;
+            }
+            cellNames[i] = unpacked;
         }
         simpleGetCellsList(interp, cellNames, fromHandle);
+        return true;
     }
 
     private void simpleGetCellsList(Interp interp, String[] cellNames, boolean[] fromHandle) throws TclException {

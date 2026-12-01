@@ -1708,4 +1708,80 @@ public class TestGetNetsAndPins {
         XDCConstraints reparsed = XDCParser.parseXDC(d.getDevice(), emitted, new RegularEdifCellLookup(nl));
         Assertions.assertEquals(emitted, reparsed.getAllAsXdc().collect(Collectors.toList()));
     }
+
+    @Test
+    public void testPinClockPatternlessHierRegexpUnsupportedHandlesSlashedWildcardsAndCacheClear() throws TclException {
+        Design d = buildTestDesign();
+        EDIFNetlist nl = d.getNetlist();
+        EDIFCell top = nl.getTopCell();
+        EDIFCell fdre = nl.getHDIPrimitive(Unisim.FDRE);
+        EDIFCell clkgen = top.getCellInst("u_clkgen").getCellType();
+
+        // 1. Pin-targeted create_clock must stay in unsupported constraints with [get_pins ...], not [get_ports ...]
+        XDCConstraints pinClk = XDCParser.parseXDC(d.getDevice(),
+                Arrays.asList("create_clock -period 10 -name c_pin [get_pins -hier bufg_top/O]"),
+                new RegularEdifCellLookup(nl));
+        Assertions.assertTrue(pinClk.getClockConstraints().isEmpty(), "Pin clock must not emit as port ClockConstraint");
+        List<String> pinClkXdc = pinClk.getAllAsXdc().collect(Collectors.toList());
+        Assertions.assertEquals(Arrays.asList("create_clock -period 10 -name c_pin [get_pins bufg_top/O]"), pinClkXdc);
+
+        // 2. Patternless get_cells -hier under current_instance excludes the current instance itself
+        List<String> patternlessCells = evalNames(d, "current_instance u_clkgen\nget_cells -hier");
+        List<String> starCells = evalNames(d, "current_instance u_clkgen\nget_cells -hier *");
+        Assertions.assertFalse(patternlessCells.contains("u_clkgen"), "Must exclude current_instance: " + patternlessCells);
+        Assertions.assertEquals(starCells, patternlessCells);
+
+        // 3. Patternless get_nets -regexp uses ".*" default rather than throwing PatternSyntaxException on "*"
+        List<String> topRegexpNets = evalNames(d, "get_nets -regexp");
+        Assertions.assertTrue(topRegexpNets.contains("clk_top_net"), "topRegexpNets: " + topRegexpNets);
+        List<String> hierRegexpNets = evalNames(d, "get_nets -hier -regexp -filter {NAME =~ .*pclk.*}");
+        Assertions.assertTrue(hierRegexpNets.contains("u_clkgen/pclk_net"), "hierRegexpNets: " + hierRegexpNets);
+
+        // 4. Unsupported handles inside get_nets / get_pins / get_cells pattern or -filter args fall back cleanly
+        List<String> unsupportedHandleLines = Arrays.asList(
+                "set_property MARK_DEBUG true [get_nets [get_property NAME [get_clocks clk]]]",
+                "set_property MARK_DEBUG true [get_nets [list clk_top_net [get_property NAME [get_clocks clk]]]]",
+                "set_false_path -from [get_pins [get_property NAME [get_clocks clk]]]",
+                "set_false_path -from [get_pins \"[get_property NAME [get_clocks clk]]/Q\"]",
+                "set_false_path -from [get_cells [get_property NAME [get_clocks clk]]]",
+                "set_false_path -from [get_cells -hier -filter \"NAME == [get_property NAME [get_clocks clk]]\"]"
+        );
+        XDCConstraints unsup = XDCParser.parseXDC(d.getDevice(), unsupportedHandleLines, new RegularEdifCellLookup(nl));
+        Assertions.assertEquals(unsupportedHandleLines.size(), unsup.getUnsupportedConstraints().size());
+
+        // 5. Wildcard get_nets matches flattened net locally named "flat/clk_0" inside child instance u_clkgen
+        clkgen.createNet("flat/clk_0");
+        RegularEdifCellLookup cached = new RegularEdifCellLookup(nl);
+        cached.setCacheAllCellInsts(true);
+        RegularEdifCellLookup uncached = new RegularEdifCellLookup(nl);
+        uncached.setCacheAllCellInsts(false);
+        Assertions.assertEquals(Arrays.asList("u_clkgen/flat/clk_0"),
+                evalNamesWithLookup(d, cached, "get_nets u_clkgen/flat/clk_0"));
+        Assertions.assertEquals(Arrays.asList("u_clkgen/flat/clk_0"),
+                evalNamesWithLookup(d, cached, "get_nets u_clkgen/flat/clk_*"));
+        Assertions.assertEquals(Arrays.asList("u_clkgen/flat/clk_0"),
+                evalNamesWithLookup(d, uncached, "get_nets u_clkgen/flat/clk_*"));
+
+        // 6. Wildcard get_pins / get_cells handles '/' inside flattened instance names ("blk/ff0", "u_clkgen/blk/ff1")
+        top.createChildCellInst("blk/ff0", fdre);
+        clkgen.createChildCellInst("blk/ff1", fdre);
+        cached.clearSlashedNetsCache();
+        Assertions.assertEquals(Arrays.asList("blk/ff0/Q"),
+                evalNamesWithLookup(d, cached, "get_pins blk/ff*/Q"));
+        Assertions.assertEquals(Arrays.asList("blk/ff0/Q"),
+                evalNamesWithLookup(d, uncached, "get_pins blk/ff*/Q"));
+        Assertions.assertEquals(Arrays.asList("u_clkgen/blk/ff1/Q"),
+                evalNamesWithLookup(d, cached, "get_pins u_clkgen/blk/ff*/Q"));
+        Assertions.assertEquals(Arrays.asList("blk/ff0"),
+                evalNamesWithLookup(d, cached, "get_cells blk/ff*"));
+
+        // 7. clearSlashedNetsCache() also invalidates hierIndex so newly added nets are visible to cached -hier queries
+        List<String> beforeAdd = evalNamesWithLookup(d, cached, "get_nets -hier clk_*");
+        Assertions.assertFalse(beforeAdd.contains("clk_new"));
+        top.createNet("clk_new");
+        cached.clearSlashedNetsCache();
+        List<String> afterClear = evalNamesWithLookup(d, cached, "get_nets -hier clk_*");
+        Assertions.assertTrue(afterClear.contains("clk_new"), "Expected clk_new after clearSlashedNetsCache: " + afterClear);
+        cached.setCacheAllCellInsts(false);
+    }
 }

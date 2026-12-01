@@ -25,6 +25,7 @@ package com.xilinx.rapidwright.design.xdc.parser;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -395,19 +396,62 @@ public abstract class EdifCellLookup<T> {
         if (level==parts.length) {
             return Stream.of(current);
         }
+        Stream<T> direct;
         if (namePatterns != null) {
             WildcardPattern wp = sdcWildcardPattern(namePatterns, parts[level]);
             if (wp.isLiteral()) {
                 // A part without unescaped wildcards matches only the child of that name
                 T child = getChild(current, wp.getLiteral());
-                return child == null ? Stream.empty()
+                direct = child == null ? Stream.empty()
                         : getChildBySomeAbsoluteNameWorker(parts, level + 1, child, filter, namePatterns);
+            } else {
+                Stream<? extends T> children = getChildrenWithName(current, parts[level], filter, wp);
+                direct = children.flatMap(c -> getChildBySomeAbsoluteNameWorker(parts, level + 1, c, filter, namePatterns));
             }
-            Stream<? extends T> children = getChildrenWithName(current, parts[level], filter, wp);
-            return children.flatMap(c -> getChildBySomeAbsoluteNameWorker(parts, level + 1, c, filter, namePatterns));
+        } else {
+            Stream<? extends T> children = getChildrenOf(current).filter(child -> filter.test(parts[level], child));
+            direct = children.flatMap(c -> getChildBySomeAbsoluteNameWorker(parts, level + 1, c, filter, namePatterns));
         }
-        Stream<? extends T> children = getChildrenOf(current).filter(child -> filter.test(parts[level], child));
-        return children.flatMap(c->getChildBySomeAbsoluteNameWorker(parts, level+1, c, filter, namePatterns));
+        if (level + 1 >= parts.length) {
+            return direct;
+        }
+        List<? extends T> slashed = getSlashedChildrenOf(current);
+        if (slashed.isEmpty()) {
+            return direct;
+        }
+        // Flattened child instances whose local name itself contains '/' (e.g. "blk/ff0") span multiple segments
+        List<T> extra = null;
+        StringBuilder joined = new StringBuilder(parts[level]);
+        for (int endLevel = level + 1; endLevel < parts.length; endLevel++) {
+            joined.append(EDIFTools.EDIF_HIER_SEP).append(parts[endLevel]);
+            String multiPat = joined.toString();
+            WildcardPattern multiWp = namePatterns != null ? sdcWildcardPattern(namePatterns, multiPat) : null;
+            for (T child : slashed) {
+                boolean matched = multiWp != null
+                        ? multiWp.matches(getRelativeOriginalName(child))
+                        : filter.test(multiPat, child);
+                if (matched) {
+                    if (extra == null) {
+                        extra = new ArrayList<>();
+                    }
+                    if (endLevel + 1 == parts.length) {
+                        extra.add(child);
+                    } else {
+                        getChildBySomeAbsoluteNameWorker(parts, endLevel + 1, child, filter, namePatterns)
+                                .forEach(extra::add);
+                    }
+                }
+            }
+        }
+        return extra == null ? direct : Stream.concat(direct, extra.stream());
+    }
+
+    /**
+     * Direct children of {@code cell} whose relative original name contains {@code '/'} (as in flattened netlists).
+     * Subclasses may cache and return these so hierarchical wildcard queries also match flattened instance names.
+     */
+    protected List<? extends T> getSlashedChildrenOf(T cell) {
+        return Collections.emptyList();
     }
 
     /**

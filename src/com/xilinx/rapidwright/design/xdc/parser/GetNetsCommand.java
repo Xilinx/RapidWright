@@ -164,8 +164,9 @@ public class GetNetsCommand<T> implements Command {
 
         FilterExpression filter = null;
         if (filterArg != null) {
-            String filterStr = TclHashIdentifiedObject.unpackAsString(interp, filterArg.toString(), cellLookup);
-            filter = FilterExpression.parse(filterStr, SUPPORTED_FILTER_PROPS, regexpFlag, nocaseFlag);
+            String filterStr = TclHashIdentifiedObject.tryUnpackAsString(interp, filterArg.toString(), cellLookup);
+            filter = filterStr == null ? null
+                    : FilterExpression.parse(filterStr, SUPPORTED_FILTER_PROPS, regexpFlag, nocaseFlag);
             if (filter == null) {
                 interp.setResult(UnsupportedCmdResult.makeTclObj(interp, argv, cellLookup, true, true));
                 return;
@@ -187,13 +188,18 @@ public class GetNetsCommand<T> implements Command {
             }
             matched = matchedSet;
         } else {
-            List<String> rawPatterns = XDCTools.extractPatterns(interp, patternArg, "*");
+            List<String> rawPatterns = XDCTools.extractPatterns(interp, patternArg, regexpFlag ? ".*" : "*");
             List<String> patterns = new ArrayList<>(rawPatterns.size());
             List<Boolean> wasStringified = new ArrayList<>(rawPatterns.size());
             for (String raw : rawPatterns) {
                 boolean hasHandle = TclHashIdentifiedObject.containsStringifiedObject(raw);
+                String unpacked = hasHandle ? TclHashIdentifiedObject.tryUnpackAsString(interp, raw, cellLookup) : raw;
+                if (unpacked == null) {
+                    interp.setResult(UnsupportedCmdResult.makeTclObj(interp, argv, cellLookup, true, true));
+                    return;
+                }
                 wasStringified.add(hasHandle);
-                patterns.add(hasHandle ? TclHashIdentifiedObject.unpackAsString(interp, raw, cellLookup) : raw);
+                patterns.add(unpacked);
             }
             matched = (hierFlag && !regexpFlag && patterns.size() == 1)
                     ? new ArrayList<>()
@@ -437,7 +443,8 @@ public class GetNetsCommand<T> implements Command {
                                 }
                             }
                         });
-                        // Also check flattened nets at searchBase whose local name itself contains '/'
+                        // Also check flattened nets whose local name itself contains '/' at searchBase
+                        // and at each matching intermediate hierarchy prefix
                         List<EDIFNet> slashed = getSlashedNets(searchBaseInst.getCellType());
                         if (!slashed.isEmpty()) {
                             EdifCellLookup.WildcardPattern fullWp = EdifCellLookup.WildcardPattern.sdc(pat);
@@ -446,6 +453,22 @@ public class GetNetsCommand<T> implements Command {
                                     out.add(new EDIFHierNet(searchBaseInst, n));
                                 }
                             }
+                        }
+                        for (int s = pat.indexOf('/'); s >= 0 && s < slash; s = pat.indexOf('/', s + 1)) {
+                            String pDir = pat.substring(0, s);
+                            String pNet = pat.substring(s + 1);
+                            EdifCellLookup.WildcardPattern pNetWp = EdifCellLookup.WildcardPattern.sdc(pNet);
+                            cellLookup.getHierCellInstsFromWildcardName(searchBase, pDir).forEach(t -> {
+                                EDIFHierCellInst ci = cellLookup.toEdifHierCellInst(t);
+                                List<EDIFNet> childSlashed = getSlashedNets(ci.getCellType());
+                                if (!childSlashed.isEmpty()) {
+                                    for (EDIFNet n : childSlashed) {
+                                        if (pNetWp.matches(n.getName())) {
+                                            out.add(new EDIFHierNet(ci, n));
+                                        }
+                                    }
+                                }
+                            });
                         }
                     }
                 }

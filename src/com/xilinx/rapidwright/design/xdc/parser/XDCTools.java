@@ -27,6 +27,7 @@ import java.util.Collections;
 import java.util.List;
 
 import tcl.lang.Interp;
+import tcl.lang.ReflectObject;
 import tcl.lang.TclException;
 import tcl.lang.TclList;
 import tcl.lang.TclObject;
@@ -275,6 +276,11 @@ public class XDCTools {
     static List<String> extractPatterns(Interp interp, TclObject patternArg, String defaultPattern) {
         if (patternArg == null) {
             return defaultPattern == null ? Collections.emptyList() : Collections.singletonList(defaultPattern);
+        }
+        if (patternArg.getInternalRep() instanceof ReflectObject) {
+            // Avoid shimmering a ReflectObject in-place into a TclList, which would dispose its ReflectObject entry
+            String raw = patternArg.toString();
+            return raw.isEmpty() ? Collections.emptyList() : Collections.singletonList(raw);
         }
         try {
             TclObject[] elems = TclList.getElements(interp, patternArg);

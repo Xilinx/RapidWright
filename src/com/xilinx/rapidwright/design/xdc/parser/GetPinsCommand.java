@@ -150,8 +150,9 @@ public class GetPinsCommand<T> implements Command {
 
         FilterExpression filter = null;
         if (filterArg != null) {
-            String filterStr = TclHashIdentifiedObject.unpackAsString(interp, filterArg.toString(), cellLookup);
-            filter = FilterExpression.parse(filterStr, SUPPORTED_FILTER_PROPS, regexpFlag, nocaseFlag);
+            String filterStr = TclHashIdentifiedObject.tryUnpackAsString(interp, filterArg.toString(), cellLookup);
+            filter = filterStr == null ? null
+                    : FilterExpression.parse(filterStr, SUPPORTED_FILTER_PROPS, regexpFlag, nocaseFlag);
             if (filter == null) {
                 interp.setResult(UnsupportedCmdResult.makeTclObj(interp, argv, cellLookup, false, false));
                 return;
@@ -177,8 +178,12 @@ public class GetPinsCommand<T> implements Command {
             List<Boolean> wasStringified = new ArrayList<>(rawPatterns.size());
             for (String raw : rawPatterns) {
                 boolean hasHandle = TclHashIdentifiedObject.containsStringifiedObject(raw);
+                String unpacked = hasHandle ? TclHashIdentifiedObject.tryUnpackAsString(interp, raw, cellLookup) : raw;
+                if (unpacked == null) {
+                    interp.setResult(UnsupportedCmdResult.makeTclObj(interp, argv, cellLookup, false, false));
+                    return;
+                }
                 wasStringified.add(hasHandle);
-                String unpacked = hasHandle ? TclHashIdentifiedObject.unpackAsString(interp, raw, cellLookup) : raw;
                 patterns.add(unpacked);
             }
             if (!collectPinsByPatterns(patterns, wasStringified, hierFlag, regexpFlag, nocaseFlag, filter, matched)) {

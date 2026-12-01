@@ -58,6 +58,8 @@ public class RegularEdifCellLookup extends EdifCellLookup<EDIFHierCellInst> {
     private final Object slashedNetsLock = new Object();
     /** Lazily cached list of nets whose local name contains '/' (flattened netlists), per EDIFCell. */
     private Map<EDIFCell, List<EDIFNet>> slashedNetsCache;
+    /** Lazily cached list of child cell instances whose local name contains '/' (flattened netlists), per EDIFCell. */
+    private Map<EDIFCell, List<EDIFCellInst>> slashedChildrenCache;
     private final Object hierIndexLock = new Object();
     /** Per-parse lazy hierarchical local-name index for -hierarchical cell/net/pin queries. */
     private volatile HierIndex hierIndex;
@@ -414,11 +416,13 @@ public class RegularEdifCellLookup extends EdifCellLookup<EDIFHierCellInst> {
         this.netlist = netlist;
     }
 
-    /** Drops any cached slashed-net lists and hierarchical name indexes (e.g. after a netlist edit). */
+    /** Drops any cached slashed-net/child lists and hierarchical name indexes (e.g. after a netlist edit). */
     public void clearSlashedNetsCache() {
         synchronized (slashedNetsLock) {
             slashedNetsCache = null;
+            slashedChildrenCache = null;
         }
+        clearHierIndex();
     }
 
     private void clearHierIndex() {
@@ -514,6 +518,47 @@ public class RegularEdifCellLookup extends EdifCellLookup<EDIFHierCellInst> {
             if (n.getName().indexOf('/') >= 0) {
                 if (found == null) found = new ArrayList<>();
                 found.add(n);
+            }
+        }
+        return found == null ? Collections.emptyList() : Collections.unmodifiableList(found);
+    }
+
+    @Override
+    protected List<? extends EDIFHierCellInst> getSlashedChildrenOf(EDIFHierCellInst cell) {
+        List<EDIFCellInst> insts = getSlashedChildInsts(cell.getCellType());
+        if (insts.isEmpty()) {
+            return Collections.emptyList();
+        }
+        List<EDIFHierCellInst> out = new ArrayList<>(insts.size());
+        for (EDIFCellInst ci : insts) {
+            out.add(cell.getChild(ci));
+        }
+        return out;
+    }
+
+    private List<EDIFCellInst> getSlashedChildInsts(EDIFCell cell) {
+        if (!isCacheAllCellInsts()) {
+            return scanSlashedChildInsts(cell);
+        }
+        synchronized (slashedNetsLock) {
+            if (slashedChildrenCache == null) {
+                slashedChildrenCache = new IdentityHashMap<>();
+            }
+            List<EDIFCellInst> list = slashedChildrenCache.get(cell);
+            if (list == null) {
+                list = scanSlashedChildInsts(cell);
+                slashedChildrenCache.put(cell, list);
+            }
+            return list;
+        }
+    }
+
+    private static List<EDIFCellInst> scanSlashedChildInsts(EDIFCell cell) {
+        List<EDIFCellInst> found = null;
+        for (EDIFCellInst ci : cell.getCellInsts()) {
+            if (ci.getName().indexOf('/') >= 0) {
+                if (found == null) found = new ArrayList<>();
+                found.add(ci);
             }
         }
         return found == null ? Collections.emptyList() : Collections.unmodifiableList(found);
