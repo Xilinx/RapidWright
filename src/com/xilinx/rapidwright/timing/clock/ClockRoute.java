@@ -48,7 +48,9 @@ import com.xilinx.rapidwright.device.Tile;
  * of its site if it is a site output pin with one, and the delay that the node driving it adds by the way it is
  * left towards it (its tap terms, from the tile it is entered at to the tile of the PIP leaving it, in tile
  * coordinates, with the direction of that tap and whether the node is entered at the highest tile of its wires, and
- * the delay tap of that PIP). The load site pin's node adds its tap terms to the load's site.
+ * the delay tap of that PIP, and for a class with an entering-edge term the classes of the node driving it and of the
+ * node it drives with the direction of the edge into it). The load site pin's node adds its tap terms to the load's
+ * site.
  * {@link ClockModel} times the clock nets' routes this way, and the timing analysis the routes of the clock
  * nets that carry data (those of clock buffers used as data).
  */
@@ -140,8 +142,13 @@ public final class ClockRoute {
             Tile in = enterTile(from);
             Tile to = pip.getTile();
             boolean high = enteredHigh.computeIfAbsent(from, (n) -> model.isEnteredAtHighEnd(n, enterTile(n)));
+            // For an entering-edge term: the node driving the left node, and the direction of the PIP entering the
+            // left node from the tile that driver is entered at
+            Node driver = model.dependsOnInEdge(from) ? up.get(from) : null;
+            int driverDy = driver == null ? 0
+                    : in.getTileYCoordinate() - enterTile(driver).getTileYCoordinate();
             model.getLeaveDelays(from, Math.abs(to.getTileXCoordinate() - in.getTileXCoordinate()),
-                    to.getTileYCoordinate() - in.getTileYCoordinate(), high, pip, leave);
+                    to.getTileYCoordinate() - in.getTileYCoordinate(), high, pip, driver, driverDy, leave);
             for (int c = 0; c < out.length; c++) {
                 out[c] += leave[c];
             }

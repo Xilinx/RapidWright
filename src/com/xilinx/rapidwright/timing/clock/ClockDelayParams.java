@@ -29,9 +29,11 @@ import java.util.Collection;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.regex.Pattern;
 
 import com.xilinx.rapidwright.device.Node;
@@ -49,9 +51,15 @@ import com.xilinx.rapidwright.timing.family.Corner;
  *             + fanout[c]*(branches-1)
  *             + tapX[c]*|dx| + tapY[c]*|dy| + intoMux[c]*(1 if the node it drives is a multiplexer)
  *             + (tapYDown[c] + tapYDownLen[c]*LENGTH)*|dy|*(1 if dy &lt; 0)
- *             + (enterHigh[c] + enterHighLen[c]*LENGTH)*(1 if entered at its highest tile) )
+ *             + (enterHigh[c] + enterHighLen[c]*LENGTH)*(1 if entered at its highest tile)
+ *             + inEdge[c](class of the node driving it, direction of the edge into it, class of the node it drives) )
  *   + delayTaps[regex of the node's wire][corner][delay index of the PIP leaving the node]
  * </pre>
+ * The entering-edge term inEdge of a class (e.g. a multiplexer class) is the sum of its lines whose driver and driven
+ * class patterns are found in the class names of the node driving the node in the route and of the node it drives,
+ * and whose direction is that of the PIP entering the node, seen from the tile its driver is entered at (its own tile
+ * for the route's source): {@code loc}, {@code up} or {@code dn} (see {@link #setInEdgeTerm}); 0 for the route's
+ * source and for a driver or driven node without a class.
  * LENGTH being the dx+dy of the tile bounding box of the node's wires, dcrCol and dcrRow the clock
  * regions it spans, branches its route children (a load counting as one), and dx, dy the tiles between
  * the PIP entering the node and the PIP leaving it towards the load (from its own tile for the first
@@ -335,6 +343,144 @@ final class ClockDelayParams {
     /** Whether a class is a multiplexer class (its name starts with {@value #MUX_CLASS_PREFIX}). */
     boolean isMuxClass(int cls) {
         return classNames.get(cls).startsWith(MUX_CLASS_PREFIX);
+    }
+
+    /** The direction of the edge into a node, see {@link #setInEdgeTerm}: the leaving PIP in the entering one's tile */
+    static final int IN_EDGE_LOC = 0;
+    /** The direction of the edge into a node: the leaving PIP above the entering one (a larger tile Y coordinate) */
+    static final int IN_EDGE_UP = 1;
+    /** The direction of the edge into a node: the leaving PIP below the entering one (a smaller tile Y coordinate) */
+    static final int IN_EDGE_DN = -1;
+
+    /** A line of an entering-edge term: the node's driver class and driven class patterns, the direction, ps by corner */
+    private static final class InEdgeLine {
+        final Pattern driver;
+        final int dir;
+        final Pattern driven;
+        final float[] value = new float[NUM_CORNERS];
+
+        InEdgeLine(Pattern driver, int dir, Pattern driven) {
+            this.driver = driver;
+            this.dir = dir;
+            this.driven = driven;
+        }
+    }
+
+    /** The lines of the entering-edge terms of each class, by class index and term key */
+    private final Map<Integer, Map<String, InEdgeLine>> inEdgeLines = new HashMap<>();
+    /**
+     * The sum of the matching lines of an entering-edge term by class, driver class, direction and driven class (see
+     * {@link #inEdgeKey}): ps by corner, before the route scale; cached
+     */
+    private final Map<Long, float[]> inEdgeSums = new ConcurrentHashMap<>();
+
+    /**
+     * Parses the direction of an entering-edge term key.
+     * @param dir loc, up or dn.
+     * @param key The key, for the message.
+     * @return {@link #IN_EDGE_LOC}, {@link #IN_EDGE_UP} or {@link #IN_EDGE_DN}.
+     */
+    private static int parseInEdgeDirection(String dir, String key) {
+        switch (dir) {
+            case "loc":
+                return IN_EDGE_LOC;
+            case "up":
+                return IN_EDGE_UP;
+            case "dn":
+                return IN_EDGE_DN;
+            default:
+                throw new IllegalArgumentException("Bad direction " + dir + " in the term " + key
+                        + ", expected loc, up or dn");
+        }
+    }
+
+    /**
+     * Sets a line of the entering-edge term of a node class at a corner (adding the class if need be). A node X of
+     * the class, driven in the route by a node S and leaving towards a node Y, adds the line's value, scaled with the
+     * route, when S's class name contains a match of the driver pattern, Y's class name one of the driven pattern, and
+     * the direction is that of the PIP entering X from the tile S is entered at (S's own tile for the route's source):
+     * {@code loc} in the same tile row, {@code up} above it (a larger tile Y coordinate), {@code dn} below it.
+     * @param name The class (e.g. a multiplexer class).
+     * @param corner The corner.
+     * @param key The term key, {@code inEdge:<driver pattern>:<loc|up|dn>:<driven pattern>} (the patterns are regular
+     *            expressions without ':').
+     * @param value The line's value in ps, before the route scale. It may be negative.
+     * @throws IllegalArgumentException If the key is not of that form.
+     */
+    void setInEdgeTerm(String name, Corner corner, String key, float value) {
+        String[] f = key.split(":", -1);
+        if (f.length != 4 || !key.startsWith(ClockData.IN_EDGE_PREFIX)) {
+            throw new IllegalArgumentException("Bad entering-edge term " + key + ", expected "
+                    + ClockData.IN_EDGE_PREFIX + "<driver pattern>:<loc|up|dn>:<driven pattern>");
+        }
+        int dir = parseInEdgeDirection(f[2], key);
+        int cls = addClass(name);
+        InEdgeLine line = inEdgeLines.computeIfAbsent(cls, (k) -> new LinkedHashMap<>())
+                .computeIfAbsent(key, (k) -> new InEdgeLine(Pattern.compile(f[1]), dir, Pattern.compile(f[3])));
+        line.value[corner.ordinal()] = value;
+        inEdgeSums.clear();
+    }
+
+    /** Whether a class has an entering-edge term line with a value other than 0 at any corner. */
+    boolean dependsOnInEdge(int cls) {
+        Map<String, InEdgeLine> lines = inEdgeLines.get(cls);
+        if (lines == null) {
+            return false;
+        }
+        for (InEdgeLine line : lines.values()) {
+            for (float v : line.value) {
+                if (v != 0) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    /** @return The number of entering-edge term lines of a class. */
+    int getInEdgeLineCount(int cls) {
+        Map<String, InEdgeLine> lines = inEdgeLines.get(cls);
+        return lines == null ? 0 : lines.size();
+    }
+
+    private static long inEdgeKey(int cls, int driverCls, int dir, int drivenCls) {
+        return (((long) cls * 65537L + (driverCls + 1)) * 3L + (dir + 1)) * 65537L + (drivenCls + 1);
+    }
+
+    /**
+     * Gets the delay a node of a class adds by its entering-edge term: the sum of its lines matching the classes of
+     * the node driving it and of the node it drives and the direction of the edge into it (see
+     * {@link #setInEdgeTerm}). A driver or driven node without a class matches no line.
+     * @param cls The class index of the node.
+     * @param corner The corner ordinal.
+     * @param driverCls The class index of the node driving it in the route, negative if it has none.
+     * @param dir The direction: {@link #IN_EDGE_LOC}, {@link #IN_EDGE_UP} or {@link #IN_EDGE_DN}.
+     * @param drivenCls The class index of the node it drives (the end node of the PIP leaving it), negative if it has
+     *                  none.
+     * @return The delay in ps, scaled (it may be negative).
+     */
+    float getInEdgeDelay(int cls, int corner, int driverCls, int dir, int drivenCls) {
+        if (driverCls < 0 || drivenCls < 0) {
+            return 0f;
+        }
+        float[] sum = inEdgeSums.computeIfAbsent(inEdgeKey(cls, driverCls, dir, drivenCls), (k) -> {
+            float[] s = new float[NUM_CORNERS];
+            Map<String, InEdgeLine> lines = inEdgeLines.get(cls);
+            if (lines == null) {
+                return s;
+            }
+            String driver = classNames.get(driverCls);
+            String driven = classNames.get(drivenCls);
+            for (InEdgeLine line : lines.values()) {
+                if (line.dir == dir && line.driver.matcher(driver).find() && line.driven.matcher(driven).find()) {
+                    for (int c = 0; c < NUM_CORNERS; c++) {
+                        s[c] += line.value[c];
+                    }
+                }
+            }
+            return s;
+        });
+        return sum[corner] * routeScale[corner];
     }
 
     /**

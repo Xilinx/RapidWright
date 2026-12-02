@@ -197,6 +197,26 @@ public final class ClockNodeDelayModel {
      * @param out Receives the delays, by corner ordinal.
      */
     void getLeaveDelays(Node node, int tapX, int signedTapY, boolean enterHigh, PIP leaving, float[] out) {
+        getLeaveDelays(node, tapX, signedTapY, enterHigh, leaving, null, 0, out);
+    }
+
+    /**
+     * Gets the delay a node adds by the way it is left on a path, at every corner, as
+     * {@link #getLeaveDelays(Node, int, int, boolean, PIP, float[])}, with its class's entering-edge term (see
+     * {@link ClockData#IN_EDGE_PREFIX}): the lines matching the class of the node driving it, the direction of the edge
+     * into it and the class of the node the PIP leaving it enters.
+     * @param node The node.
+     * @param tapX Tiles |dx| between the PIP entering the node and the PIP leaving it (or the load).
+     * @param signedTapY Tiles dy likewise, negative when the node is left below the tile it is entered at.
+     * @param enterHigh Whether the node is entered at the highest tile of its wires.
+     * @param leaving The PIP leaving the node, or null (e.g. for a load's site pin node).
+     * @param driver The node driving the node in the route, or null (the route's source: no entering-edge term).
+     * @param driverSignedTapY The tile Y coordinate of the PIP entering the node minus that of the tile its driver is
+     *                         entered at (the driver's own tile if it is the route's source).
+     * @param out Receives the delays, by corner ordinal.
+     */
+    void getLeaveDelays(Node node, int tapX, int signedTapY, boolean enterHigh, PIP leaving, Node driver,
+                        int driverSignedTapY, float[] out) {
         int cls = getClassIndex(node);
         boolean direction = cls >= 0 && params.dependsOnDirection(cls);
         boolean terms = cls >= 0 && (direction || params.dependsOnLeave(cls));
@@ -205,6 +225,11 @@ public final class ClockNodeDelayModel {
         boolean intoMux = cls >= 0 && leaving != null && params.dependsOnIntoMux(cls)
                 && isMux(leaving.isReversed() ? leaving.getStartNode() : leaving.getEndNode());
         int table = leaving == null || leaving.getDelayIndex() <= 0 ? -1 : getDelayTapTable(node);
+        boolean inEdge = cls >= 0 && leaving != null && driver != null && params.dependsOnInEdge(cls);
+        int driverCls = inEdge ? getClassIndex(driver) : -1;
+        Node driven = inEdge ? (leaving.isReversed() ? leaving.getStartNode() : leaving.getEndNode()) : null;
+        int drivenCls = driven == null ? -1 : getClassIndex(driven);
+        int dir = Integer.signum(driverSignedTapY);
         for (int c = 0; c < out.length; c++) {
             float leave = 0f;
             if (terms) {
@@ -214,7 +239,16 @@ public final class ClockNodeDelayModel {
             out[c] = leave
                     + (intoMux ? params.getIntoMuxDelay(cls, c) : 0f)
                     + (table < 0 ? 0f : params.getDelayTapDelay(table, c, leaving.getDelayIndex()));
+            if (inEdge) {
+                out[c] += params.getInEdgeDelay(cls, c, driverCls, dir, drivenCls);
+            }
         }
+    }
+
+    /** Whether a node is of a class with an entering-edge term (see {@link ClockData#IN_EDGE_PREFIX}). */
+    boolean dependsOnInEdge(Node node) {
+        int cls = getClassIndex(node);
+        return cls >= 0 && params.dependsOnInEdge(cls);
     }
 
     /**

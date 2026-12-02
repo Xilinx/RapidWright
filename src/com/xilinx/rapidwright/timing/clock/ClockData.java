@@ -66,7 +66,9 @@ import com.xilinx.rapidwright.timing.family.TimingFamily;
  * class of general interconnect nodes;</li>
  * <li>{@code clockCorners}: the per-class terms of each corner (base, length, clock region column and row,
  * SLR crossing and fanout terms, the tap terms tapX and tapY, intoMux, and the terms of the tap direction and
- * entry end tapYDown, enterHigh, tapYDownLen and enterHighLen, see {@link Term} and {@code ClockDelayParams});</li>
+ * entry end tapYDown, enterHigh, tapYDownLen and enterHighLen, see {@link Term} and {@code ClockDelayParams}, and
+ * the lines of the entering-edge terms, keys {@code inEdge:<driver pattern>:<loc|up|dn>:<driven pattern>}, see
+ * {@link #IN_EDGE_PREFIX});</li>
  * <li>{@code speedScalesByCorner}, {@code gradeGroups}: the scale of the route delays at other speed grades,
  * and per-grade-group class terms and load pin deltas ({@code gradeRegex} selects the group);</li>
  * <li>{@code delayTaps}, {@code siteTaps}, {@code clockModifier}: the delays per tap value of the
@@ -271,6 +273,16 @@ public final class ClockData {
         /** {@link #ENTER_HIGH} per tile of the node's length, in ps. It may be negative. */
         ENTER_HIGH_LEN
     }
+
+    /**
+     * The prefix of the keys of the entering-edge terms in {@code clockCorners}, beside the keys of the {@link Term}s:
+     * {@code inEdge:<driver pattern>:<loc|up|dn>:<driven pattern>}, by class, in ps before the route scale (it may be
+     * negative). A node of the class pays it when the class name of the node driving it in the route contains a match
+     * of the driver pattern, the class name of the node the PIP leaving it enters one of the driven pattern, and the
+     * PIP entering it is in the tile row of the tile its driver is entered at ({@code loc}), above it ({@code up}) or
+     * below it ({@code dn}); see {@code ClockDelayParams}. The patterns are regular expressions without ':'.
+     */
+    static final String IN_EDGE_PREFIX = "inEdge:";
 
     /**
      * Changes to existing terms of clock data, for {@link ClockData#withOverrides(Overrides)}: the delay terms of
@@ -598,6 +610,13 @@ public final class ClockData {
             for (String[] t : terms) {
                 for (Map.Entry<String, Object> e : map(cc.get(t[0])).entrySet()) {
                     p.setClassTerm(e.getKey(), c, Term.valueOf(t[1]), num(e.getValue(), 0));
+                }
+            }
+            // The lines of the entering-edge terms, keyed by their patterns and direction
+            for (Map.Entry<String, Object> t : cc.entrySet()) {
+                if (!t.getKey().startsWith(IN_EDGE_PREFIX)) continue;
+                for (Map.Entry<String, Object> e : map(t.getValue()).entrySet()) {
+                    p.setInEdgeTerm(e.getKey(), c, t.getKey(), num(e.getValue(), 0));
                 }
             }
             p.setRouteScale(c, gradeScale(scales, speedGrade, c));
