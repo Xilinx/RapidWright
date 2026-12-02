@@ -39,6 +39,7 @@ import com.xilinx.rapidwright.device.PIP;
 import com.xilinx.rapidwright.device.Site;
 import com.xilinx.rapidwright.device.SiteTypeEnum;
 import com.xilinx.rapidwright.device.Tile;
+import com.xilinx.rapidwright.device.TileTypeEnum;
 import com.xilinx.rapidwright.edif.EDIFNet;
 import com.xilinx.rapidwright.edif.EDIFPortInst;
 import com.xilinx.rapidwright.edif.EDIFTools;
@@ -423,14 +424,26 @@ public class ModuleInst extends AbstractModuleInst<Module, Site, ModuleInst>{
                 }
                 PIP newPip = new PIP(pip);
                 newPip.setTile(newPipTile);
-                if (pipSet != null) {
-                    pipSet.add(newPip);
-                }
-                // Some tiles have nodes that are depopulated, we need to detect those
+                // Some tiles have nodes that are depopulated, we need to detect those. The sites
+                // have moved and the nets are unrouted by now, so a failure unplaces the instance.
                 Node endNode = newPip.getEndNode();
+                // An SLL tile's UBUMP node whose SLL is missing at the new location (a depopulated
+                // SLL column) has only one downhill node where the module's own UBUMP has more
+                if (endNode != null && newPipTile.getTileTypeEnum() == TileTypeEnum.SLL
+                        && endNode.getWireName().startsWith("UBUMP")
+                        && endNode.getAllDownhillNodes().size() == 1
+                        && pip.getEndNode().getAllDownhillNodes().size() > 1) {
+                    unplace();
+                    return false;
+                }
                 if (endNode != null && endNode.getAllDownhillPIPs().size() == 0
                         && pip.getEndNode().getAllDownhillPIPs().size() != 0) {
+                    unplace();
                     return false;
+                }
+                // Recorded only once added, so that unplace() removes exactly the static PIPs added
+                if (pipSet != null) {
+                    pipSet.add(newPip);
                 }
                 net.addPIP(newPip);
             }
