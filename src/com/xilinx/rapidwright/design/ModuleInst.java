@@ -429,7 +429,12 @@ public class ModuleInst extends AbstractModuleInst<Module, Site, ModuleInst>{
                 }
                 // Some tiles have nodes that are depopulated, we need to detect those
                 Node endNode = newPip.getEndNode();
-                if (endNode != null && newPipTile.getTileTypeEnum() == TileTypeEnum.SLL && endNode.toString().contains("UBUMP") && endNode.getAllDownhillNodes().size() == 1) {
+                // An SLL tile's UBUMP node whose SLL is missing at the new location (a depopulated
+                // SLL column) has only one downhill node where the module's own UBUMP has more
+                if (endNode != null && newPipTile.getTileTypeEnum() == TileTypeEnum.SLL
+                        && endNode.getWireName().startsWith("UBUMP")
+                        && endNode.getAllDownhillNodes().size() == 1
+                        && pip.getEndNode().getAllDownhillNodes().size() > 1) {
                     return false;
                 }
                 if (endNode != null && endNode.getAllDownhillPIPs().size() == 0
