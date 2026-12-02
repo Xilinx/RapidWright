@@ -29,6 +29,7 @@ import java.util.Arrays;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashMap;
+import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -68,6 +69,10 @@ import java.util.regex.Pattern;
  * </ul>
  * Speed grade factors (per corner, category, check kind, cell type and arc, and per configuration
  * delay) and device factors scale the delays, see {@link #scale} and {@link #scaleConfig}.
+ * <p>
+ * Some arcs have values per speed grade group instead (see {@link #getSpeedGradeGroups()}): the view of a
+ * grade ({@link #forSpeedGrade(String)}) gives the values of the grade's group, which no speed grade factor
+ * scales.
  */
 public class FittedCellArcLibrary {
 
@@ -122,8 +127,13 @@ public class FittedCellArcLibrary {
     private static final Pattern IO_TYPE_RE = Pattern.compile("^(I|O)BUF|^INBUF|^OUTBUF|^IBUFCTRL|^DIFF|^OBUFT"
             + "|^IOBUF|^ISERDES|^OSERDES|^IDELAY|^ODELAY|^IDDR|^ODDR|^XPIO|^XPHY|^BITSLICE|^RXTX|^TX_BITSLICE"
             + "|^RX_BITSLICE|^HPIO|^IOB|^IBUFDS|^OBUFDS|^PULL|^KEEPER");
+    /** First int of cell arc data without grade values */
     private static final int MAGIC = 0x41524333;
+    /** First int of cell arc data with speed grade groups and grade values (see {@link #decode}) */
+    private static final int MAGIC_GRADED = 0x41524334;
     private static final int NUM_CORNERS = 4;
+    /** The corner mask of all corners (see {@link Arc#getOwnCorners()}) */
+    private static final int ALL_CORNERS = (1 << NUM_CORNERS) - 1;
 
     /**
      * The mismatch weight of a register property (whose name ends in REG or REG_&lt;letter&gt;): a {@link Result}
@@ -156,6 +166,25 @@ public class FittedCellArcLibrary {
         final Map<Long, float[]> bits;
         /** The key of the speed grade factors of the arc, see {@link #getArcScaleKey} */
         final String scaleKey;
+        /**
+         * The speed grade group whose values the arc has (see {@link #getSpeedGradeGroups()}), -1 if the arc has
+         * values of the reference grade that speed grade factors scale
+         */
+        int group = -1;
+        /** The grades of its group, which take its values without speed grade factors (null if group is -1) */
+        Set<String> groupGrades;
+        /**
+         * The corners (bit c for the corner of data index c) at which the delays are those of the grades of the group
+         * without speed grade factors; at the other corners, speed grade factors scale the delays (0 if group is -1)
+         */
+        int ownCorners;
+        /**
+         * For an arc with grade values: its bit row keys in data order, and the position and the corner mask of each
+         * group's values in the data
+         */
+        long[] rowKeys;
+        int[] gradePos;
+        int[] gradeMask;
 
         Arc(String cell, String bel, String site, Role role, String from, String to, String[] cfgKeys,
             String[] cfgValues, float[] d, int bitsOf, Map<Long, float[]> bits) {
@@ -176,6 +205,46 @@ public class FittedCellArcLibrary {
             this.bitsOf = bitsOf;
             this.bits = bits;
             this.scaleKey = (cell == null ? "*" : cell) + ":" + from + ":" + to;
+        }
+
+        /** The arc of another speed grade group: the same key, configuration and gates, other values */
+        private Arc(Arc a, float[] d, Map<Long, float[]> bits, int group, Set<String> groupGrades, int ownCorners) {
+            this.cell = a.cell;
+            this.bel = a.bel;
+            this.site = a.site;
+            this.role = a.role;
+            this.from = a.from;
+            this.to = a.to;
+            this.cfgKeys = a.cfgKeys;
+            this.cfgValues = a.cfgValues;
+            this.cfgWeights = a.cfgWeights;
+            this.cfgGate = a.cfgGate;
+            this.gateIndex = a.gateIndex;
+            this.absent = a.absent;
+            this.d = d;
+            this.bitsOf = a.bitsOf;
+            this.bits = bits;
+            this.scaleKey = a.scaleKey;
+            this.group = group;
+            this.groupGrades = groupGrades;
+            this.ownCorners = ownCorners;
+        }
+
+        /**
+         * @return The speed grade group whose values the arc has (see {@link FittedCellArcLibrary#getSpeedGradeGroups()}):
+         * its delays are those of the grades of that group, without speed grade factors; -1 if its delays are those of
+         * the reference grade, which speed grade factors scale to other grades.
+         */
+        public int getSpeedGradeGroup() {
+            return group;
+        }
+
+        /**
+         * @return The corners at which the delays are those of the grades of the arc's group without speed grade factors:
+         * bit c for the corner of data index c (see {@link FittedCellArcLibrary#getDataIndex}); 0 if the group is -1.
+         */
+        public int getOwnCorners() {
+            return ownCorners;
         }
 
         public String getCellType() {
@@ -327,21 +396,67 @@ public class FittedCellArcLibrary {
     private final String dataVersion;
     private final long dataChecksum;
     private final String speedRef;
-    private final Map<ArcKey, List<Arc>> index = new HashMap<>();
+    private final Map<ArcKey, List<Arc>> index;
     /** The keys of the arcs of each cell type (null for the LUT wildcard), in data order */
-    private final Map<String, List<ArcKey>> keysByCell = new HashMap<>();
+    private final Map<String, List<ArcKey>> keysByCell;
     /** The configuration properties of the arcs of each cell type, in data order */
-    private final Map<String, Set<String>> configKeysByCell = new HashMap<>();
+    private final Map<String, Set<String>> configKeysByCell;
     /** Configuration delays by site type, from, to and via */
-    private final Map<String, ConfigResult> config = new HashMap<>();
-    private final Map<String, Map<String, float[]>> speedScales = new LinkedHashMap<>();
-    private final Map<String, Map<String, float[]>> deviceScales = new LinkedHashMap<>();
+    private final Map<String, ConfigResult> config;
+    private final Map<String, Map<String, float[]>> speedScales;
+    private final Map<String, Map<String, float[]>> deviceScales;
     private int numArcs;
+    /** The speed grade groups (group 0 holds the reference grade), empty if the data has no grade values */
+    private final List<List<String>> gradeGroups;
+    /** The group of each grade of {@link #gradeGroups} */
+    private final Map<String, Integer> groupOfGrade;
+    /** The arcs with grade values, and the integers of the data that hold the values of their other groups */
+    private final List<Arc> gradedArcs;
+    private int[] gradeData;
+    /** The views of the speed grade groups, created on first use (see {@link #forSpeedGrade(String)}) */
+    private final Map<Integer, FittedCellArcLibrary> views;
+    /** In a view of a group: the arc of the group of each arc that has values of that group; null in the library itself */
+    private final Map<Arc, Arc> groupArcs;
+    /** The library itself (this, or the library of a view) */
+    private final FittedCellArcLibrary base;
 
     private FittedCellArcLibrary(String dataVersion, long dataChecksum, String speedRef) {
         this.dataVersion = dataVersion;
         this.dataChecksum = dataChecksum;
         this.speedRef = speedRef;
+        this.index = new HashMap<>();
+        this.keysByCell = new HashMap<>();
+        this.configKeysByCell = new HashMap<>();
+        this.config = new HashMap<>();
+        this.speedScales = new LinkedHashMap<>();
+        this.deviceScales = new LinkedHashMap<>();
+        this.gradeGroups = new ArrayList<>();
+        this.groupOfGrade = new HashMap<>();
+        this.gradedArcs = new ArrayList<>();
+        this.views = new HashMap<>();
+        this.groupArcs = null;
+        this.base = this;
+    }
+
+    /** A view of a library for a speed grade group, which shares the library's data */
+    private FittedCellArcLibrary(FittedCellArcLibrary lib, Map<Arc, Arc> groupArcs) {
+        this.dataVersion = lib.dataVersion;
+        this.dataChecksum = lib.dataChecksum;
+        this.speedRef = lib.speedRef;
+        this.index = lib.index;
+        this.keysByCell = lib.keysByCell;
+        this.configKeysByCell = lib.configKeysByCell;
+        this.config = lib.config;
+        this.speedScales = lib.speedScales;
+        this.deviceScales = lib.deviceScales;
+        this.numArcs = lib.numArcs;
+        this.gradeGroups = lib.gradeGroups;
+        this.groupOfGrade = lib.groupOfGrade;
+        this.gradedArcs = lib.gradedArcs;
+        this.gradeData = lib.gradeData;
+        this.views = lib.views;
+        this.groupArcs = groupArcs;
+        this.base = lib;
     }
 
     /** Reads the integers of cell arc data */
@@ -371,6 +486,19 @@ public class FittedCellArcLibrary {
      * device factors (in 1/10000), the arcs and the configuration delays (delays in tenths of a ps, at the
      * four corners in data order); strings are indices into the table, per-bit values are differences to the
      * values of their arc.
+     * <p>
+     * Data with grade values (its own magic number) has two more parts after the configuration delays: the speed
+     * grade groups (their number, then for each group the number of its grades and the grades; group 0 holds the
+     * reference grade), and the arcs with grade values (their number, then for each arc its index among the arcs as
+     * the difference to that of the previous one, starting from -1, the number of its other groups times 16 plus the
+     * corner mask of group 0, and for each such group its index times 16 plus its corner mask, the differences of its
+     * delays at the corners of the mask to those of the arc and, for an arc with per-bit values, the differences of
+     * the delays of each bit at those corners, in the order of the arc's bits, to those of the bit). Bit c of a corner
+     * mask stands for the corner of data index c: the group has values of its own at the corners of its mask.
+     * The values in an arc's own data are those of group 0. An arc with grade values has the values of each of its
+     * groups exactly at the corners of the group's mask, without speed grade factors (see
+     * {@link #forSpeedGrade(String)}); at its other corners, and at the grades of no group of the arc, the values of
+     * group 0 are scaled by the speed grade factors as those of every other arc.
      * @param dataVersion Family, kind and version of the data.
      * @param dataChecksum The checksum of the data.
      * @param speedRef The speed grade of the delays.
@@ -383,13 +511,16 @@ public class FittedCellArcLibrary {
                                               String[] strings, int[] ints) {
         FittedCellArcLibrary lib = new FittedCellArcLibrary(dataVersion, dataChecksum, speedRef);
         IntReader r = new IntReader(ints);
-        if (r.next() != MAGIC) {
+        int magic = r.next();
+        if (magic != MAGIC && magic != MAGIC_GRADED) {
             throw new IllegalArgumentException("Not cell arc data: " + dataVersion);
         }
+        boolean graded = magic == MAGIC_GRADED;
         readScales(r, strings, lib.speedScales);
         readScales(r, strings, lib.deviceScales);
         int numArcs = r.next();
         lib.numArcs = numArcs;
+        List<Arc> arcs = graded ? new ArrayList<>(numArcs) : null;
         for (int i = 0; i < numArcs; i++) {
             String cell = optString(r, strings);
             String bel = optString(r, strings);
@@ -426,9 +557,11 @@ public class FittedCellArcLibrary {
             }
             int bitsOf = r.next();
             Map<Long, float[]> bits = null;
+            long[] rowKeys = null;
             if (bitsOf != 0) {
                 int numRows = r.next();
                 bits = new HashMap<>(numRows * 2);
+                rowKeys = graded ? new long[numRows] : null;
                 int fromBit = -1;
                 int toBit = -1;
                 for (int k = 0; k < numRows; k++) {
@@ -446,9 +579,16 @@ public class FittedCellArcLibrary {
                         v[c] = (dt[c] + r.next()) / 10f;
                     }
                     bits.put(key, v);
+                    if (rowKeys != null) {
+                        rowKeys[k] = key;
+                    }
                 }
             }
             Arc arc = new Arc(cell, bel, site, role, from, to, keys, values, d, bitsOf, bits);
+            arc.rowKeys = rowKeys;
+            if (arcs != null) {
+                arcs.add(arc);
+            }
             for (int g : gate) {
                 arc.cfgGate[g] = true;
             }
@@ -478,10 +618,167 @@ public class FittedCellArcLibrary {
             lib.config.put(configKey(site, from, to, via == null ? "" : via),
                     new ConfigResult(d, ConfigStatus.EXACT, getConfigScaleKey(site, from, to)));
         }
+        if (graded) {
+            readGrades(r, strings, lib, arcs);
+        }
         if (r.hasNext()) {
             throw new IllegalArgumentException("Cell arc data too long: " + dataVersion);
         }
         return lib;
+    }
+
+    /** Reads the speed grade groups and the positions of the grade values of the arcs that have them */
+    private static void readGrades(IntReader r, String[] strings, FittedCellArcLibrary lib, List<Arc> arcs) {
+        int numGroups = r.next();
+        List<Set<String>> grades = new ArrayList<>(numGroups);
+        for (int g = 0; g < numGroups; g++) {
+            int n = r.next();
+            List<String> names = new ArrayList<>(n);
+            for (int k = 0; k < n; k++) {
+                String name = strings[r.next()];
+                names.add(name);
+                if (lib.groupOfGrade.put(name, g) != null) {
+                    throw new IllegalArgumentException("Speed grade " + name + " in two groups: " + lib.dataVersion);
+                }
+            }
+            lib.gradeGroups.add(Collections.unmodifiableList(names));
+            grades.add(Collections.unmodifiableSet(new LinkedHashSet<>(names)));
+        }
+        if (numGroups == 0 || !lib.groupOfGrade.containsKey(lib.speedRef)
+                || lib.groupOfGrade.get(lib.speedRef) != 0) {
+            throw new IllegalArgumentException("The first speed grade group must hold the reference grade: "
+                    + lib.dataVersion);
+        }
+        int numGraded = r.next();
+        int start = r.pos;
+        int idx = -1;
+        for (int i = 0; i < numGraded; i++) {
+            idx += r.next();
+            Arc arc = arcs.get(idx);
+            arc.group = 0;
+            arc.groupGrades = grades.get(0);
+            arc.gradePos = new int[numGroups];
+            arc.gradeMask = new int[numGroups];
+            Arrays.fill(arc.gradePos, -1);
+            int numRows = arc.rowKeys == null ? 0 : arc.rowKeys.length;
+            int km = r.next();
+            int k = km >>> 4;
+            arc.ownCorners = km & ALL_CORNERS;
+            for (int v = 0; v < k; v++) {
+                int gm = r.next();
+                int g = gm >>> 4;
+                int mask = gm & ALL_CORNERS;
+                if (g <= 0 || g >= numGroups || mask == 0) {
+                    throw new IllegalArgumentException("Grade values of an unknown group " + g + " or without corners: "
+                            + lib.dataVersion);
+                }
+                arc.gradePos[g] = r.pos - start;
+                arc.gradeMask[g] = mask;
+                // the delays at the corners of the mask, then those of each bit
+                for (int c = 0; c < Integer.bitCount(mask) * (1 + numRows); c++) {
+                    r.next();
+                }
+            }
+            lib.gradedArcs.add(arc);
+        }
+        for (Arc arc : arcs) {
+            if (arc.gradePos == null) {
+                arc.rowKeys = null;
+            }
+        }
+        // Only the grade values are kept, for the views (see createView())
+        lib.gradeData = Arrays.copyOfRange(r.data, start, r.pos);
+    }
+
+    /**
+     * Gets the view of this library for a speed grade: the arcs with values of the grade's group (see
+     * {@link #getSpeedGradeGroups()}) have those values, without speed grade factors (see {@link #scale}); all
+     * other arcs, and everything else, are those of this library. Lookups that give the delays of a part's speed
+     * grade use the view of that grade.
+     * @param speedGrade The speed grade without a leading dash (as {@link SpeedGrade#resolve} gives it), or null
+     * for the reference grade.
+     * @return The view, shared; this library itself if no group other than that of the reference grade holds the
+     * grade.
+     */
+    public FittedCellArcLibrary forSpeedGrade(String speedGrade) {
+        Integer g = speedGrade == null ? null : groupOfGrade.get(speedGrade);
+        if (g == null || g == 0) {
+            return base;
+        }
+        synchronized (views) {
+            FittedCellArcLibrary view = views.get(g);
+            if (view == null) {
+                view = base.createView(g);
+                views.put(g, view);
+            }
+            return view;
+        }
+    }
+
+    /** Creates the view of a group: the arc of the group for each arc with values of it */
+    private FittedCellArcLibrary createView(int g) {
+        Map<Arc, Arc> swap = new IdentityHashMap<>();
+        Set<String> grades = Collections.unmodifiableSet(new LinkedHashSet<>(gradeGroups.get(g)));
+        for (Arc a : gradedArcs) {
+            Arc own = groupArc(a, g, grades);
+            if (own != null) {
+                swap.put(a, own);
+            }
+        }
+        return new FittedCellArcLibrary(this, swap);
+    }
+
+    /** The arc of a group for an arc with grade values, null if it has no values of the group */
+    private Arc groupArc(Arc a, int g, Set<String> grades) {
+        int p = a.gradePos[g];
+        if (p < 0) {
+            return null;
+        }
+        int mask = a.gradeMask[g];
+        // the group's values at the corners of its mask, group 0's values (which factors scale) at the others
+        float[] d = new float[NUM_CORNERS];
+        for (int c = 0; c < NUM_CORNERS; c++) {
+            d[c] = (mask >> c & 1) != 0 ? (Math.round(a.d[c] * 10) + gradeData[p++]) / 10f : a.d[c];
+        }
+        Map<Long, float[]> bits = null;
+        if (a.rowKeys != null) {
+            bits = new HashMap<>(a.rowKeys.length * 2);
+            for (long key : a.rowKeys) {
+                float[] own = a.bits.get(key);
+                float[] v = new float[NUM_CORNERS];
+                for (int c = 0; c < NUM_CORNERS; c++) {
+                    v[c] = (mask >> c & 1) != 0 ? (Math.round(own[c] * 10) + gradeData[p++]) / 10f : own[c];
+                }
+                bits.put(key, v);
+            }
+        }
+        return new Arc(a, d, bits, g, grades, mask);
+    }
+
+    /**
+     * @return The speed grade groups of the arcs with grade values (see {@link #forSpeedGrade(String)}), each a list
+     * of grades without leading dashes; group 0 holds the reference grade. Empty if the library has no grade values.
+     */
+    public List<List<String>> getSpeedGradeGroups() {
+        return Collections.unmodifiableList(gradeGroups);
+    }
+
+    /** @return The arcs with grade values, as the library holds them (group 0's values); for tests. */
+    List<Arc> getGradedArcs() {
+        return Collections.unmodifiableList(gradedArcs);
+    }
+
+    /**
+     * @param arc An arc of the library.
+     * @return The arc this view gives in its place: the arc of the view's group if the arc has values of that group,
+     * else the arc itself; for tests.
+     */
+    Arc getViewArc(Arc arc) {
+        if (groupArcs == null) {
+            return arc;
+        }
+        Arc own = groupArcs.get(arc);
+        return own == null ? arc : own;
     }
 
     private static String optString(IntReader r, String[] strings) {
@@ -583,7 +880,8 @@ public class FittedCellArcLibrary {
      * FAST_MAX). The line of an arc has its cell type (* for the LUT wildcard), role, from and to pins, the
      * BEL and the site type it is for (* for any), its delays, its configuration (gate properties are
      * marked with !) and the gate values that were seen without the arc; the lines of its per-bit delays
-     * follow it.
+     * follow it. An arc with grade values is marked "group 0", and the delays of its other speed grade groups
+     * (lines "group &lt;n&gt;", each followed by its per-bit delays) follow its own.
      * @param out Where to write.
      */
     public void writeText(PrintWriter out) {
@@ -592,6 +890,9 @@ public class FittedCellArcLibrary {
                 + "; delays and factors at SLOW_MIN SLOW_MAX FAST_MIN FAST_MAX");
         writeFactors(out, "speedFactor", speedScales);
         writeFactors(out, "deviceFactor", deviceScales);
+        for (int g = 0; g < gradeGroups.size(); g++) {
+            out.println("speedGradeGroup " + g + " " + String.join(" ", gradeGroups.get(g)));
+        }
         List<String> cells = new ArrayList<>(keysByCell.keySet());
         cells.sort(Comparator.nullsFirst(Comparator.naturalOrder()));
         StringBuilder sb = new StringBuilder();
@@ -611,22 +912,23 @@ public class FittedCellArcLibrary {
                     for (int i = 0; i < arc.absent.length; i++) {
                         sb.append(i == 0 ? " absent " : " ").append(String.join(",", arc.absent[i]));
                     }
-                    out.println(sb);
-                    if (arc.bits == null) {
-                        continue;
+                    if (arc.group >= 0) {
+                        sb.append(" group 0");
+                        appendCorners(sb, arc.ownCorners);
                     }
-                    for (Map.Entry<Long, float[]> e : new TreeMap<>(arc.bits).entrySet()) {
-                        long bit = e.getKey();
+                    out.println(sb);
+                    writeBits(out, sb, arc, "  ");
+                    for (int g = 1; arc.gradePos != null && g < gradeGroups.size(); g++) {
+                        Arc own = groupArc(arc, g, null);
+                        if (own == null) {
+                            continue;
+                        }
                         sb.setLength(0);
-                        sb.append("  bit");
-                        if (arc.bitsOf != 1) {
-                            sb.append(" from=").append(arc.bitsOf == 3 ? (int) (bit >> 32) : (int) bit);
-                        }
-                        if (arc.bitsOf != 2) {
-                            sb.append(" to=").append((int) bit);
-                        }
-                        appendValues(sb, e.getValue());
+                        sb.append("  group ").append(g);
+                        appendValues(sb, own.d);
+                        appendCorners(sb, own.ownCorners);
                         out.println(sb);
+                        writeBits(out, sb, own, "    ");
                     }
                 }
             }
@@ -639,6 +941,26 @@ public class FittedCellArcLibrary {
                 sb.append(" via=").append(k[3]);
             }
             appendValues(sb, e.getValue().delays);
+            out.println(sb);
+        }
+    }
+
+    /** Writes the per-bit delays of an arc, a line each */
+    private static void writeBits(PrintWriter out, StringBuilder sb, Arc arc, String indent) {
+        if (arc.bits == null) {
+            return;
+        }
+        for (Map.Entry<Long, float[]> e : new TreeMap<>(arc.bits).entrySet()) {
+            long bit = e.getKey();
+            sb.setLength(0);
+            sb.append(indent).append("bit");
+            if (arc.bitsOf != 1) {
+                sb.append(" from=").append(arc.bitsOf == 3 ? (int) (bit >> 32) : (int) bit);
+            }
+            if (arc.bitsOf != 2) {
+                sb.append(" to=").append((int) bit);
+            }
+            appendValues(sb, e.getValue());
             out.println(sb);
         }
     }
@@ -662,6 +984,20 @@ public class FittedCellArcLibrary {
                 sb.append((int) v);
             } else {
                 sb.append(v);
+            }
+        }
+    }
+
+    /** Appends the corners of a corner mask (see {@link Arc#getOwnCorners()}) unless it holds every corner */
+    private static void appendCorners(StringBuilder sb, int mask) {
+        if (mask == 0) {
+            sb.append(" corners none");
+        } else if (mask != ALL_CORNERS) {
+            sb.append(" corners");
+            for (int c = 0; c < NUM_CORNERS; c++) {
+                if ((mask >> c & 1) != 0) {
+                    sb.append(' ').append(c);
+                }
             }
         }
     }
@@ -783,6 +1119,13 @@ public class FittedCellArcLibrary {
         }
         if (bestMism > 0 && status == Status.EXACT) {
             status = Status.NEAREST;
+        }
+        if (groupArcs != null) {
+            // A view of a speed grade group: the arc of the group, if it has values of it
+            Arc own = groupArcs.get(best);
+            if (own != null) {
+                best = own;
+            }
         }
         return new Result(best, best.getDelays(fromBit, toBit), status, bestMism);
     }
@@ -965,15 +1308,17 @@ public class FittedCellArcLibrary {
      * @return True if it has, or if it is the reference grade.
      */
     public boolean hasSpeedGrade(String speedGrade) {
-        return speedGrade.equals(speedRef) || speedScales.containsKey(speedGrade);
+        return speedGrade.equals(speedRef) || speedScales.containsKey(speedGrade) || groupOfGrade.containsKey(speedGrade);
     }
 
     /**
-     * @return The speed grades with factors, including the reference grade, without leading dashes.
+     * @return The speed grades with factors or grade values (see {@link #getSpeedGradeGroups()}), including the
+     * reference grade, without leading dashes.
      */
     public Set<String> getSpeedGrades() {
         Set<String> grades = new LinkedHashSet<>(speedScales.keySet());
         grades.add(speedRef);
+        grades.addAll(groupOfGrade.keySet());
         return grades;
     }
 
@@ -1005,7 +1350,9 @@ public class FittedCellArcLibrary {
     /**
      * Gets the speed grade factor of the delay of an arc: that of the arc and check kind (see
      * {@link #getArcScaleKey}; arcs whose delays scale unlike the other arcs of their cell type have
-     * their own factors), else as {@link #getSpeedFactor(String, String, String, Role, int)}.
+     * their own factors), else as {@link #getSpeedFactor(String, String, String, Role, int)}. It is 1 for an arc
+     * with the values of the grade's speed grade group (see {@link Arc#getSpeedGradeGroup()}) at a corner of its own
+     * (see {@link Arc#getOwnCorners()}).
      * @param speedGrade The speed grade without a leading dash, or null for the reference grade.
      * @param cellType The cell type, or null (e.g. for configuration delays).
      * @param arc The arc of the delay, or null.
@@ -1016,6 +1363,11 @@ public class FittedCellArcLibrary {
      */
     float getSpeedFactor(String speedGrade, String cellType, Arc arc, String category, Role role, int corner) {
         if (speedGrade == null) {
+            return 1f;
+        }
+        if (arc != null && arc.groupGrades != null && (arc.ownCorners >> corner & 1) != 0
+                && arc.groupGrades.contains(speedGrade)) {
+            // The arc's values at this corner are those of the grade
             return 1f;
         }
         Map<String, float[]> m = speedScales.get(speedGrade);

@@ -89,6 +89,7 @@ public class TestInterconnectParams {
                 .setPreRouteDelay(90)
                 .setSpeedScales(new String[]{"1", "3"}, new float[]{1.2f, 0.9f})
                 .setFanoutSpeedScales(new String[]{"1"}, new float[]{1.1f})
+                .setClassSpeedScales(new String[]{"3"}, new float[][]{{1, 0.85f, 0.95f}})
                 .setDeviceScales(new String[]{"xcvu3p"}, new float[]{1.01f})
                 .setPinDeltas(new String[]{"SLICEL.A1", "DSP48E2.A", "DSP48E2.A3"}, new short[]{15, -7, 2},
                         new String[]{"SLICEL.AQ"}, new short[]{3})

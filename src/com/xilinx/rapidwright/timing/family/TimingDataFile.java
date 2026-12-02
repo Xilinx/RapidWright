@@ -744,6 +744,18 @@ public final class TimingDataFile {
                 writePairs(out, "  fanoutSpeedGrade", s.getStrings(c + "fanoutSpeedGrades"),
                         s.getFloats(c + "fanoutSpeedScales"));
             }
+            if (s.has(c + "classSpeedGrades")) {
+                String[] grades = s.getStrings(c + "classSpeedGrades");
+                float[][] scales = s.getFloatArrays(c + "classSpeedScales");
+                for (int g = 0; g < grades.length; g++) {
+                    sb.setLength(0);
+                    sb.append("  classSpeedGrade ").append(grades[g]);
+                    for (int i = 0; i < classes.length; i++) {
+                        sb.append(' ').append(classes[i]).append('=').append(number(scales[g][i]));
+                    }
+                    out.println(sb);
+                }
+            }
             writePairs(out, "  device", s.getStrings(c + "devices"), s.getFloats(c + "deviceScales"));
             if (s.has(c + "sinkPinDeltas")) {
                 writeDeltas(out, "  sinkPinDelta", s.getStrings("sinkPinKeys"), s.getShorts(c + "sinkPinDeltas"));

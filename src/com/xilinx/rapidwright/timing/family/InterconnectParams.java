@@ -58,7 +58,8 @@ import com.xilinx.rapidwright.device.SiteTypeEnum;
  * track it takes through the gap, keyed by the wires it has in the tiles there, see {@link #getTrackDeltas()}.</li>
  * </ul>
  * Delays are in ps at the speed grade {@link #getSpeedRef()}; speed and device scales, which are
- * those of the corner, adjust them to other speed grades and devices. Instances come from the timing data
+ * those of the corner, adjust them to other speed grades and devices. A speed grade may have a factor per node
+ * class instead of one for all ({@link #getClassSpeedScales(String)}). Instances come from the timing data
  * files (see {@link TimingData#getInterconnectParams(Corner)}), through {@link Builder}.
  */
 public final class InterconnectParams {
@@ -91,6 +92,8 @@ public final class InterconnectParams {
     private final Map<String, Float> speedScales;
     /** Factors of the fanout delays of the speed grades whose fanout delays scale differently; empty if none */
     private final Map<String, Float> fanoutSpeedScales;
+    /** Per-class factors of the speed grades whose delays scale differently per node class; empty if none */
+    private final Map<String, float[]> classSpeedScales;
     private final Map<String, Float> deviceScales;
     /** Pin deltas in ps, by site type, then pin or bus name; empty if the data has none */
     private final Map<SiteTypeEnum, Map<String, Float>> sinkPinDeltas;
@@ -150,6 +153,15 @@ public final class InterconnectParams {
         preRoute = b.preRoute;
         speedScales = toMap(b.speedGrades, b.speedScales);
         fanoutSpeedScales = toMap(b.fanoutSpeedGrades, b.fanoutSpeedScales);
+        if (b.classSpeedGrades.length != b.classSpeedScales.length) {
+            throw new IllegalArgumentException("Expected " + b.classSpeedGrades.length + " rows of class speed scales, got "
+                    + b.classSpeedScales.length);
+        }
+        Map<String, float[]> cs = new HashMap<>();
+        for (int i = 0; i < b.classSpeedGrades.length; i++) {
+            cs.put(b.classSpeedGrades[i], checkLength(b.classSpeedScales[i], n, "class speed scales").clone());
+        }
+        classSpeedScales = Collections.unmodifiableMap(cs);
         deviceScales = toMap(b.devices, b.deviceScales);
         sinkPinDeltas = toPinMap(b.sinkPinKeys, b.sinkPinDeltas);
         sourcePinDeltas = toPinMap(b.sourcePinKeys, b.sourcePinDeltas);
@@ -450,6 +462,39 @@ public final class InterconnectParams {
     }
 
     /**
+     * Gets the per-class factors scaling the delays to a speed grade, for the speed grades whose delays do not
+     * change from the reference grade in proportion across node classes (e.g. the local nodes of a faster grade
+     * gain more than its long wires at the minimum corners). A class's factor takes the place of the grade's factor
+     * ({@link #getSpeedScale(String)}) for the delays of the nodes of the class and the transition delays into it;
+     * the fanout delays, pin deltas, lookahead and pre-route delays keep their factors.
+     * @param speedGrade The speed grade, with or without a leading '-', e.g. 3.
+     * @return The factors indexed by node class (a copy), or null if the speed grade has none.
+     */
+    public float[] getClassSpeedScales(String speedGrade) {
+        String grade = speedGrade.startsWith("-") ? speedGrade.substring(1) : speedGrade;
+        float[] f = classSpeedScales.get(grade);
+        return f == null ? null : f.clone();
+    }
+
+    /**
+     * Gets the per-class factors ({@link #getClassSpeedScales(String)}) of a speed grade, or of the nearest listed
+     * one if it has none (see {@link SpeedGrade#resolve}).
+     * @param speedGrade The speed grade, with or without a leading '-'.
+     * @param table What the data is, for the warning about an unknown grade.
+     * @return The factors indexed by node class, or null if the resolved grade has none.
+     */
+    public float[] getNearestClassSpeedScales(String speedGrade, String table) {
+        return getClassSpeedScales(SpeedGrade.resolve(speedGrade, getSpeedGrades(), speedRef, table));
+    }
+
+    /**
+     * @return True if any speed grade has per-class factors, see {@link #getClassSpeedScales(String)}.
+     */
+    public boolean hasClassSpeedScales() {
+        return !classSpeedScales.isEmpty();
+    }
+
+    /**
      * Gets the factor scaling the delays of a device.
      * @param deviceName The name of the device, e.g. xcvc1902.
      * @return The factor, 1 if the device has none.
@@ -638,6 +683,12 @@ public final class InterconnectParams {
         b.setSpeedScales(grades, toValues(speedScales, grades));
         String[] fanoutGrades = fanoutSpeedScales.keySet().toArray(new String[0]);
         b.setFanoutSpeedScales(fanoutGrades, toValues(fanoutSpeedScales, fanoutGrades));
+        String[] classGrades = classSpeedScales.keySet().toArray(new String[0]);
+        float[][] classScales = new float[classGrades.length][];
+        for (int i = 0; i < classGrades.length; i++) {
+            classScales[i] = classSpeedScales.get(classGrades[i]).clone();
+        }
+        b.setClassSpeedScales(classGrades, classScales);
         String[] devices = deviceScales.keySet().toArray(new String[0]);
         b.setDeviceScales(devices, toValues(deviceScales, devices));
         String[] sinkKeys = toKeys(sinkPinDeltas);
@@ -759,6 +810,8 @@ public final class InterconnectParams {
         private float[] speedScales = new float[0];
         private String[] fanoutSpeedGrades = new String[0];
         private float[] fanoutSpeedScales = new float[0];
+        private String[] classSpeedGrades = new String[0];
+        private float[][] classSpeedScales = new float[0][];
         private String[] devices = new String[0];
         private float[] deviceScales = new float[0];
         private String[] sinkPinKeys = new String[0];
@@ -881,6 +934,19 @@ public final class InterconnectParams {
         public Builder setFanoutSpeedScales(String[] speedGrades, float[] scales) {
             this.fanoutSpeedGrades = speedGrades;
             this.fanoutSpeedScales = scales;
+            return this;
+        }
+
+        /**
+         * Sets the per-class factors of the speed grades whose delays scale differently per node class (see
+         * {@link InterconnectParams#getClassSpeedScales(String)}).
+         * @param speedGrades The speed grades, without leading dashes.
+         * @param scales Per speed grade, the factor of each node class.
+         * @return This builder.
+         */
+        public Builder setClassSpeedScales(String[] speedGrades, float[][] scales) {
+            this.classSpeedGrades = speedGrades;
+            this.classSpeedScales = scales;
             return this;
         }
 

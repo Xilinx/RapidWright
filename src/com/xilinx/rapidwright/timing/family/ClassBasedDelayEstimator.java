@@ -46,11 +46,13 @@ import com.xilinx.rapidwright.timing.delayestimator.DelayEstimator;
  * Timing Model for RapidWright" (FPT 2019), a node of class c has the delay
  * <pre>
  *   delay = (base[c] + l[c] * length + sum over column and row classes j of w[c][j] * crossings[j]
- *            + trans[p][c]) * scale
+ *            + trans[p][c]) * scale[c]
  * </pre>
  * where crossings[j] counts the gaps of class j that the node spans (see {@link CrossingIndex}),
  * standing in for the paper's k2*d term, length is the number of INT columns and rows the node spans
- * (the paper's k1*L term), and trans[p][c] corrects for the class p of the node driving it. A general
+ * (the paper's k1*L term), trans[p][c] corrects for the class p of the node driving it, and scale[c] is the
+ * factor of the device and speed grade, the same for all classes unless the grade has a factor per class
+ * ({@link #getScale(int)}). A general
  * wire and the local node it drives act as one stage; the parameters are fitted to the delays of whole
  * paths, so how a stage's delay is split between its nodes is arbitrary, and only sums over paths are
  * meaningful. The parameters are {@link InterconnectParams}; scale adjusts them to the device and the
@@ -76,6 +78,8 @@ public class ClassBasedDelayEstimator implements DelayEstimator {
     private final float scale;
     /** Factor scaling the fanout delays to the device and speed grade (see {@link #getFanoutScale()}) */
     private final float fanoutScale;
+    /** Per node class, the factor scaling its node and transition delays (see {@link #getScale(int)}); null: scale */
+    private final float[] classScales;
     /**
      * The factor of the lookahead and pre-route delays, which the data only has at SLOW_MAX: at another
      * corner, the ratio of the sums of its class base delays and SLOW_MAX's; 1 at SLOW_MAX. See
@@ -116,9 +120,32 @@ public class ClassBasedDelayEstimator implements DelayEstimator {
      */
     public ClassBasedDelayEstimator(Device device, InterconnectParams params, byte[][] wireClasses, float scale,
                                     float fanoutScale) {
+        this(device, params, wireClasses, scale, fanoutScale, null);
+    }
+
+    /**
+     * Creates a delay estimator whose node delays scale per node class (see
+     * {@link InterconnectParams#getClassSpeedScales(String)}).
+     * @param device The device.
+     * @param params The parameters of the model.
+     * @param wireClasses Class indices, into the parameters, of the wires of the device: indexed by tile
+     *                    type ordinal, then wire index, as nodes with those base wires would have.
+     * @param scale The factor scaling the delays without a factor of their own (pin deltas, lookahead and
+     *              pre-route delays; and all node delays if classScales is null) to the device and speed grade.
+     * @param fanoutScale The factor scaling the fanout delays to the device and speed grade.
+     * @param classScales Per node class, the factor scaling the delays of its nodes and the transition delays into
+     *                    it to the device and speed grade, or null to use scale for all of them.
+     */
+    public ClassBasedDelayEstimator(Device device, InterconnectParams params, byte[][] wireClasses, float scale,
+                                    float fanoutScale, float[] classScales) {
         this.params = params;
         this.scale = scale;
         this.fanoutScale = fanoutScale;
+        if (classScales != null && classScales.length != params.getNumNodeClasses()) {
+            throw new IllegalArgumentException("Expected " + params.getNumNodeClasses() + " class scales, got "
+                    + classScales.length);
+        }
+        this.classScales = classScales == null ? null : classScales.clone();
         this.crossings = CrossingIndex.of(device, params);
         this.wireClasses = wireClasses;
         int numCrossingClasses = params.getNumCrossingClasses();
@@ -132,7 +159,7 @@ public class ClassBasedDelayEstimator implements DelayEstimator {
         Arrays.fill(leastExtraDelays, numClasses > 0 ? Short.MAX_VALUE : 0);
         for (int p = 0; p < numClasses; p++) {
             for (int c = 0; c < numClasses; c++) {
-                extraDelays[p][c] = (short) Math.round(params.getTransitionDelay(p, c) * scale);
+                extraDelays[p][c] = (short) Math.round(params.getTransitionDelay(p, c) * getScale(c));
                 leastExtraDelays[c] = (short) Math.min(leastExtraDelays[c], extraDelays[p][c]);
                 leastExtraDelays[numClasses] = (short) Math.min(leastExtraDelays[numClasses], extraDelays[p][c]);
             }
@@ -269,10 +296,55 @@ public class ClassBasedDelayEstimator implements DelayEstimator {
     }
 
     /**
-     * @return The factor scaling all delays but the fanout delays to the device and speed grade.
+     * @return The factor scaling the delays but the fanout delays to the device and speed grade; the node and
+     * transition delays of the node classes with a factor of their own scale with that instead (see
+     * {@link #getScale(int)}).
      */
     public float getScale() {
         return scale;
+    }
+
+    /**
+     * Gets the factor scaling the delays of the nodes of a class, and the transition delays into it, to the device and
+     * speed grade: the class's own factor where the speed grade has per-class factors
+     * ({@link InterconnectParams#getClassSpeedScales(String)}), else {@link #getScale()}.
+     * @param nodeClass The index of the node class.
+     * @return The factor.
+     */
+    public float getScale(int nodeClass) {
+        return classScales == null ? scale : classScales[nodeClass];
+    }
+
+    /**
+     * @return True if the node delays scale per node class, see {@link #getScale(int)}.
+     */
+    public boolean hasClassScales() {
+        return classScales != null;
+    }
+
+    /**
+     * Gets the per-class factors scaling the node and transition delays of interconnect parameters to a device and
+     * speed grade (see {@link #getScale(int)}): the grade's per-class factors (those of the nearest listed grade for
+     * an unknown one, see {@link SpeedGrade#resolve}) times the device's factor.
+     * @param device The device.
+     * @param params The parameters.
+     * @param speedGrade The speed grade, e.g. -3, or null for the grade of the parameters.
+     * @param table The name of the data in the warning about an unknown grade.
+     * @return The factors indexed by node class, or null if the grade has no per-class factors.
+     */
+    protected static float[] getClassScales(Device device, InterconnectParams params, String speedGrade, String table) {
+        if (speedGrade == null || !params.hasClassSpeedScales()) {
+            return null;
+        }
+        float[] f = params.getNearestClassSpeedScales(speedGrade, table);
+        if (f == null) {
+            return null;
+        }
+        float dev = params.getDeviceScale(device.getName());
+        for (int i = 0; i < f.length; i++) {
+            f[i] *= dev;
+        }
+        return f;
     }
 
     /**
@@ -324,7 +396,7 @@ public class ClassBasedDelayEstimator implements DelayEstimator {
             }
         }
         // Negative length weights only correct wires cut short at device edges; never go below zero
-        return (short) Math.max(0, Math.round(delay * scale));
+        return (short) Math.max(0, Math.round(delay * getScale(cls)));
     }
 
     /** Whether crossing counts include a gap of a class of the track deltas */

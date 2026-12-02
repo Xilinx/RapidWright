@@ -79,7 +79,7 @@ public class FittedCheckTimes implements StaClockBinding.CheckTimes {
     public FittedCheckTimes(Design design, Corner setupCorner, Corner holdCorner) {
         this.design = design;
         TimingFamily family = TimingFamilies.of(design.getDevice());
-        this.lib = family.getFittedCellArcs(design.getDevice());
+        FittedCellArcLibrary library = family.getFittedCellArcs(design.getDevice());
         this.deviceName = design.getDevice().getName();
         SpeedGrade grade = null;
         String partName = design.getPartName();
@@ -88,7 +88,10 @@ public class FittedCheckTimes implements StaClockBinding.CheckTimes {
         }
         // An unknown grade takes the factors of the nearest listed one, as FamilyArcProvider's arcs
         this.speedGrade = grade == null ? null
-                : SpeedGrade.resolve(grade.getName(), lib.getSpeedGrades(), lib.getSpeedRef(), "cell delay data");
+                : SpeedGrade.resolve(grade.getName(), library.getSpeedGrades(), library.getSpeedRef(),
+                "cell delay data");
+        // The arcs with values of the grade have them
+        this.lib = library.forSpeedGrade(speedGrade);
         this.setupIdx = FittedCellArcLibrary.getDataIndex(setupCorner);
         this.holdIdx = FittedCellArcLibrary.getDataIndex(holdCorner);
     }

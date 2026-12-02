@@ -247,6 +247,71 @@ public class TestClassBasedDelayEstimator {
         Assertions.assertEquals(usEst.getScale(), usEst.getFanoutScale());
     }
 
+    /** The first node of a tile whose class is the given one */
+    private static Node nodeOfClass(ClassBasedDelayEstimator est, Tile tile, String className) {
+        int cls = est.getParams().getNodeClassNames().indexOf(className);
+        for (int w = 0; w < tile.getWireCount(); w++) {
+            Node node = Node.getNode(tile, w);
+            if (node != null && est.getNodeClass(node) == cls && est.getDelayOf(node) > 0) {
+                return node;
+            }
+        }
+        throw new IllegalStateException("No " + className + " node in " + tile);
+    }
+
+    /**
+     * A speed grade with per-class factors scales the node delays of each class by the class's factor, and the
+     * transition delays into it too; its fanout delays keep the grade's (fanout) factor, and a grade without per-class
+     * factors keeps its single factor for all delays
+     */
+    @Test
+    public void testClassSpeedScale() {
+        Device device = Device.getDevice("xcvu3p");
+        TimingFamily family = TimingFamilies.of(device);
+        InterconnectParams params = ((ClassBasedDelayEstimator) family.createDelayEstimator(device, null,
+                Corner.SLOW_MIN, true)).getParams();
+        int n = params.getNumNodeClasses();
+        int inode = params.getNodeClassNames().indexOf("INODE");
+        float[] factors = new float[n];
+        Arrays.fill(factors, 0.9f);
+        factors[inode] = 0.5f;
+        InterconnectParams derived = params.toBuilder("test")
+                .setClassSpeedScales(new String[]{"3"}, new float[][]{factors}).build();
+        Assertions.assertTrue(derived.hasClassSpeedScales());
+        Assertions.assertArrayEquals(factors, derived.getClassSpeedScales("-3"));
+        Assertions.assertNull(derived.getClassSpeedScales("2L"));
+        Assertions.assertArrayEquals(factors, derived.toBuilder("copy").build().getClassSpeedScales("3"));
+
+        ClassBasedDelayEstimator ref = family.createDelayEstimator(device, derived, null, true);
+        ClassBasedDelayEstimator g3 = family.createDelayEstimator(device, derived, SpeedGrade.of("3"), true);
+        ClassBasedDelayEstimator g2l = family.createDelayEstimator(device, derived, SpeedGrade.of("2L"), true);
+        Assertions.assertFalse(ref.hasClassScales());
+        Assertions.assertTrue(g3.hasClassScales());
+        Assertions.assertFalse(g2l.hasClassScales());
+        float scalar = derived.getSpeedScale("3");
+        Assertions.assertEquals(scalar, g3.getScale(), 1e-6f);
+        Assertions.assertEquals(0.5f, g3.getScale(inode), 1e-6f);
+        for (int c = 0; c < n; c++) {
+            Assertions.assertEquals(g2l.getScale(), g2l.getScale(c));
+        }
+
+        Tile tile = device.getTile("INT_X10Y76");
+        Node in = nodeOfClass(ref, tile, "INODE");
+        Node other = nodeOfClass(ref, tile, "SDQNODE");
+        Assertions.assertEquals(0.5f, g3.getDelayOf(in) / (float) ref.getDelayOf(in), 1f / ref.getDelayOf(in));
+        Assertions.assertEquals(0.9f, g3.getDelayOf(other) / (float) ref.getDelayOf(other), 1f / ref.getDelayOf(other));
+        // Fanout delays keep the grade's (fanout) factor
+        Assertions.assertEquals(g3.getFanoutScale(), g3.getFanoutDelay(other, 3) / ref.getFanoutDelay(other, 3), 1e-4f);
+        // Transition delays into a class scale by its factor
+        for (int p = 0; p < n; p++) {
+            Assertions.assertEquals(Math.round(derived.getTransitionDelay(p, inode) * 0.5f), g3.getExtraDelay(p, inode));
+        }
+        Assertions.assertThrows(IllegalArgumentException.class, () -> params.toBuilder("bad")
+                .setClassSpeedScales(new String[]{"3"}, new float[][]{new float[n - 1]}).build());
+        Assertions.assertThrows(IllegalArgumentException.class, () -> params.toBuilder("bad")
+                .setClassSpeedScales(new String[]{"3", "1"}, new float[][]{factors}).build());
+    }
+
     /** The sum of a node's track deltas (see InterconnectParams#getTrackDeltas()) */
     private static float getTrackDelta(InterconnectParams params, Node node) {
         float delta = 0;

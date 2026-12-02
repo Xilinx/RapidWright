@@ -569,7 +569,7 @@ public class FamilyArcProvider implements StaArcProvider {
         TimingFamily family = TimingFamilies.of(design.getDevice());
         this.design = design;
         this.series = design.getDevice().getSeries();
-        this.lib = family.getFittedCellArcs(design.getDevice());
+        FittedCellArcLibrary library = family.getFittedCellArcs(design.getDevice());
         this.deviceName = design.getDevice().getName();
         SpeedGrade grade = null;
         String partName = design.getPartName();
@@ -578,7 +578,10 @@ public class FamilyArcProvider implements StaArcProvider {
         }
         // An unknown grade takes the factors of the nearest listed one (see SpeedGrade.nearest())
         this.speedGrade = grade == null ? null
-                : SpeedGrade.resolve(grade.getName(), lib.getSpeedGrades(), lib.getSpeedRef(), "cell delay data");
+                : SpeedGrade.resolve(grade.getName(), library.getSpeedGrades(), library.getSpeedRef(),
+                "cell delay data");
+        // The arcs with values of the grade have them
+        this.lib = library.forSpeedGrade(speedGrade);
         this.maxIdx = FittedCellArcLibrary.getDataIndex(maxCorner);
         this.minIdx = FittedCellArcLibrary.getDataIndex(minCorner);
         if (maxEstimator == null) {

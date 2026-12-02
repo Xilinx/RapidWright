@@ -216,6 +216,7 @@ public final class ClockModel {
                 SpeedGrade g = part == null || part.isEmpty() ? null
                         : family.resolveSpeedGrade(PartNameTools.getPart(part));
                 grade = g == null || !lib.hasSpeedGrade(g.getName()) ? null : g.getName();
+                lib = lib.forSpeedGrade(grade);
             } catch (RuntimeException e) {
                 lib = null;
             }

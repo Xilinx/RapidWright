@@ -94,7 +94,8 @@ public class UltraScalePlusDelayEstimator extends ClassBasedDelayEstimator {
                                         boolean useUTurnNodes) {
         super(device, checkNodeClasses(params, UltraScalePlusNodeClass.values()),
                 UltraScalePlusNodeClass.getWireClasses(device), getScale(device, params, speedGrade,
-                        "UltraScale+ delay data"), getFanoutScale(device, params, speedGrade, "UltraScale+ delay data"));
+                        "UltraScale+ delay data"), getFanoutScale(device, params, speedGrade, "UltraScale+ delay data"),
+                getClassScales(device, params, speedGrade, "UltraScale+ delay data"));
         // The lookahead and pre-route delays of the data are those of SLOW_MAX
         setCornerReference(UltraScalePlusTimingFamily.getInterconnectParams(Corner.SLOW_MAX));
         masksUTurnNodes = !useUTurnNodes;
