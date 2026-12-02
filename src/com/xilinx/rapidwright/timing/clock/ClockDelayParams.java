@@ -47,13 +47,15 @@ import com.xilinx.rapidwright.timing.family.Corner;
  * <pre>
  *   scale * ( base[c] + length[c]*LENGTH + crCol[c]*dcrCol + crRow[c]*dcrRow + slr[c]*(nSLR-1)
  *             + fanout[c]*(branches-1)
- *             + tapX[c]*|dx| + tapY[c]*|dy| )
+ *             + tapX[c]*|dx| + tapY[c]*|dy| + intoMux[c]*(1 if the node it drives is a multiplexer) )
  *   + delayTaps[regex of the node's wire][corner][delay index of the PIP leaving the node]
  * </pre>
  * LENGTH being the dx+dy of the tile bounding box of the node's wires, dcrCol and dcrRow the clock
  * regions it spans, branches its route children (a load counting as one), and dx, dy the tiles between
  * the PIP entering the node and the PIP leaving it towards the load (from its own tile for the first
- * node, to the load site pin's tile for the last one). The delay tap table holds, for the nodes whose
+ * node, to the load site pin's tile for the last one). The node it drives is the end node of the PIP
+ * leaving it, a multiplexer a node of a class whose name starts with {@value #MUX_CLASS_PREFIX}; intoMux may
+ * be negative. The delay tap table holds, for the nodes whose
  * wire name matches a regular expression (e.g. US+ {@code ^CLK_BUFCE_ROW_FSR_\d+_CLK_IN$}), the delay
  * added by each programmable delay tap of the PIP leaving them ({@link com.xilinx.rapidwright.device.PIP#getDelayIndex()};
  * tap 0 adds 0, the class terms carrying its delay). {@link ClockNodeClassifier#DATA} nodes are timed
@@ -94,6 +96,9 @@ final class ClockDelayParams {
     static final int NUM_CORNERS = Corner.values().length;
 
     private static final int NUM_TERMS = Term.values().length;
+
+    /** The prefix of the names of the multiplexer classes, see {@link Term#INTO_MUX} */
+    static final String MUX_CLASS_PREFIX = "CLK_GCLK_MUX";
 
     /** Delay of a general interconnect node of a clock route, from the data interconnect model */
     @FunctionalInterface
@@ -245,6 +250,31 @@ final class ClockDelayParams {
      */
     float getLeaveDelay(int cls, int corner, int tapX, int tapY) {
         return (term(Term.TAP_X, corner, cls) * tapX + term(Term.TAP_Y, corner, cls) * tapY) * routeScale[corner];
+    }
+
+    /**
+     * Gets the delay a node of a class adds when the node it drives is a multiplexer ({@link Term#INTO_MUX}).
+     * @param cls The class index.
+     * @param corner The corner ordinal.
+     * @return The delay in ps, scaled (it may be negative).
+     */
+    float getIntoMuxDelay(int cls, int corner) {
+        return term(Term.INTO_MUX, corner, cls) * routeScale[corner];
+    }
+
+    /** Whether a class has an {@link Term#INTO_MUX} term at any corner. */
+    boolean dependsOnIntoMux(int cls) {
+        for (int c = 0; c < NUM_CORNERS; c++) {
+            if (term(Term.INTO_MUX, c, cls) != 0) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** Whether a class is a multiplexer class (its name starts with {@value #MUX_CLASS_PREFIX}). */
+    boolean isMuxClass(int cls) {
+        return classNames.get(cls).startsWith(MUX_CLASS_PREFIX);
     }
 
     /**

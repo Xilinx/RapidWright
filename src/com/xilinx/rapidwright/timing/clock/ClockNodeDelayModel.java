@@ -169,7 +169,8 @@ public final class ClockNodeDelayModel {
 
     /**
      * Gets the delay a node adds by the way it is left on a path, at every corner: its class's tap
-     * terms, and the delay of the programmable delay tap of the PIP leaving it if its wire has a delay
+     * terms, its class's {@link ClockData.Term#INTO_MUX} term if the node the PIP leaving it enters is of a
+     * multiplexer class, and the delay of the programmable delay tap of the PIP leaving it if its wire has a delay
      * tap table.
      * @param node The node.
      * @param tapX Tiles |dx| between the PIP entering the node and the PIP leaving it (or the load).
@@ -180,11 +181,22 @@ public final class ClockNodeDelayModel {
     void getLeaveDelays(Node node, int tapX, int tapY, PIP leaving, float[] out) {
         int cls = getClassIndex(node);
         boolean terms = cls >= 0 && params.dependsOnLeave(cls);
+        boolean intoMux = cls >= 0 && leaving != null && params.dependsOnIntoMux(cls) && isMux(leaving.getEndNode());
         int table = leaving == null || leaving.getDelayIndex() <= 0 ? -1 : getDelayTapTable(node);
         for (int c = 0; c < out.length; c++) {
             out[c] = (terms ? params.getLeaveDelay(cls, c, tapX, tapY) : 0f)
+                    + (intoMux ? params.getIntoMuxDelay(cls, c) : 0f)
                     + (table < 0 ? 0f : params.getDelayTapDelay(table, c, leaving.getDelayIndex()));
         }
+    }
+
+    /** Whether a node is of a multiplexer class of the parameters (see {@link ClockData.Term#INTO_MUX}). */
+    private boolean isMux(Node node) {
+        if (node == null) {
+            return false;
+        }
+        int cls = getClassIndex(node);
+        return cls >= 0 && params.isMuxClass(cls);
     }
 
     private final Map<TileTypeEnum, short[]> tapTableCache = new EnumMap<>(TileTypeEnum.class);
