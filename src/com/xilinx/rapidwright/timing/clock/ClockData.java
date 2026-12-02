@@ -834,7 +834,10 @@ public final class ClockData {
                 cls = dataTarget;
                 dataRule = true;
             }
-            out.add(new ClockNodeClassifier.Rule(str(m.get("intent"), ".*"), str(m.get("wire"), ""), cls));
+            // An optional tile type regular expression ("tile"): the rule holds in tiles of matching types only;
+            // an optional device name regular expression ("device"): the rule holds on devices of matching names only
+            out.add(new ClockNodeClassifier.Rule(str(m.get("intent"), ".*"), str(m.get("wire"), ""),
+                    str(m.get("tile"), null), str(m.get("device"), null), cls));
         }
         List<Object> intents = list(o.get("dataIntents"));
         if (!dataRule && !intents.isEmpty()) {

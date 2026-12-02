@@ -25,6 +25,7 @@ package com.xilinx.rapidwright.timing.clock;
 
 import java.util.Arrays;
 import java.util.EnumMap;
+import java.util.HashMap;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
@@ -39,7 +40,8 @@ import com.xilinx.rapidwright.timing.family.Corner;
 
 /**
  * Times the nodes of clock routes: classifies them ({@code ClockNodeClassifier}), caching the class
- * of each base wire per tile type, and computes their delays from the {@code ClockDelayParams}.
+ * of each base wire per tile type (and per device when a class rule holds on some devices only), and
+ * computes their delays from the {@code ClockDelayParams}.
  * Nodes of classes the parameters do not have get 0 ps, with one warning per class
  * ({@code getUnknownClasses}).
  */
@@ -52,6 +54,8 @@ public final class ClockNodeDelayModel {
     private final ClockNodeClassifier classifier;
     private final ClockDelayParams params;
     private final Map<TileTypeEnum, short[]> cache = new EnumMap<>(TileTypeEnum.class);
+    /** The caches per device name, used instead of {@link #cache} when a class rule holds on some devices only */
+    private final Map<String, Map<TileTypeEnum, short[]>> deviceCaches = new HashMap<>();
     private final Set<String> unknownClasses = new TreeSet<>();
 
     ClockNodeDelayModel(ClockNodeClassifier classifier, ClockDelayParams params) {
@@ -75,12 +79,14 @@ public final class ClockNodeDelayModel {
     synchronized int getClassIndex(Node node) {
         Tile tile = node.getTile();
         TileTypeEnum type = tile.getTileTypeEnum();
-        short[] classes = cache.get(type);
+        Map<TileTypeEnum, short[]> byType = !classifier.hasDeviceScopedRules() ? cache
+                : deviceCaches.computeIfAbsent(tile.getDevice().getName(), (k) -> new EnumMap<>(TileTypeEnum.class));
+        short[] classes = byType.get(type);
         int wire = node.getWireIndex();
         if (classes == null) {
             classes = new short[tile.getWireCount()];
             Arrays.fill(classes, NOT_COMPUTED);
-            cache.put(type, classes);
+            byType.put(type, classes);
         }
         short c = classes[wire];
         if (c == NOT_COMPUTED) {
