@@ -780,7 +780,32 @@ public final class ClockData {
         coef.phaseErrorSame = num(pe.get("same"), 0);
         coef.phaseErrorIn = num(pe.get("in"), 0);
         coef.phaseErrorDiff = num(pe.get("diff"), 0);
+        coef.phaseErrorByLineage = Boolean.TRUE.equals(pe.get("byLineage"));
+        coef.feedbackWithoutJitter = Boolean.TRUE.equals(unc.get("feedbackWithoutJitter"));
         coef.sameClockHold = num(unc.get("sameClockHold"), 0);
+        // Versal: the phase jitter of clock generator outputs by phase detector frequency, the table of a generator
+        // chosen by its type and a property (see UncertaintyModel.PhaseJitterTable / PhaseJitterRule)
+        Map<String, Object> pjt = map(unc.get("phaseJitter"));
+        for (Map.Entry<String, Object> e : map(pjt.get("tables")).entrySet()) {
+            Map<String, Object> t = map(e.getValue());
+            coef.phaseJitterTables.put(e.getKey(), new UncertaintyModel.PhaseJitterTable(floats(t.get("pfdMHz")),
+                    floats(t.get("jitter"))));
+        }
+        for (Object r : list(pjt.get("select"))) {
+            Map<String, Object> m = map(r);
+            String table = str(m.get("table"), null);
+            if (table == null || !coef.phaseJitterTables.containsKey(table)) {
+                throw new IllegalArgumentException("Phase jitter rule without a known table: " + m);
+            }
+            coef.phaseJitterRules.add(new UncertaintyModel.PhaseJitterRule(str(m.get("type"), "^$"),
+                    str(m.get("property"), null), str(m.get("value"), null), table));
+        }
+        // Versal: the jitter floors of clocks from pins of some cells (XPHY, CPM; see UncertaintyModel.TieFloor)
+        for (Object r : list(unc.get("tieFloors"))) {
+            Map<String, Object> m = map(r);
+            coef.tieFloors.add(new UncertaintyModel.TieFloor(str(m.get("type"), "^$"), str(m.get("kind"), "?"),
+                    num(m.get("floor"), 0)));
+        }
         // Versal: the jitter of port clocks by device, groups of devices sharing data (see UncertaintyModel.PortJitter)
         Map<String, Object> pj = map(unc.get("portJitter"));
         Map<String, Object> groups = map(pj.get("groups"));
