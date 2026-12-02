@@ -327,6 +327,66 @@ public class TestStaClockDesigns {
         Assertions.assertEquals(1, two.getBinding().getWarnings().get("exception with several -through options (ignored)"));
     }
 
+    /**
+     * set_max_delay and set_min_delay: the delay replaces the setup or hold requirement of the paths it covers (the
+     * clock delays and the uncertainty of the check stay), whatever a multicycle path says; a false path still
+     * removes the check, and the other check of the endpoint is unchanged.
+     */
+    @Test
+    public void testMaxAndMinDelay() {
+        Design d = load("picoblaze_ooc_X10Y235_2022_1.dcp");
+        StaGraph g = new StaGraphBuilder(d, new FamilyArcProvider(d, Corner.SLOW_MAX)).build();
+        StaClockAnalysis an = analyze(d, g);
+        StaClockAnalysis.Check worst = null;
+        for (int k = 0; k < an.getNumEndpoints(); k++) {
+            StaClockAnalysis.Check c = an.getWorstSetupCheck(an.getEndpointPin(k));
+            if (c != null && (worst == null || c.slack < worst.slack)) worst = c;
+        }
+        Assertions.assertNotNull(worst);
+        an.updateHold();
+        StaClockAnalysis.Check hold = an.getWorstHoldCheck(worst.endpoint);
+        Assertions.assertNotNull(hold);
+        String to = " -to [get_pins {" + pinName(g.getHierPortInst(worst.endpoint)) + "}]";
+
+        // The maximum delay is the setup requirement; hold is as before
+        StaClockAnalysis max = analyze(d, g, "set_max_delay 1.250" + to);
+        StaClockAnalysis.Check c = max.getWorstSetupCheck(worst.endpoint);
+        Assertions.assertEquals(1250f, c.relation, 1e-3);
+        Assertions.assertEquals(worst.slack - worst.relation + 1250f, c.slack, 1e-2);
+        Assertions.assertEquals(worst.uncertainty, c.uncertainty, 1e-3);
+        max.updateHold();
+        Assertions.assertEquals(hold.slack, max.getWorstHoldCheck(worst.endpoint).slack, 1e-3);
+        Assertions.assertEquals(hold.relation, max.getWorstHoldCheck(worst.endpoint).relation, 1e-3);
+
+        // The minimum delay is the hold requirement; setup is as before
+        StaClockAnalysis min = analyze(d, g, "set_min_delay 0.300" + to);
+        Assertions.assertEquals(worst.slack, min.getWorstSetupCheck(worst.endpoint).slack, 1e-3);
+        min.updateHold();
+        StaClockAnalysis.Check h = min.getWorstHoldCheck(worst.endpoint);
+        Assertions.assertEquals(300f, h.relation, 1e-3);
+        Assertions.assertEquals(hold.slack + hold.relation - 300f, h.slack, 1e-2);
+
+        // A maximum delay overrides a multicycle path, in either order; a false path removes the check
+        for (String[] xdc : new String[][]{{"set_multicycle_path 3 -setup" + to, "set_max_delay 1.250" + to},
+            {"set_max_delay 1.250" + to, "set_multicycle_path 3 -setup" + to}}) {
+            StaClockAnalysis both = analyze(d, g, xdc);
+            Assertions.assertEquals(1250f, both.getWorstSetupCheck(worst.endpoint).relation, 1e-3);
+        }
+        StaClockAnalysis fp = analyze(d, g, "set_max_delay 1.250" + to, "set_false_path -setup" + to);
+        Assertions.assertNull(fp.getWorstSetupCheck(worst.endpoint));
+
+        // The later of two maximum delays that are equally specific wins
+        StaClockAnalysis two = analyze(d, g, "set_max_delay 1.250" + to, "set_max_delay 1.500" + to);
+        Assertions.assertEquals(1500f, two.getWorstSetupCheck(worst.endpoint).relation, 1e-3);
+
+        // Another endpoint is not affected
+        int other = an.getEndpointPin(0) == worst.endpoint ? an.getEndpointPin(1) : an.getEndpointPin(0);
+        StaClockAnalysis.Check o = an.getWorstSetupCheck(other);
+        if (o != null) {
+            Assertions.assertEquals(o.slack, max.getWorstSetupCheck(other).slack, 1e-3);
+        }
+    }
+
     private static List<String> names(List<EDIFHierPortInst> pins) {
         if (pins == null) return null;
         List<String> n = new ArrayList<>();
