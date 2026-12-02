@@ -61,7 +61,7 @@ public class TestTimingData {
     public void testChecksums() {
         Assertions.assertAll(
                 () -> checkChecksums("ultrascaleplus", 0xfc641f458e1a9e83L, 0xca081f83f7c2580bL, 0x0efd6076d3c6b9bcL),
-                () -> checkChecksums("versal_gen1", 0x3700484dea5f69fcL, 0xf73555af783aaae0L, 0x44e7fe174f4413c3L),
+                () -> checkChecksums("versal_gen1", 0x3700484dea5f69fcL, 0xf73555af783aaae0L, 0xaabcd6ed88e86683L),
                 () -> checkChecksums("versal_gen2", 0x84dcb322dfced79aL, 0xb5e0e2bff21382edL, 0x87596191ac44bf4cL));
     }
 
