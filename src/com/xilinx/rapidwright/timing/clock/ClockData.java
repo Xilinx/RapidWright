@@ -65,8 +65,8 @@ import com.xilinx.rapidwright.timing.family.TimingFamily;
  * and the rules (intent code and node name regular expressions) mapping clock route nodes to them, the
  * class of general interconnect nodes;</li>
  * <li>{@code clockCorners}: the per-class terms of each corner (base, length, clock region column and row,
- * SLR crossing and fanout terms, the tap terms tapX and tapY, and intoMux, see {@link Term} and
- * {@code ClockDelayParams});</li>
+ * SLR crossing and fanout terms, the tap terms tapX and tapY, intoMux, and the terms of the tap direction and
+ * entry end tapYDown, enterHigh, tapYDownLen and enterHighLen, see {@link Term} and {@code ClockDelayParams});</li>
  * <li>{@code speedScalesByCorner}, {@code gradeGroups}: the scale of the route delays at other speed grades,
  * and per-grade-group class terms and load pin deltas ({@code gradeRegex} selects the group);</li>
  * <li>{@code delayTaps}, {@code siteTaps}, {@code clockModifier}: the delays per tap value of the
@@ -220,14 +220,18 @@ public final class ClockData {
      * A term of the delay of a clock node class at a corner. A node of the class on a clock route has the delay
      * <pre>
      *   scale * (BASE + LENGTH*length + CR_COL*columns + CR_ROW*rows + SLR*crossings + FANOUT*(branches - 1)
-     *            + TAP_X*|dx| + TAP_Y*|dy| + INTO_MUX*intoMux)
+     *            + TAP_X*|dx| + TAP_Y*|dy| + INTO_MUX*intoMux
+     *            + (TAP_Y_DOWN + TAP_Y_DOWN_LEN*length)*|dy|*down + (ENTER_HIGH + ENTER_HIGH_LEN*length)*high)
      * </pre>
      * with scale the route scale of the speed grade at the corner, length the dx+dy of the tile bounding box of the
      * node's wires, columns and rows the clock region columns and rows it crosses (the largest minus the smallest
      * clock region column, row, of its wires' tiles), crossings the SLR boundaries it
      * crosses, branches the nodes and loads it drives in the route, dx and dy the tiles between the PIP that
-     * enters the node and the PIP that leaves it towards the load, and intoMux 1 if the node that PIP enters is of a
-     * multiplexer class (name starting with {@code CLK_GCLK_MUX}), else 0. Each term is in ps per unit of its feature.
+     * enters the node and the PIP that leaves it towards the load, intoMux 1 if the node that PIP enters is of a
+     * multiplexer class (name starting with {@code CLK_GCLK_MUX}), else 0, down 1 if the PIP leaving the node is in a
+     * tile below (a smaller tile Y coordinate than) the tile of the PIP entering it, else 0, and high 1 if the PIP
+     * entering the node is in the highest tile of the node's wires (the node spanning more than one tile in Y), else 0.
+     * Each term is in ps per unit of its feature.
      */
     public enum Term {
         /** The delay of every node of the class, in ps */
@@ -251,7 +255,21 @@ public final class ClockData {
          * with {@code CLK_GCLK_MUX}), in ps. It may be negative: it is the difference to the node's other edges, and
          * the node's other terms carry its delay.
          */
-        INTO_MUX
+        INTO_MUX,
+        /**
+         * The delay per tile in Y between the PIPs that enter and leave the node when the leaving PIP is below the
+         * entering one, in ps, added to {@link #TAP_Y}. It may be negative.
+         */
+        TAP_Y_DOWN,
+        /**
+         * The delay added when the PIP entering the node is in the highest tile of the node's wires, in ps. It may be
+         * negative.
+         */
+        ENTER_HIGH,
+        /** {@link #TAP_Y_DOWN} per tile of the node's length, in ps. It may be negative. */
+        TAP_Y_DOWN_LEN,
+        /** {@link #ENTER_HIGH} per tile of the node's length, in ps. It may be negative. */
+        ENTER_HIGH_LEN
     }
 
     /**
@@ -572,7 +590,9 @@ public final class ClockData {
             }
         }
         String[][] terms = {{"base", "BASE"}, {"length", "LENGTH"}, {"crCol", "CR_COL"}, {"crRow", "CR_ROW"},
-            {"slr", "SLR"}, {"fanout", "FANOUT"}, {"tapX", "TAP_X"}, {"tapY", "TAP_Y"}, {"intoMux", "INTO_MUX"}};
+            {"slr", "SLR"}, {"fanout", "FANOUT"}, {"tapX", "TAP_X"}, {"tapY", "TAP_Y"}, {"intoMux", "INTO_MUX"},
+            {"tapYDown", "TAP_Y_DOWN"}, {"enterHigh", "ENTER_HIGH"}, {"tapYDownLen", "TAP_Y_DOWN_LEN"},
+            {"enterHighLen", "ENTER_HIGH_LEN"}};
         for (Corner c : Corner.values()) {
             Map<String, Object> cc = map(corners.get(c.name()));
             for (String[] t : terms) {

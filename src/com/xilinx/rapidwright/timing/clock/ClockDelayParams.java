@@ -47,15 +47,21 @@ import com.xilinx.rapidwright.timing.family.Corner;
  * <pre>
  *   scale * ( base[c] + length[c]*LENGTH + crCol[c]*dcrCol + crRow[c]*dcrRow + slr[c]*(nSLR-1)
  *             + fanout[c]*(branches-1)
- *             + tapX[c]*|dx| + tapY[c]*|dy| + intoMux[c]*(1 if the node it drives is a multiplexer) )
+ *             + tapX[c]*|dx| + tapY[c]*|dy| + intoMux[c]*(1 if the node it drives is a multiplexer)
+ *             + (tapYDown[c] + tapYDownLen[c]*LENGTH)*|dy|*(1 if dy &lt; 0)
+ *             + (enterHigh[c] + enterHighLen[c]*LENGTH)*(1 if entered at its highest tile) )
  *   + delayTaps[regex of the node's wire][corner][delay index of the PIP leaving the node]
  * </pre>
  * LENGTH being the dx+dy of the tile bounding box of the node's wires, dcrCol and dcrRow the clock
  * regions it spans, branches its route children (a load counting as one), and dx, dy the tiles between
  * the PIP entering the node and the PIP leaving it towards the load (from its own tile for the first
- * node, to the load site pin's tile for the last one). The node it drives is the end node of the PIP
+ * node, to the load site pin's tile for the last one; dy &lt; 0 when the leaving PIP's tile has the smaller tile Y
+ * coordinate). The node it drives is the end node of the PIP
  * leaving it, a multiplexer a node of a class whose name starts with {@value #MUX_CLASS_PREFIX}; intoMux may
- * be negative. The delay tap table holds, for the nodes whose
+ * be negative. A node is entered at its highest tile when the tile of the PIP entering it has the largest tile Y
+ * coordinate of the node's wires and the node spans more than one tile in Y. The tap direction and entry end terms
+ * are those of the PIPs between two route nodes; the way a load's site pin node is left towards its site has
+ * neither. The delay tap table holds, for the nodes whose
  * wire name matches a regular expression (e.g. US+ {@code ^CLK_BUFCE_ROW_FSR_\d+_CLK_IN$}), the delay
  * added by each programmable delay tap of the PIP leaving them ({@link com.xilinx.rapidwright.device.PIP#getDelayIndex()};
  * tap 0 adds 0, the class terms carrying its delay). {@link ClockNodeClassifier#DATA} nodes are timed
@@ -250,6 +256,60 @@ final class ClockDelayParams {
      */
     float getLeaveDelay(int cls, int corner, int tapX, int tapY) {
         return (term(Term.TAP_X, corner, cls) * tapX + term(Term.TAP_Y, corner, cls) * tapY) * routeScale[corner];
+    }
+
+    /**
+     * Gets the delay a node of a class adds by the way it is left: the tap terms between the PIP
+     * entering it and the PIP leaving it, with the terms of the tap direction and of the end the node is entered
+     * at ({@link Term#TAP_Y_DOWN}, {@link Term#ENTER_HIGH}, {@link Term#TAP_Y_DOWN_LEN}, {@link Term#ENTER_HIGH_LEN}).
+     * @param cls The class index.
+     * @param corner The corner ordinal.
+     * @param tapX Tiles |dx| between the PIP entering the node and the one leaving it.
+     * @param signedTapY Tiles dy between them: the tile Y coordinate of the leaving PIP's tile minus that of the
+     *                   entering PIP's tile (negative when the node is left below the tile it is entered at).
+     * @param enterHigh Whether the node is entered at the highest tile of its wires.
+     * @param length The node's LENGTH (dx+dy of the tile bounding box of its wires); used only by the length
+     *               scaled terms.
+     * @return The delay in ps, scaled.
+     */
+    float getLeaveDelay(int cls, int corner, int tapX, int signedTapY, boolean enterHigh, int length) {
+        int tapY = Math.abs(signedTapY);
+        float d = term(Term.TAP_X, corner, cls) * tapX + term(Term.TAP_Y, corner, cls) * tapY;
+        if (signedTapY < 0) {
+            d += (term(Term.TAP_Y_DOWN, corner, cls) + term(Term.TAP_Y_DOWN_LEN, corner, cls) * length) * tapY;
+        }
+        if (enterHigh) {
+            d += term(Term.ENTER_HIGH, corner, cls) + term(Term.ENTER_HIGH_LEN, corner, cls) * length;
+        }
+        return d * routeScale[corner];
+    }
+
+    /** Whether a class has a term of the tap direction or the entry end at any corner (see {@link Term#TAP_Y_DOWN}). */
+    boolean dependsOnDirection(int cls) {
+        return dependsOnEntryEnd(cls) || anyTerm(cls, Term.TAP_Y_DOWN, Term.TAP_Y_DOWN_LEN);
+    }
+
+    /** Whether a class has a term of the end it is entered at at any corner ({@link Term#ENTER_HIGH} or
+     * {@link Term#ENTER_HIGH_LEN}). */
+    boolean dependsOnEntryEnd(int cls) {
+        return anyTerm(cls, Term.ENTER_HIGH, Term.ENTER_HIGH_LEN);
+    }
+
+    /** Whether a class has a length scaled leave term at any corner ({@link Term#TAP_Y_DOWN_LEN} or
+     * {@link Term#ENTER_HIGH_LEN}). */
+    boolean dependsOnLengthWhenLeft(int cls) {
+        return anyTerm(cls, Term.TAP_Y_DOWN_LEN, Term.ENTER_HIGH_LEN);
+    }
+
+    private boolean anyTerm(int cls, Term... terms) {
+        for (int c = 0; c < NUM_CORNERS; c++) {
+            for (Term t : terms) {
+                if (term(t, c, cls) != 0) {
+                    return true;
+                }
+            }
+        }
+        return false;
     }
 
     /**

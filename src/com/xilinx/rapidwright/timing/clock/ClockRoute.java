@@ -47,7 +47,8 @@ import com.xilinx.rapidwright.device.Tile;
  * node has the delay of its class (by its span and its number of branches in the route), the programmable delay
  * of its site if it is a site output pin with one, and the delay that the node driving it adds by the way it is
  * left towards it (its tap terms, from the tile it is entered at to the tile of the PIP leaving it, in tile
- * coordinates, and the delay tap of that PIP). The load site pin's node adds its tap terms to the load's site.
+ * coordinates, with the direction of that tap and whether the node is entered at the highest tile of its wires, and
+ * the delay tap of that PIP). The load site pin's node adds its tap terms to the load's site.
  * {@link ClockModel} times the clock nets' routes this way, and the timing analysis the routes of the clock
  * nets that carry data (those of clock buffers used as data).
  */
@@ -63,6 +64,8 @@ public final class ClockRoute {
     private final Map<Node, Integer> branches = new HashMap<>();
     /** The programmable delay taps of sites: {key index, tap}, or an empty array if none; cached */
     private final Map<Site, int[]> siteTaps = new ConcurrentHashMap<>();
+    /** Whether each node of the route is entered at the highest tile of its wires (for the entry end terms); cached */
+    private final Map<Node, Boolean> enteredHigh = new ConcurrentHashMap<>();
     /** The keys of the programmable delays of sites, empty if none or without a design */
     private final List<String> siteTapKeys;
 
@@ -136,8 +139,9 @@ public final class ClockRoute {
             float[] leave = new float[out.length];
             Tile in = enterTile(from);
             Tile to = pip.getTile();
+            boolean high = enteredHigh.computeIfAbsent(from, (n) -> model.isEnteredAtHighEnd(n, enterTile(n)));
             model.getLeaveDelays(from, Math.abs(to.getTileXCoordinate() - in.getTileXCoordinate()),
-                    Math.abs(to.getTileYCoordinate() - in.getTileYCoordinate()), pip, leave);
+                    to.getTileYCoordinate() - in.getTileYCoordinate(), high, pip, leave);
             for (int c = 0; c < out.length; c++) {
                 out[c] += leave[c];
             }

@@ -179,15 +179,66 @@ public final class ClockNodeDelayModel {
      * @param out Receives the delays, by corner ordinal.
      */
     void getLeaveDelays(Node node, int tapX, int tapY, PIP leaving, float[] out) {
+        getLeaveDelays(node, tapX, Math.abs(tapY), false, leaving, out);
+    }
+
+    /**
+     * Gets the delay a node adds by the way it is left on a path, at every corner, as
+     * {@link #getLeaveDelays(Node, int, int, PIP, float[])}, with its class's terms of the tap direction and of
+     * the end it is entered at ({@link ClockData.Term#TAP_Y_DOWN}, {@link ClockData.Term#ENTER_HIGH},
+     * {@link ClockData.Term#TAP_Y_DOWN_LEN}, {@link ClockData.Term#ENTER_HIGH_LEN}).
+     * @param node The node.
+     * @param tapX Tiles |dx| between the PIP entering the node and the PIP leaving it (or the load).
+     * @param signedTapY Tiles dy likewise: the tile Y coordinate of the leaving PIP's tile minus that of the entering
+     *                   PIP's tile, negative when the node is left below the tile it is entered at.
+     * @param enterHigh Whether the node is entered at the highest tile of its wires (see
+     *                  {@link #isEnteredAtHighEnd(Node, Tile)}).
+     * @param leaving The PIP leaving the node, or null (e.g. for a load's site pin node).
+     * @param out Receives the delays, by corner ordinal.
+     */
+    void getLeaveDelays(Node node, int tapX, int signedTapY, boolean enterHigh, PIP leaving, float[] out) {
         int cls = getClassIndex(node);
-        boolean terms = cls >= 0 && params.dependsOnLeave(cls);
-        boolean intoMux = cls >= 0 && leaving != null && params.dependsOnIntoMux(cls) && isMux(leaving.getEndNode());
+        boolean direction = cls >= 0 && params.dependsOnDirection(cls);
+        boolean terms = cls >= 0 && (direction || params.dependsOnLeave(cls));
+        int length = direction && params.dependsOnLengthWhenLeft(cls) ? getSpan(node)[0] : 0;
+        int tapY = Math.abs(signedTapY);
+        boolean intoMux = cls >= 0 && leaving != null && params.dependsOnIntoMux(cls)
+                && isMux(leaving.isReversed() ? leaving.getStartNode() : leaving.getEndNode());
         int table = leaving == null || leaving.getDelayIndex() <= 0 ? -1 : getDelayTapTable(node);
         for (int c = 0; c < out.length; c++) {
-            out[c] = (terms ? params.getLeaveDelay(cls, c, tapX, tapY) : 0f)
+            float leave = 0f;
+            if (terms) {
+                leave = direction ? params.getLeaveDelay(cls, c, tapX, signedTapY, enterHigh, length)
+                        : params.getLeaveDelay(cls, c, tapX, tapY);
+            }
+            out[c] = leave
                     + (intoMux ? params.getIntoMuxDelay(cls, c) : 0f)
                     + (table < 0 ? 0f : params.getDelayTapDelay(table, c, leaving.getDelayIndex()));
         }
+    }
+
+    /**
+     * Checks if a node is entered at the highest tile of its wires: the tile it is entered at has the largest tile Y
+     * coordinate of the tiles of the node's wires, and the node spans more than one tile in Y. Only computed when the
+     * node's class has a term of the entry end ({@link ClockData.Term#ENTER_HIGH} or
+     * {@link ClockData.Term#ENTER_HIGH_LEN}); false otherwise.
+     * @param node The node.
+     * @param entry The tile of the PIP entering the node.
+     * @return True if so.
+     */
+    boolean isEnteredAtHighEnd(Node node, Tile entry) {
+        int cls = getClassIndex(node);
+        if (cls < 0 || entry == null || !params.dependsOnEntryEnd(cls)) {
+            return false;
+        }
+        int y0 = Integer.MAX_VALUE;
+        int y1 = Integer.MIN_VALUE;
+        for (Wire w : node.getAllWiresInNode()) {
+            int y = w.getTile().getTileYCoordinate();
+            y0 = Math.min(y0, y);
+            y1 = Math.max(y1, y);
+        }
+        return y0 < y1 && entry.getTileYCoordinate() == y1;
     }
 
     /** Whether a node is of a multiplexer class of the parameters (see {@link ClockData.Term#INTO_MUX}). */
