@@ -694,6 +694,8 @@ public final class StaClockAnalysis {
             boolean nhEnd = false;
             StaClockBinding.PathException bestS = null;
             StaClockBinding.PathException bestH = null;
+            StaClockBinding.PathException bestMax = null;
+            StaClockBinding.PathException bestMin = null;
             List<StaClockBinding.PathException> ex = b.exceptions;
             for (int i : exceptionsTo(pin)) {
                 StaClockBinding.PathException e = ex.get(i);
@@ -706,6 +708,16 @@ public final class StaClockAnalysis {
                 if (e.falsePath) {
                     if (e.setup) setupOn = false;
                     if (e.hold) holdOn = false;
+                    continue;
+                }
+                if (e.isDelay()) {
+                    // set_max_delay (setup) or set_min_delay (hold): the most specific one, the later of equals
+                    if (e.setup && (bestMax == null || e.specificity() >= bestMax.specificity())) {
+                        bestMax = e;
+                    }
+                    if (e.hold && (bestMin == null || e.specificity() >= bestMin.specificity())) {
+                        bestMin = e;
+                    }
                     continue;
                 }
                 if (e.setup && (bestS == null || e.specificity() >= bestS.specificity())) {
@@ -724,8 +736,9 @@ public final class StaClockAnalysis {
                 nhEnd = Boolean.FALSE.equals(bestH.start);
             }
             if (!setupOn && !holdOn) continue;
-            float relS = (float) rel.getSetup(le, ce, ns, nsStart);
-            float relH = (float) rel.getHold(le, ce, ns, nsStart, nh, nhEnd);
+            // A maximum or minimum delay is the requirement itself: it overrides the clock edges and multicycle paths
+            float relS = bestMax != null ? bestMax.delay : (float) rel.getSetup(le, ce, ns, nsStart);
+            float relH = bestMin != null ? bestMin.delay : (float) rel.getHold(le, ce, ns, nsStart, nh, nhEnd);
             int gr = lc * numClocks + cc;
             float sb = Float.NaN;
             float hb = Float.NaN;

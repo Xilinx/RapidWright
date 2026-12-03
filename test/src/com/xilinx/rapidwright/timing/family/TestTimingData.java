@@ -32,6 +32,7 @@ import org.junit.jupiter.api.Test;
 
 import com.xilinx.rapidwright.device.Device;
 import com.xilinx.rapidwright.device.PartNameTools;
+import com.xilinx.rapidwright.device.SiteTypeEnum;
 import com.xilinx.rapidwright.timing.ultrascaleplus.UltraScalePlusTimingFamily;
 import com.xilinx.rapidwright.timing.versal.VersalTimingFamily;
 import com.xilinx.rapidwright.util.FileTools;
@@ -60,7 +61,7 @@ public class TestTimingData {
     public void testChecksums() {
         Assertions.assertAll(
                 () -> checkChecksums("ultrascaleplus", 0xfc641f458e1a9e83L, 0xca081f83f7c2580bL, 0x0efd6076d3c6b9bcL),
-                () -> checkChecksums("versal_gen1", 0x30e645994ede44a4L, 0xdf4715aa1b02269bL, 0x44e7fe174f4413c3L),
+                () -> checkChecksums("versal_gen1", 0x3700484dea5f69fcL, 0xdf4715aa1b02269bL, 0x44e7fe174f4413c3L),
                 () -> checkChecksums("versal_gen2", 0x84dcb322dfced79aL, 0xb5e0e2bff21382edL, 0x87596191ac44bf4cL));
     }
 
@@ -86,7 +87,7 @@ public class TestTimingData {
         TimingData data = TimingData.get(PartNameTools.getPart("xcvc1902"));
         Assertions.assertSame(TimingData.get("versal_gen1"), data);
         Assertions.assertSame(data, VersalTimingFamily.getTimingData(VersalTimingFamily.Generation.GEN1));
-        Assertions.assertEquals("versal_gen1 interconnect v1", data.getDataVersion(TimingData.INTERCONNECT));
+        Assertions.assertEquals("versal_gen1 interconnect v2", data.getDataVersion(TimingData.INTERCONNECT));
         Assertions.assertFalse(data.getProvenance(TimingData.CELL_ARCS).isEmpty());
         Assertions.assertThrows(IllegalArgumentException.class, () -> data.getChecksum("other"));
         // The data of a set is read once
@@ -169,7 +170,8 @@ public class TestTimingData {
                 InterconnectParams p = VersalTimingFamily.getInterconnectParams(gen, corner);
                 Assertions.assertEquals(corner, p.getCorner());
                 Assertions.assertEquals(params.getNumNodeClasses(), p.getNumNodeClasses());
-                Assertions.assertFalse(p.hasPinDeltas());
+                // Only the first generation has pin deltas (see testVersalNocPinDeltas)
+                Assertions.assertEquals(gen == VersalTimingFamily.Generation.GEN1, p.hasPinDeltas());
             }
             // Fast corners depend less on the speed grade
             Assertions.assertTrue(VersalTimingFamily.getInterconnectParams(gen, Corner.FAST_MIN).getSpeedScale("1LP")
@@ -185,6 +187,36 @@ public class TestTimingData {
                 Corner.SLOW_MAX).getDeviceScale("xcvc1902"));
         Assertions.assertEquals(1.0047f, VersalTimingFamily.getInterconnectParams(VersalTimingFamily.Generation.GEN1,
                 Corner.SLOW_MIN).getDeviceScale("xcvc1902"));
+    }
+
+    /**
+     * The Versal gen1 pin deltas: those of the AXI pins of the NoC master unit of the HBM interface, at every corner,
+     * larger for the pins the unit takes in than for those it drives, and for its handshake inputs than for its buses.
+     * (Before the device factor: see TestVersalDelayEstimator.testNocHbmUnitPinDelays for the delays on a device.)
+     */
+    @Test
+    public void testVersalNocPinDeltas() {
+        float[][] expected = {
+            // corner: bus input, AWVALID input, output
+            {425.3f, 538.2f, 266.1f},
+            {286.4f, 379.9f, 165.8f},
+            {200.1f, 254.1f, 122.0f},
+            {294.8f, 357.4f, 194.6f},
+        };
+        Corner[] corners = {Corner.SLOW_MAX, Corner.SLOW_MIN, Corner.FAST_MIN, Corner.FAST_MAX};
+        for (int i = 0; i < corners.length; i++) {
+            InterconnectParams p = VersalTimingFamily.getInterconnectParams(VersalTimingFamily.Generation.GEN1, corners[i]);
+            Assertions.assertEquals(expected[i][0], p.getSinkPinDelta(SiteTypeEnum.NOC_NMU_HBM2E, "IF_NOC_AXI_TOP_AWADDR_7_"), 1e-3f);
+            Assertions.assertEquals(expected[i][0], p.getSinkPinDelta(SiteTypeEnum.NOC_NMU_HBM2E, "IF_NOC_AXI_TOP_WDATA_100_"), 1e-3f);
+            Assertions.assertEquals(expected[i][1], p.getSinkPinDelta(SiteTypeEnum.NOC_NMU_HBM2E, "IF_NOC_AXI_TOP_AWVALID"), 1e-3f);
+            Assertions.assertEquals(expected[i][2], p.getSourcePinDelta(SiteTypeEnum.NOC_NMU_HBM2E, "IF_NOC_AXI_TOP_RDATA_3_"), 1e-3f);
+            Assertions.assertEquals(expected[i][2], p.getSourcePinDelta(SiteTypeEnum.NOC_NMU_HBM2E, "IF_NOC_AXI_TOP_AWREADY"), 1e-3f);
+            // A pin has a delta in its own direction only, and the clock pin and other site types have none
+            Assertions.assertEquals(0f, p.getSourcePinDelta(SiteTypeEnum.NOC_NMU_HBM2E, "IF_NOC_AXI_TOP_AWVALID"));
+            Assertions.assertEquals(0f, p.getSinkPinDelta(SiteTypeEnum.NOC_NMU_HBM2E, "IF_NOC_AXI_TOP_AWREADY"));
+            Assertions.assertEquals(0f, p.getSinkPinDelta(SiteTypeEnum.NOC_NMU_HBM2E, "CLK"));
+            Assertions.assertEquals(0f, p.getSinkPinDelta(SiteTypeEnum.SLICEL, "A1"));
+        }
     }
 
     @Test

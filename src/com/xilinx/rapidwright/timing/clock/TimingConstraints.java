@@ -50,6 +50,10 @@ import com.xilinx.rapidwright.edif.EDIFNetlist;
  * <li>{@code set_clock_groups -asynchronous|-logically_exclusive|-physically_exclusive -group};</li>
  * <li>{@code set_false_path} and {@code set_multicycle_path} with {@code -from}/{@code -to}
  * (clocks, cells, pins, ports) and {@code -setup}/{@code -hold}/{@code -start}/{@code -end};</li>
+ * <li>{@code set_max_delay} and {@code set_min_delay} with {@code -from}/{@code -to}: the maximum delay
+ * replaces the setup requirement of the paths it covers and the minimum delay their hold requirement, the
+ * clock delays of the launch and capture registers still counting (as in Vivado, where both clock edges of
+ * such a path are at time 0);</li>
  * <li>{@code set_max_delay -datapath_only}, only for its effect on hold: a false path for hold with the
  * same {@code -from}/{@code -to}/{@code -through} (the maximum delay is not modeled);</li>
  * <li>{@code set_clock_uncertainty} ({@code -setup}/{@code -hold}, {@code -from}/{@code -to} or a
@@ -172,12 +176,16 @@ public final class TimingConstraints {
 
     /** Kind of path exception */
     public enum ExceptionKind {
-        FALSE_PATH, MULTICYCLE_PATH
+        FALSE_PATH, MULTICYCLE_PATH,
+        /** {@code set_max_delay}: the setup requirement of the paths */
+        MAX_DELAY,
+        /** {@code set_min_delay}: the hold requirement of the paths */
+        MIN_DELAY
     }
 
     /**
-     * {@code set_false_path} or {@code set_multicycle_path}, or the false path for hold of a
-     * {@code set_max_delay -datapath_only}
+     * {@code set_false_path}, {@code set_multicycle_path}, {@code set_max_delay} or {@code set_min_delay}, or the
+     * false path for hold of a {@code set_max_delay -datapath_only}
      */
     public static final class PathExceptionDef {
         public final ExceptionKind kind;
@@ -199,9 +207,18 @@ public final class TimingConstraints {
          */
         public final List<List<XdcObject>> through;
         public final int index;
+        /** The delay of a {@code set_max_delay} or {@code set_min_delay} in ns, NaN for the other kinds */
+        public final double delay;
 
         PathExceptionDef(ExceptionKind kind, boolean setup, boolean hold, int multiplier, Boolean start,
                          List<XdcObject> from, List<XdcObject> to, List<List<XdcObject>> through, int index) {
+            this(kind, setup, hold, multiplier, start, from, to, through, index, Double.NaN);
+        }
+
+        PathExceptionDef(ExceptionKind kind, boolean setup, boolean hold, int multiplier, Boolean start,
+                         List<XdcObject> from, List<XdcObject> to, List<List<XdcObject>> through, int index,
+                         double delay) {
+            this.delay = delay;
             this.kind = kind;
             this.setup = setup;
             this.hold = hold;
@@ -447,6 +464,7 @@ public final class TimingConstraints {
             case "set_false_path":
             case "set_multicycle_path":
             case "set_max_delay":
+            case "set_min_delay":
             case "set_clock_uncertainty":
             case "set_system_jitter":
             case "set_input_jitter":
@@ -478,7 +496,10 @@ public final class TimingConstraints {
                 setPathException(ExceptionKind.MULTICYCLE_PATH, name, args, index);
                 break;
             case "set_max_delay":
-                setMaxDelay(args, index);
+                setDelay(true, args, index);
+                break;
+            case "set_min_delay":
+                setDelay(false, args, index);
                 break;
             case "set_clock_uncertainty":
                 setClockUncertainty(args, index);
@@ -509,7 +530,7 @@ public final class TimingConstraints {
 
     /** The timing constraint commands (SDC and XDC) that {@link #handle} does not read, which it warns about */
     private static final Set<String> UNSUPPORTED_TIMING_COMMANDS = new HashSet<>(Arrays.asList(
-            "set_input_delay", "set_output_delay", "set_min_delay", "set_max_time_borrow",
+            "set_input_delay", "set_output_delay", "set_max_time_borrow",
             "set_bus_skew", "set_disable_timing", "set_data_check", "set_clock_sense", "set_propagated_clock",
             "set_external_delay", "group_path", "set_clock_gating_check", "set_input_transition", "set_load",
             "set_logic_dc", "set_logic_one", "set_logic_zero", "set_timing_derate", "config_timing_analysis",
@@ -839,20 +860,20 @@ public final class TimingConstraints {
     }
 
     /**
-     * set_max_delay: with -datapath_only, Vivado does not check hold on the paths it covers (UG903: they are false
-     * paths for hold), which is read as a hold-only false path with the same -from, -to and -through. The maximum delay
-     * itself is not modeled (warned). A set_max_delay without -datapath_only leaves hold unchanged and is ignored
-     * (warned), as is one with edge-specific options (-rise, -fall, -rise_from, ...) or -reset_path.
+     * set_max_delay and set_min_delay: the delay replaces the setup (maximum) or hold (minimum) requirement of the
+     * paths between the -from and -to objects. With -datapath_only, Vivado does not check hold on the paths that a
+     * set_max_delay covers (UG903: they are false paths for hold), which is read as a hold-only false path with the
+     * same -from, -to and -through; that maximum delay itself, which leaves out the clock delays, is not modeled
+     * (warned). A constraint with edge-specific options (-rise, -fall, -rise_from, ...), -reset_path or
+     * -ignore_clock_latency is ignored (warned), as is a set_min_delay with -datapath_only, which only set_max_delay
+     * has.
      */
-    private void setMaxDelay(List<Object> args, int index) {
-        String cmd = "set_max_delay";
-        XdcInterpreter.Options o = XdcInterpreter.parseOptions(args,
-                new String[]{"-datapath_only", "-quiet", "-verbose"}, PATH_VALUED_OPTIONS);
+    private void setDelay(boolean max, List<Object> args, int index) {
+        String cmd = max ? "set_max_delay" : "set_min_delay";
+        XdcInterpreter.Options o = XdcInterpreter.parseOptions(args, max
+                ? new String[]{"-datapath_only", "-ignore_clock_latency", "-quiet", "-verbose"}
+                : new String[]{"-ignore_clock_latency", "-quiet", "-verbose"}, PATH_VALUED_OPTIONS);
         if (hasUnknownOptions(cmd, o)) {
-            return;
-        }
-        if (!o.has("-datapath_only")) {
-            warn(cmd + " (not supported, ignored)");
             return;
         }
         for (String u : UNSUPPORTED_PATH_OPTIONS) {
@@ -861,14 +882,23 @@ public final class TimingConstraints {
                 return;
             }
         }
-        if (!o.has("-from")) {
+        if (o.has("-ignore_clock_latency")) {
+            warn(cmd + " -ignore_clock_latency (constraint ignored)");
+            return;
+        }
+        boolean datapathOnly = o.has("-datapath_only");
+        if (datapathOnly && !o.has("-from")) {
             // Vivado requires -from with -datapath_only (UG835) and rejects the command without it
             warn(cmd + " -datapath_only without -from (ignored)");
             return;
         }
-        List<XdcObject> from = optionObjects(o.get("-from"), index);
+        if (!datapathOnly && o.positional.isEmpty()) {
+            warn(cmd + " without a delay (ignored)");
+            return;
+        }
+        List<XdcObject> from = o.has("-from") ? optionObjects(o.get("-from"), index) : null;
         List<XdcObject> to = o.has("-to") ? optionObjects(o.get("-to"), index) : null;
-        if (from.isEmpty() || (to != null && to.isEmpty())) {
+        if ((from != null && from.isEmpty()) || (to != null && to.isEmpty())) {
             warn(cmd + " with -from or -to matching no object (ignored)");
             return;
         }
@@ -883,8 +913,18 @@ public final class TimingConstraints {
             if (through == null) through = new ArrayList<>(1);
             through.add(objs);
         }
-        warn(cmd + " -datapath_only (maximum delay not modeled; read as a false path for hold)");
-        exceptions.add(new PathExceptionDef(ExceptionKind.FALSE_PATH, false, true, 1, null, from, to, through, index));
+        if (datapathOnly) {
+            warn(cmd + " -datapath_only (maximum delay not modeled; read as a false path for hold)");
+            exceptions.add(new PathExceptionDef(ExceptionKind.FALSE_PATH, false, true, 1, null, from, to, through, index));
+            return;
+        }
+        double delay = toDouble(o.positional.get(0));
+        if (Double.isNaN(delay) || Double.isInfinite(delay)) {
+            warn(cmd + " without a delay (ignored)");
+            return;
+        }
+        exceptions.add(new PathExceptionDef(max ? ExceptionKind.MAX_DELAY : ExceptionKind.MIN_DELAY, max, !max, 1, null,
+                from, to, through, index, delay));
     }
 
     private void setClockUncertainty(List<Object> args, int index) {

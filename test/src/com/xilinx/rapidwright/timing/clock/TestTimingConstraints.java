@@ -125,9 +125,53 @@ public class TestTimingConstraints {
     }
 
     /**
+     * set_max_delay and set_min_delay without -datapath_only: path exceptions that carry the delay, the maximum for
+     * setup and the minimum for hold; without a delay, with an edge-specific option or with -ignore_clock_latency
+     * they are ignored
+     */
+    @Test
+    public void testMaxAndMinDelay() {
+        TimingConstraints tc = parse(
+                "set_max_delay -from [get_cells s_reg] -to [get_cells d_reg] 1.800",
+                "set_min_delay 0.250 -from [get_cells s_reg] -to [get_cells d_reg]",
+                "set_max_delay 3 -through [get_pins x/I] -quiet",
+                "set_min_delay -from [get_cells s_reg]",
+                "set_min_delay -fall_to [get_cells d_reg] 0.1",
+                "set_min_delay -ignore_clock_latency -to [get_cells d_reg] 0.1",
+                "set_min_delay -datapath_only -from [get_cells s_reg] 0.1",
+                "set_max_delay -from [get_clocks a] -to [get_clocks b] 4.000");
+        List<TimingConstraints.PathExceptionDef> ex = tc.getExceptions();
+        Assertions.assertEquals(4, ex.size());
+        Assertions.assertEquals(TimingConstraints.ExceptionKind.MAX_DELAY, ex.get(0).kind);
+        Assertions.assertTrue(ex.get(0).setup);
+        Assertions.assertFalse(ex.get(0).hold);
+        Assertions.assertEquals(1.8, ex.get(0).delay, 1e-9);
+        Assertions.assertEquals(TimingConstraints.ExceptionKind.MIN_DELAY, ex.get(1).kind);
+        Assertions.assertFalse(ex.get(1).setup);
+        Assertions.assertTrue(ex.get(1).hold);
+        Assertions.assertEquals(0.25, ex.get(1).delay, 1e-9);
+        Assertions.assertEquals("s_reg", ex.get(1).from.get(0).getName());
+        Assertions.assertEquals("d_reg", ex.get(1).to.get(0).getName());
+        Assertions.assertEquals(TimingConstraints.ExceptionKind.MAX_DELAY, ex.get(2).kind);
+        Assertions.assertNull(ex.get(2).from);
+        Assertions.assertEquals(1, ex.get(2).through.size());
+        Assertions.assertEquals(3.0, ex.get(2).delay, 1e-9);
+        // Between clocks: an exception of its own, not folded into the clock relations as a false path is
+        Assertions.assertEquals(TimingConstraints.ExceptionKind.MAX_DELAY, ex.get(3).kind);
+        Assertions.assertEquals(4.0, ex.get(3).delay, 1e-9);
+        Map<String, Integer> w = tc.getWarnings();
+        Assertions.assertEquals(1, w.get("set_min_delay without a delay (ignored)"));
+        Assertions.assertEquals(1, w.get("set_min_delay -fall_to (constraint ignored)"));
+        Assertions.assertEquals(1, w.get("set_min_delay -ignore_clock_latency (constraint ignored)"));
+        // -datapath_only is an option of set_max_delay only: no false path for hold from a set_min_delay
+        Assertions.assertEquals(1, w.get("set_min_delay with an unknown or ambiguous option -datapath_only (ignored)"));
+        Assertions.assertEquals(4, w.size(), w.toString());
+    }
+
+    /**
      * set_max_delay -datapath_only: Vivado does not check hold on the paths it covers (UG903), read as a false path for
-     * hold only; a set_max_delay without -datapath_only leaves hold timed (no exception), and one without -from or
-     * with an edge-specific option is ignored
+     * hold only; a set_max_delay without -datapath_only is the setup requirement of its paths and leaves hold timed,
+     * and one without -from (with -datapath_only) or with an edge-specific option is ignored
      */
     @Test
     public void testMaxDelayDatapathOnlyIsHoldFalsePath() {
@@ -138,25 +182,33 @@ public class TestTimingConstraints {
                 "set_max_delay -datapath_only -to [get_cells d_reg] 3.0",
                 "set_max_delay -datapath_only -rise_from [get_cells s_reg] 3.0");
         List<TimingConstraints.PathExceptionDef> ex = tc.getExceptions();
-        Assertions.assertEquals(2, ex.size());
-        for (TimingConstraints.PathExceptionDef e : ex) {
+        Assertions.assertEquals(3, ex.size());
+        for (int i : new int[]{0, 2}) {
+            TimingConstraints.PathExceptionDef e = ex.get(i);
             Assertions.assertEquals(TimingConstraints.ExceptionKind.FALSE_PATH, e.kind);
             Assertions.assertFalse(e.setup);
             Assertions.assertTrue(e.hold);
+            Assertions.assertTrue(Double.isNaN(e.delay));
         }
         Assertions.assertEquals("a", ex.get(0).from.get(0).getName());
         Assertions.assertEquals("b", ex.get(0).to.get(0).getName());
         Assertions.assertTrue(ClockRelations.isClockOnly(ex.get(0)));
+        // Without -datapath_only: the maximum delay itself, for setup
+        Assertions.assertEquals(TimingConstraints.ExceptionKind.MAX_DELAY, ex.get(1).kind);
+        Assertions.assertTrue(ex.get(1).setup);
+        Assertions.assertFalse(ex.get(1).hold);
+        Assertions.assertEquals(2.0, ex.get(1).delay, 1e-9);
         Assertions.assertEquals("s_reg", ex.get(1).from.get(0).getName());
-        Assertions.assertNull(ex.get(1).to);
-        Assertions.assertEquals(1, ex.get(1).through.size());
+        Assertions.assertEquals("d_reg", ex.get(1).to.get(0).getName());
+        Assertions.assertEquals("s_reg", ex.get(2).from.get(0).getName());
+        Assertions.assertNull(ex.get(2).to);
+        Assertions.assertEquals(1, ex.get(2).through.size());
         Map<String, Integer> w = tc.getWarnings();
         Assertions.assertEquals(2, w.get("set_max_delay -datapath_only (maximum delay not modeled; read as a false path"
                 + " for hold)"));
-        Assertions.assertEquals(1, w.get("set_max_delay (not supported, ignored)"));
         Assertions.assertEquals(1, w.get("set_max_delay -datapath_only without -from (ignored)"));
         Assertions.assertEquals(1, w.get("set_max_delay -rise_from (constraint ignored)"));
-        Assertions.assertEquals(4, w.size(), w.toString());
+        Assertions.assertEquals(3, w.size(), w.toString());
 
         // Between two clocks: hold is false, setup still timed
         tc = parse("create_clock -period 4 -name a [get_ports a]",
@@ -352,7 +404,12 @@ public class TestTimingConstraints {
 
         List<TimingConstraints.PathExceptionDef> ex = tc.getExceptions();
         // -through objects are kept, one list per option
-        Assertions.assertEquals(7, ex.size());
+        Assertions.assertEquals(8, ex.size());
+        // The maximum delay, the last of the path constraints
+        Assertions.assertEquals(TimingConstraints.ExceptionKind.MAX_DELAY, ex.get(7).kind);
+        Assertions.assertEquals(1.5, ex.get(7).delay, 1e-9);
+        Assertions.assertEquals("src_reg[*]", ex.get(7).from.get(0).getName());
+        Assertions.assertNull(ex.get(7).to);
         TimingConstraints.PathExceptionDef m0 = ex.get(0);
         Assertions.assertEquals(TimingConstraints.ExceptionKind.MULTICYCLE_PATH, m0.kind);
         Assertions.assertEquals(3, m0.multiplier);
@@ -390,7 +447,7 @@ public class TestTimingConstraints {
         // One warning per kind
         Assertions.assertNull(tc.getWarnings().get("set_multicycle_path -through (constraint ignored)"));
         Assertions.assertNull(tc.getWarnings().get("set_false_path -through (constraint ignored)"));
-        Assertions.assertEquals(1, tc.getWarnings().get("set_max_delay (not supported, ignored)"));
+        Assertions.assertNull(tc.getWarnings().get("set_max_delay (not supported, ignored)"));
         Assertions.assertEquals(2, tc.getWarnings().get("set_input_delay (not supported, ignored)"));
     }
 
@@ -460,7 +517,7 @@ public class TestTimingConstraints {
         EDIFNetlist netlist = TestClockNetwork.mmcmNetlist().netlist;
         String script = String.join("\n",
                 "create_clock -period 8 -name clk_a [get_ports clk_a]",
-                "set_min_delay 1.5 -from [get_cells -bogus1 r0] -to [get_cells nosuch*]",
+                "set_bus_skew 1.5 -from [get_cells -bogus1 r0] -to [get_cells nosuch*]",
                 "add_cells_to_pblock [get_pblocks pb] [get_cells -hierarchical -bogus2 *]",
                 "set_property LOC SLICE_X0Y0 [get_cells -bogus3 r0]",
                 "set_property TOOL_DERIVED_CLK_NAMES 1:0:CLKIN1:CLKOUT0:clk_a:mo0 [get_cells mmcm]",
@@ -476,14 +533,14 @@ public class TestTimingConstraints {
         interp.setEvaluatedCommands(TimingConstraints::isHandled);
         interp.evalScript(script);
 
-        // Evaluated, set_min_delay and set_property LOC have a query with an unknown option and add_cells_to_pblock
+        // Evaluated, set_bus_skew and set_property LOC have a query with an unknown option and add_cells_to_pblock
         // uses get_pblocks, which the reader does not evaluate: they are not applied
         Assertions.assertEquals(3, evaluatedAll.size());
         Assertions.assertEquals(6, evaluatedSome.size());
         Assertions.assertEquals(evaluatedAll.get(0), evaluatedSome.get(0));
         Assertions.assertEquals(evaluatedAll.get(1), evaluatedSome.get(4));
         Assertions.assertEquals(evaluatedAll.get(2), evaluatedSome.get(5));
-        Assertions.assertEquals("1 set_min_delay []", evaluatedSome.get(1));
+        Assertions.assertEquals("1 set_bus_skew []", evaluatedSome.get(1));
         Assertions.assertEquals("2 add_cells_to_pblock []", evaluatedSome.get(2));
         Assertions.assertEquals("3 set_property []", evaluatedSome.get(3));
         // The queries of the ignored commands ran only when all arguments were evaluated
@@ -497,17 +554,17 @@ public class TestTimingConstraints {
         Assertions.assertEquals(1, tc.getExceptions().size());
         Assertions.assertEquals(5, tc.getExceptions().get(0).index);
         // Only the timing constraint is warned about, not the commands that are no timing constraints
-        Assertions.assertEquals(1, tc.getWarnings().get("set_min_delay (not supported, ignored)"));
+        Assertions.assertEquals(1, tc.getWarnings().get("set_bus_skew (not supported, ignored)"));
         Assertions.assertEquals(1, tc.getWarnings().size(), tc.getWarnings().toString());
 
         // The arguments of an ignored command are evaluated when they set a variable or the current instance
         tc = TimingConstraints.parse(netlist, Arrays.asList(
-                "set_min_delay 1.5 -from [get_cells [set v r0]]",
+                "set_bus_skew 1.5 -from [get_cells [set v r0]]",
                 "set_false_path -to [get_cells $v]",
                 "set cmd set",
-                "set_min_delay 1.5 -from [get_cells [$cmd w r0b]]",
+                "set_bus_skew 1.5 -from [get_cells [$cmd w r0b]]",
                 "set_false_path -to [get_cells $w]",
-                "set_min_delay 1.5 -from [get_cells [\"$cmd\" x r0]]",
+                "set_bus_skew 1.5 -from [get_cells [\"$cmd\" x r0]]",
                 "set_false_path -to [get_cells $x]"));
         Assertions.assertEquals("r0", tc.getExceptions().get(0).to.get(0).getName());
         Assertions.assertEquals("r0b", tc.getExceptions().get(1).to.get(0).getName());

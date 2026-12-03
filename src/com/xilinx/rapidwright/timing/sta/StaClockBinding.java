@@ -104,13 +104,18 @@ public final class StaClockBinding {
         }
     };
 
-    /** A false path or multicycle path, resolved to clocks and graph pins */
+    /** A false path, multicycle path, maximum delay or minimum delay, resolved to clocks and graph pins */
     static final class PathException {
-        /** False path (true) or multicycle path */
+        /** False path (true), else a multicycle path or (see {@link #delay}) a maximum or minimum delay */
         final boolean falsePath;
         final boolean setup;
         final boolean hold;
         final int multiplier;
+        /**
+         * The requirement in ps that a set_max_delay gives the setup checks ({@link #setup}) or a set_min_delay
+         * the hold checks ({@link #hold}) of its paths, NaN for a false path or multicycle path
+         */
+        final float delay;
         /** -start (true), -end (false) or default (null) */
         final Boolean start;
         /** -from clocks, null if none */
@@ -127,6 +132,13 @@ public final class StaClockBinding {
         PathException(boolean falsePath, boolean setup, boolean hold, int multiplier, Boolean start,
                              BitSet fromClocks, Set<Integer> fromPins, BitSet toClocks, Set<Integer> toPins,
                              int index) {
+            this(falsePath, setup, hold, multiplier, start, fromClocks, fromPins, toClocks, toPins, index, Float.NaN);
+        }
+
+        PathException(boolean falsePath, boolean setup, boolean hold, int multiplier, Boolean start,
+                             BitSet fromClocks, Set<Integer> fromPins, BitSet toClocks, Set<Integer> toPins,
+                             int index, float delay) {
+            this.delay = delay;
             this.falsePath = falsePath;
             this.setup = setup;
             this.hold = hold;
@@ -147,7 +159,15 @@ public final class StaClockBinding {
             return toClocks == null && toPins == null;
         }
 
-        /** Specificity, for precedence among multicycle paths: pins/cells over clocks over none */
+        /** @return Whether this is a maximum or minimum delay. */
+        boolean isDelay() {
+            return !Float.isNaN(delay);
+        }
+
+        /**
+         * Specificity, for precedence among multicycle paths and among maximum or minimum delays: pins/cells over
+         * clocks over none
+         */
         int specificity() {
             int f = fromPins != null ? 2 : fromClocks != null ? 1 : 0;
             int t = toPins != null ? 2 : toClocks != null ? 1 : 0;
@@ -485,8 +505,10 @@ public final class StaClockBinding {
                 if (ends.isEmpty()) continue;
                 toPins = ends;
             }
+            boolean isDelay = e.kind == TimingConstraints.ExceptionKind.MAX_DELAY
+                    || e.kind == TimingConstraints.ExceptionKind.MIN_DELAY;
             exceptions.add(new PathException(fp, e.setup, e.hold, e.multiplier, e.start, fromClocks, fromPins,
-                    toClocks, toPins, e.index));
+                    toClocks, toPins, e.index, isDelay ? (float) (e.delay * 1000) : Float.NaN));
         }
     }
 

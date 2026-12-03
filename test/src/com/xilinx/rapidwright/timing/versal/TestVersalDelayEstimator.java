@@ -34,6 +34,10 @@ import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
+import com.xilinx.rapidwright.design.Design;
+import com.xilinx.rapidwright.design.Net;
+import com.xilinx.rapidwright.design.SiteInst;
+import com.xilinx.rapidwright.design.SitePinInst;
 import com.xilinx.rapidwright.device.Device;
 import com.xilinx.rapidwright.device.IntentCode;
 import com.xilinx.rapidwright.device.Node;
@@ -321,6 +325,47 @@ public class TestVersalDelayEstimator {
             Assertions.assertEquals(0, counts[cidb], name);
         }
         Assertions.assertTrue(leastHorizontal > mostVertical, corner + ": " + leastHorizontal + " <= " + mostVertical);
+    }
+
+    /**
+     * A connection into or out of the NoC master unit of the HBM interface runs through a boundary logic interface
+     * site, whose delay the pin deltas of the unit's AXI pins carry: the estimator adds them as the pin delay of the
+     * connection, here on xcv80 between a slice and the unit, at the four corners (SLOW_MAX, SLOW_MIN, FAST_MIN,
+     * FAST_MAX). A connection between slices has none.
+     */
+    @ParameterizedTest
+    @CsvSource({
+            "AQ,IF_NOC_AXI_TOP_AWADDR_7_,true,422,285,200,297",
+            "AQ,IF_NOC_AXI_TOP_AWVALID,true,534,378,254,360",
+            "A1,IF_NOC_AXI_TOP_RDATA_3_,false,264,165,122,196",
+    })
+    public void testNocHbmUnitPinDelays(String slicePin, String unitPin, boolean intoUnit, short slowMax, short slowMin,
+                                        short fastMin, short fastMax) {
+        Design design = new Design("noc_pins", "xcv80");
+        Device device = design.getDevice();
+        SiteInst slice = design.createSiteInst("SLICE_X110Y900");
+        SiteInst unit = design.createSiteInst("NOC_NMU_HBM2E_X13Y0");
+        Net net = design.createNet("n");
+        SitePinInst source = net.createPin(intoUnit ? slicePin : unitPin, intoUnit ? slice : unit);
+        SitePinInst sink = net.createPin(intoUnit ? unitPin : slicePin, intoUnit ? unit : slice);
+        Assertions.assertTrue(source.isOutPin());
+        Assertions.assertFalse(sink.isOutPin());
+        Corner[] corners = {Corner.SLOW_MAX, Corner.SLOW_MIN, Corner.FAST_MIN, Corner.FAST_MAX};
+        short[] expected = {slowMax, slowMin, fastMin, fastMax};
+        for (int i = 0; i < corners.length; i++) {
+            VersalDelayEstimator estimator = new VersalDelayEstimator(device,
+                    VersalTimingFamily.getInterconnectParams(VersalTimingFamily.Generation.GEN1, corners[i]), null);
+            Assertions.assertEquals(expected[i], estimator.getPinDelay(source, sink), corners[i].toString());
+            Assertions.assertEquals(expected[i], estimator.getPinDelay(source, sink.getSite(), sink.getName()),
+                    corners[i].toString());
+        }
+        // Between two slices: no pin delay
+        Net other = design.createNet("m");
+        SitePinInst a = other.createPin("BQ", slice);
+        SitePinInst b = other.createPin("B1", design.createSiteInst("SLICE_X111Y900"));
+        VersalDelayEstimator estimator = new VersalDelayEstimator(device,
+                VersalTimingFamily.getInterconnectParams(VersalTimingFamily.Generation.GEN1, Corner.SLOW_MAX), null);
+        Assertions.assertEquals(0, estimator.getPinDelay(a, b));
     }
 
     /**

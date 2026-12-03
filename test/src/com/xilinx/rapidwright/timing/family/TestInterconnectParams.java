@@ -213,8 +213,8 @@ public class TestInterconnectParams {
             Assertions.assertSame(view, sink ? p.getSinkPinDeltas() : p.getSourcePinDeltas());
         }
         Assertions.assertTrue(n > 10);
-        // Versal data has none
-        InterconnectParams v = VersalTimingFamily.getInterconnectParams(VersalTimingFamily.Generation.GEN1,
+        // Versal gen2 data has none
+        InterconnectParams v = VersalTimingFamily.getInterconnectParams(VersalTimingFamily.Generation.GEN2,
                 Corner.SLOW_MAX);
         Assertions.assertTrue(v.getSinkPinDeltas().isEmpty());
         Assertions.assertTrue(v.getSourcePinDeltas().isEmpty());
