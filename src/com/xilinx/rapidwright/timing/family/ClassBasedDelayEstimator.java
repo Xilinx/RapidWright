@@ -524,10 +524,30 @@ public class ClassBasedDelayEstimator implements DelayEstimator {
      * direct pin pair of site types (see {@link InterconnectParams#getDirectPinPairs()}) whose sink pin the source
      * pin reaches through nodes of the pin stubs only (see {@link #isPinStubNode(Node)}), without entering the
      * interconnect, takes neither pin's delta: the deltas are the delays of the paths between the pins and the
-     * interconnect, which such a connection does not take.
+     * interconnect, which such a connection does not take. This assumes that a connection with such a path takes
+     * it; for a routed connection, see {@link #getPinDelay(SitePinInst, SitePinInst, boolean)}.
      */
     @Override
     public short getPinDelay(SitePinInst source, SitePinInst sink) {
+        return getPinDelay(source, sink, null);
+    }
+
+    /**
+     * Gets the pin deltas of a routed connection (see {@link #getPinDelay(SitePinInst, SitePinInst)}): a connection
+     * between the pins of a direct pin pair of site types takes neither pin's delta if its route is direct, and
+     * both if its route goes through the interconnect, whether or not its pins also have a path between them
+     * outside the interconnect.
+     */
+    @Override
+    public short getPinDelay(SitePinInst source, SitePinInst sink, boolean direct) {
+        return getPinDelay(source, sink, Boolean.valueOf(direct));
+    }
+
+    /**
+     * @param direct If the connection's route is direct (see {@link #getPinDelay(SitePinInst, SitePinInst, boolean)}),
+     *               or null if its route is not known.
+     */
+    private short getPinDelay(SitePinInst source, SitePinInst sink, Boolean direct) {
         if (!params.hasPinDeltas()) {
             return 0;
         }
@@ -539,7 +559,9 @@ public class ClassBasedDelayEstimator implements DelayEstimator {
         if (sink != null) {
             Site site = sink.getSite();
             delta += params.getSinkPinDelta(site.getSiteTypeEnum(), getPrimaryPinName(sink));
-            if (delta != 0 && source != null && isDirectPinConnection(source, site, sink.getConnectedNode())) {
+            if (delta != 0 && source != null && (direct == null
+                    ? isDirectPinConnection(source, site, sink.getConnectedNode())
+                    : direct && isDirectPinPair(source, site))) {
                 return 0;
             }
         }
@@ -573,11 +595,7 @@ public class ClassBasedDelayEstimator implements DelayEstimator {
      * @return True if so.
      */
     private boolean isDirectPinConnection(SitePinInst source, Site sinkSite, Node sinkNode) {
-        if (sinkNode == null || !params.hasDirectPinPairs()) {
-            return false;
-        }
-        Set<SiteTypeEnum> sinkTypes = params.getDirectPinPairs().get(source.getSite().getSiteTypeEnum());
-        if (sinkTypes == null || !sinkTypes.contains(sinkSite.getSiteTypeEnum())) {
+        if (sinkNode == null || !isDirectPinPair(source, sinkSite)) {
             return false;
         }
         Node sourceNode = source.getConnectedNode();
@@ -585,6 +603,18 @@ public class ClassBasedDelayEstimator implements DelayEstimator {
             return false;
         }
         return stubReach.computeIfAbsent(sourceNode, this::getStubReach).contains(sinkNode);
+    }
+
+    /**
+     * Checks if the site types of a connection's site pins are a direct pin pair (see
+     * {@link InterconnectParams#getDirectPinPairs()}).
+     */
+    private boolean isDirectPinPair(SitePinInst source, Site sinkSite) {
+        if (!params.hasDirectPinPairs()) {
+            return false;
+        }
+        Set<SiteTypeEnum> sinkTypes = params.getDirectPinPairs().get(source.getSite().getSiteTypeEnum());
+        return sinkTypes != null && sinkTypes.contains(sinkSite.getSiteTypeEnum());
     }
 
     /** The most nodes of a path from a source pin's node that {@link #getStubReach(Node)} follows */
@@ -620,7 +650,8 @@ public class ClassBasedDelayEstimator implements DelayEstimator {
      * @param node The node.
      * @return True if so.
      */
-    protected boolean isPinStubNode(Node node) {
+    @Override
+    public boolean isPinStubNode(Node node) {
         return false;
     }
 

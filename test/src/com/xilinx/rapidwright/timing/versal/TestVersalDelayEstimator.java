@@ -471,6 +471,18 @@ public class TestVersalDelayEstimator {
             Assertions.assertEquals((float) (own + estimator.getPinDelay(null, farSink)),
                     (float) estimator.getPinDelay(source, farSink), 1f, corner.toString());
             Assertions.assertTrue(estimator.getPinDelay(source, farSink) >= own - 1, corner.toString());
+            // With the route given: the directly reachable pair keeps both deltas when it is routed through the
+            // interconnect, and takes none when its route is direct; a pair that is not a direct pin pair always
+            // keeps them
+            Assertions.assertEquals((float) (own + estimator.getPinDelay(null, sink)),
+                    (float) estimator.getPinDelay(source, sink, false), 1f, corner.toString());
+            Assertions.assertTrue(estimator.getPinDelay(source, sink, false) >= own - 1, corner.toString());
+            Assertions.assertEquals(0, estimator.getPinDelay(source, sink, true), corner.toString());
+            Assertions.assertEquals(own, estimator.getPinDelay(source, slice, false), corner.toString());
+            Assertions.assertEquals(own, estimator.getPinDelay(source, slice, true), corner.toString());
+            // The nodes of the direct connection's pins are pin stub nodes
+            Assertions.assertTrue(estimator.isPinStubNode(source.getConnectedNode()), corner.toString());
+            Assertions.assertTrue(estimator.isPinStubNode(sink.getConnectedNode()), corner.toString());
         }
     }
 

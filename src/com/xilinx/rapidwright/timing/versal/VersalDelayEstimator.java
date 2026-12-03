@@ -58,7 +58,7 @@ public class VersalDelayEstimator extends ClassBasedDelayEstimator {
      * hard-block output and dedicated nodes ({@code OUTPUT}, {@code DEDICATED}).
      */
     @Override
-    protected boolean isPinStubNode(Node node) {
+    public boolean isPinStubNode(Node node) {
         int c = getNodeClass(node);
         if (c == VersalNodeClass.OUTPUT.ordinal() || c == VersalNodeClass.DEDICATED.ordinal()) {
             return true;
