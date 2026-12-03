@@ -26,6 +26,7 @@ package com.xilinx.rapidwright.timing.family;
 import java.io.File;
 import java.util.Arrays;
 import java.util.HashSet;
+import java.util.Map;
 
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
@@ -61,7 +62,7 @@ public class TestTimingData {
     public void testChecksums() {
         Assertions.assertAll(
                 () -> checkChecksums("ultrascaleplus", 0xfc641f458e1a9e83L, 0xca081f83f7c2580bL, 0x0efd6076d3c6b9bcL),
-                () -> checkChecksums("versal_gen1", 0x3700484dea5f69fcL, 0xf73555af783aaae0L, 0x792584383cbbf0f7L),
+                () -> checkChecksums("versal_gen1", 0xf2940f0419d4676fL, 0xf73555af783aaae0L, 0x792584383cbbf0f7L),
                 () -> checkChecksums("versal_gen2", 0x84dcb322dfced79aL, 0xb5e0e2bff21382edL, 0x87596191ac44bf4cL));
     }
 
@@ -87,7 +88,7 @@ public class TestTimingData {
         TimingData data = TimingData.get(PartNameTools.getPart("xcvc1902"));
         Assertions.assertSame(TimingData.get("versal_gen1"), data);
         Assertions.assertSame(data, VersalTimingFamily.getTimingData(VersalTimingFamily.Generation.GEN1));
-        Assertions.assertEquals("versal_gen1 interconnect v2", data.getDataVersion(TimingData.INTERCONNECT));
+        Assertions.assertEquals("versal_gen1 interconnect v3", data.getDataVersion(TimingData.INTERCONNECT));
         Assertions.assertFalse(data.getProvenance(TimingData.CELL_ARCS).isEmpty());
         Assertions.assertThrows(IllegalArgumentException.class, () -> data.getChecksum("other"));
         // The data of a set is read once
@@ -211,11 +212,57 @@ public class TestTimingData {
             Assertions.assertEquals(expected[i][1], p.getSinkPinDelta(SiteTypeEnum.NOC_NMU_HBM2E, "IF_NOC_AXI_TOP_AWVALID"), 1e-3f);
             Assertions.assertEquals(expected[i][2], p.getSourcePinDelta(SiteTypeEnum.NOC_NMU_HBM2E, "IF_NOC_AXI_TOP_RDATA_3_"), 1e-3f);
             Assertions.assertEquals(expected[i][2], p.getSourcePinDelta(SiteTypeEnum.NOC_NMU_HBM2E, "IF_NOC_AXI_TOP_AWREADY"), 1e-3f);
-            // A pin has a delta in its own direction only, and the clock pin and other site types have none
+            // A pin has a delta in its own direction only, and the clock pin and slices have none
             Assertions.assertEquals(0f, p.getSourcePinDelta(SiteTypeEnum.NOC_NMU_HBM2E, "IF_NOC_AXI_TOP_AWVALID"));
             Assertions.assertEquals(0f, p.getSinkPinDelta(SiteTypeEnum.NOC_NMU_HBM2E, "IF_NOC_AXI_TOP_AWREADY"));
             Assertions.assertEquals(0f, p.getSinkPinDelta(SiteTypeEnum.NOC_NMU_HBM2E, "CLK"));
             Assertions.assertEquals(0f, p.getSinkPinDelta(SiteTypeEnum.SLICEL, "A1"));
+        }
+    }
+
+    /**
+     * The Versal gen1 pin deltas of hard-block site pins: the delay of the hard-block nodes between such a pin and
+     * the interconnect, per site type, pin and corner (here a few XPHY and AI engine interface pins); over the whole
+     * data, at every corner, deltas that are never negative and none for slices. The outputs of the first AI engine
+     * interface (AIE_PL) have none: their deltas made one device worse.
+     */
+    @Test
+    public void testVersalHardBlockPinDeltas() {
+        Corner[] corners = {Corner.SLOW_MAX, Corner.SLOW_MIN, Corner.FAST_MAX, Corner.FAST_MIN};
+        float[][] expected = {
+            // corner: XPHY CNTVALUEOUT_0_, CNTVALUEOUT_8_, PHY_RDY, Q0_0_ (sources), CNTVALUEIN_0_ (sink),
+            // AI engine-ML interface M_TDATA_0_0_ (source), AI engine interface S_TDATA_0_0_ (sink)
+            {803.0f, 855.0f, 503.0f, 656.0f, 840.0f, 294.3f, 419.6f},
+            {599.0f, 618.0f, 365.0f, 451.7f, 636.2f, 257.5f, 354.3f},
+            {592.0f, 627.0f, 380.0f, 485.0f, 594.5f, 265.6f, 352.9f},
+            {398.0f, 422.0f, 242.0f, 304.0f, 412.0f, 176.8f, 242.0f},
+        };
+        for (int i = 0; i < corners.length; i++) {
+            InterconnectParams p = VersalTimingFamily.getInterconnectParams(VersalTimingFamily.Generation.GEN1, corners[i]);
+            Assertions.assertEquals(expected[i][0], p.getSourcePinDelta(SiteTypeEnum.XPHY, "CNTVALUEOUT_0_"), 1e-3f);
+            Assertions.assertEquals(expected[i][1], p.getSourcePinDelta(SiteTypeEnum.XPHY, "CNTVALUEOUT_8_"), 1e-3f);
+            Assertions.assertEquals(expected[i][2], p.getSourcePinDelta(SiteTypeEnum.XPHY, "PHY_RDY"), 1e-3f);
+            Assertions.assertEquals(expected[i][3], p.getSourcePinDelta(SiteTypeEnum.XPHY, "Q0_0_"), 1e-3f);
+            Assertions.assertEquals(expected[i][4], p.getSinkPinDelta(SiteTypeEnum.XPHY, "CNTVALUEIN_0_"), 1e-3f);
+            Assertions.assertEquals(expected[i][5], p.getSourcePinDelta(SiteTypeEnum.AIE_ML_PL, "M_TDATA_0_0_"), 1e-3f);
+            Assertions.assertEquals(expected[i][6], p.getSinkPinDelta(SiteTypeEnum.AIE_PL, "S_TDATA_0_0_"), 1e-3f);
+            Assertions.assertEquals(0f, p.getSourcePinDelta(SiteTypeEnum.AIE_PL, "M_TDATA_0_0_"));
+            // An output pin has no sink delta, an input pin no source delta
+            Assertions.assertEquals(0f, p.getSinkPinDelta(SiteTypeEnum.XPHY, "CNTVALUEOUT_0_"));
+            Assertions.assertEquals(0f, p.getSourcePinDelta(SiteTypeEnum.XPHY, "CNTVALUEIN_0_"));
+            int pins = 0;
+            for (Map<SiteTypeEnum, Map<String, Float>> deltas : Arrays.asList(p.getSourcePinDeltas(), p.getSinkPinDeltas())) {
+                Assertions.assertFalse(deltas.containsKey(SiteTypeEnum.SLICEL));
+                Assertions.assertFalse(deltas.containsKey(SiteTypeEnum.SLICEM));
+                for (Map.Entry<SiteTypeEnum, Map<String, Float>> e : deltas.entrySet()) {
+                    for (Map.Entry<String, Float> d : e.getValue().entrySet()) {
+                        Assertions.assertTrue(d.getValue() > 0, e.getKey() + "." + d.getKey() + " " + d.getValue());
+                        pins++;
+                    }
+                }
+            }
+            // About 22,200 source and 1,700 sink pins of the hard-block site types
+            Assertions.assertTrue(pins > 23000, corners[i] + " " + pins);
         }
     }
 

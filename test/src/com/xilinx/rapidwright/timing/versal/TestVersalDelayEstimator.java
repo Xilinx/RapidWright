@@ -41,6 +41,7 @@ import com.xilinx.rapidwright.design.SitePinInst;
 import com.xilinx.rapidwright.device.Device;
 import com.xilinx.rapidwright.device.IntentCode;
 import com.xilinx.rapidwright.device.Node;
+import com.xilinx.rapidwright.device.SiteTypeEnum;
 import com.xilinx.rapidwright.device.Tile;
 import com.xilinx.rapidwright.device.TileTypeEnum;
 import com.xilinx.rapidwright.device.Wire;
@@ -366,6 +367,39 @@ public class TestVersalDelayEstimator {
         VersalDelayEstimator estimator = new VersalDelayEstimator(device,
                 VersalTimingFamily.getInterconnectParams(VersalTimingFamily.Generation.GEN1, Corner.SLOW_MAX), null);
         Assertions.assertEquals(0, estimator.getPinDelay(a, b));
+    }
+
+    /**
+     * A connection out of or into an XPHY runs through the hard-block nodes of the I/O tile between the XPHY pin and
+     * the interconnect, whose delay the pin deltas of the XPHY's pins carry: the estimator adds them as the pin delay
+     * of the connection, here on xcv80 between a slice and the first XPHY site, at the four corners (SLOW_MAX,
+     * SLOW_MIN, FAST_MIN, FAST_MAX).
+     */
+    @ParameterizedTest
+    @CsvSource({
+            "A1,CNTVALUEOUT_0_,false,797,596,398,596",
+            "AQ,CNTVALUEIN_0_,true,833,633,412,599",
+    })
+    public void testXphyPinDelays(String slicePin, String xphyPin, boolean intoXphy, short slowMax, short slowMin,
+                                  short fastMin, short fastMax) {
+        Design design = new Design("xphy_pins", "xcv80");
+        Device device = design.getDevice();
+        SiteInst slice = design.createSiteInst("SLICE_X110Y900");
+        SiteInst xphy = design.createSiteInst(device.getAllSitesOfType(SiteTypeEnum.XPHY)[0].getName());
+        Net net = design.createNet("n");
+        SitePinInst source = net.createPin(intoXphy ? slicePin : xphyPin, intoXphy ? slice : xphy);
+        SitePinInst sink = net.createPin(intoXphy ? xphyPin : slicePin, intoXphy ? xphy : slice);
+        Assertions.assertTrue(source.isOutPin());
+        Assertions.assertFalse(sink.isOutPin());
+        Corner[] corners = {Corner.SLOW_MAX, Corner.SLOW_MIN, Corner.FAST_MIN, Corner.FAST_MAX};
+        short[] expected = {slowMax, slowMin, fastMin, fastMax};
+        for (int i = 0; i < corners.length; i++) {
+            VersalDelayEstimator estimator = new VersalDelayEstimator(device,
+                    VersalTimingFamily.getInterconnectParams(VersalTimingFamily.Generation.GEN1, corners[i]), null);
+            Assertions.assertEquals(expected[i], estimator.getPinDelay(source, sink), corners[i].toString());
+            Assertions.assertEquals(expected[i], estimator.getPinDelay(source, sink.getSite(), sink.getName()),
+                    corners[i].toString());
+        }
     }
 
     /**
