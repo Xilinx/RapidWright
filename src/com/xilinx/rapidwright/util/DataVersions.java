@@ -420,7 +420,7 @@ public class DataVersions {
         dataVersionMap.put("data/partdump.csv", new Pair<>("partdump-csv", "cffc86adac08120ad71bfd93cb8befd6"));
         dataVersionMap.put("data/parts.db", new Pair<>("parts-db", "cc7f2379e67e402bdf833ae36be427f4"));
         dataVersionMap.put("data/timing/ultrascaleplus/ultrascaleplus_timing.dat", new Pair<>("ultrascaleplus-timing-dat", "53dbbda0ee8c909c33ff70288cca2d18"));
-        dataVersionMap.put("data/timing/versal/versal_gen1_timing.dat", new Pair<>("versal-gen1-timing-dat", "85a451f9c3439bd95acb0e95457f8955"));
+        dataVersionMap.put("data/timing/versal/versal_gen1_timing.dat", new Pair<>("versal-gen1-timing-dat", "c11b80c81bb07f4b1176f54c23f128ac"));
         dataVersionMap.put("data/timing/versal/versal_gen2_timing.dat", new Pair<>("versal-gen2-timing-dat", "6ff8275cdfa22ca9d36e5364a642d542"));
         dataVersionMap.put("data/unisim_data.dat", new Pair<>("unisim-data-dat", "a16abc61251674b0e92def5c62419aba"));
         dataVersionMap.put("data/versal_vdistr_trees.dat", new Pair<>("versal-vdistr-trees-dat", "f5e0d91a360a1cdc01d7eaf11b865e0b"));
