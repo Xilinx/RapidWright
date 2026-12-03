@@ -29,9 +29,11 @@ import java.util.Collection;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.regex.Pattern;
 
 import com.xilinx.rapidwright.device.Node;
@@ -47,13 +49,27 @@ import com.xilinx.rapidwright.timing.family.Corner;
  * <pre>
  *   scale * ( base[c] + length[c]*LENGTH + crCol[c]*dcrCol + crRow[c]*dcrRow + slr[c]*(nSLR-1)
  *             + fanout[c]*(branches-1)
- *             + tapX[c]*|dx| + tapY[c]*|dy| )
+ *             + tapX[c]*|dx| + tapY[c]*|dy| + intoMux[c]*(1 if the node it drives is a multiplexer)
+ *             + (tapYDown[c] + tapYDownLen[c]*LENGTH)*|dy|*(1 if dy &lt; 0)
+ *             + (enterHigh[c] + enterHighLen[c]*LENGTH)*(1 if entered at its highest tile)
+ *             + inEdge[c](class of the node driving it, direction of the edge into it, class of the node it drives) )
  *   + delayTaps[regex of the node's wire][corner][delay index of the PIP leaving the node]
  * </pre>
+ * The entering-edge term inEdge of a class (e.g. a multiplexer class) is the sum of its lines whose driver and driven
+ * class patterns are found in the class names of the node driving the node in the route and of the node it drives,
+ * and whose direction is that of the PIP entering the node, seen from the tile its driver is entered at (its own tile
+ * for the route's source): {@code loc}, {@code up} or {@code dn} (see {@link #setInEdgeTerm}); 0 for the route's
+ * source and for a driver or driven node without a class.
  * LENGTH being the dx+dy of the tile bounding box of the node's wires, dcrCol and dcrRow the clock
  * regions it spans, branches its route children (a load counting as one), and dx, dy the tiles between
  * the PIP entering the node and the PIP leaving it towards the load (from its own tile for the first
- * node, to the load site pin's tile for the last one). The delay tap table holds, for the nodes whose
+ * node, to the load site pin's tile for the last one; dy &lt; 0 when the leaving PIP's tile has the smaller tile Y
+ * coordinate). The node it drives is the end node of the PIP
+ * leaving it, a multiplexer a node of a class whose name starts with {@value #MUX_CLASS_PREFIX}; intoMux may
+ * be negative. A node is entered at its highest tile when the tile of the PIP entering it has the largest tile Y
+ * coordinate of the node's wires and the node spans more than one tile in Y. The tap direction and entry end terms
+ * are those of the PIPs between two route nodes; the way a load's site pin node is left towards its site has
+ * neither. The delay tap table holds, for the nodes whose
  * wire name matches a regular expression (e.g. US+ {@code ^CLK_BUFCE_ROW_FSR_\d+_CLK_IN$}), the delay
  * added by each programmable delay tap of the PIP leaving them ({@link com.xilinx.rapidwright.device.PIP#getDelayIndex()};
  * tap 0 adds 0, the class terms carrying its delay). {@link ClockNodeClassifier#DATA} nodes are timed
@@ -95,6 +111,26 @@ final class ClockDelayParams {
 
     private static final int NUM_TERMS = Term.values().length;
 
+    /** The prefix of the names of the multiplexer classes, see {@link Term#INTO_MUX} */
+    static final String MUX_CLASS_PREFIX = "CLK_GCLK_MUX";
+
+    /** Feature of a class (see {@link #getFeatures(int)}): a term of the span of its nodes */
+    static final int HAS_SPAN = 1;
+    /** Feature of a class: a tap term ({@link Term#TAP_X} or {@link Term#TAP_Y}) */
+    static final int HAS_TAP = 1 << 1;
+    /** Feature of a class: a term of the tap direction or of the entry end (see {@link Term#TAP_Y_DOWN}) */
+    static final int HAS_DIRECTION = 1 << 2;
+    /** Feature of a class: a term of the entry end ({@link Term#ENTER_HIGH} or {@link Term#ENTER_HIGH_LEN}) */
+    static final int HAS_ENTRY_END = 1 << 3;
+    /** Feature of a class: a length scaled leave term ({@link Term#TAP_Y_DOWN_LEN} or {@link Term#ENTER_HIGH_LEN}) */
+    static final int HAS_LEAVE_LENGTH = 1 << 4;
+    /** Feature of a class: an {@link Term#INTO_MUX} term */
+    static final int HAS_INTO_MUX = 1 << 5;
+    /** Feature of a class: an entering-edge term line other than 0 (see {@link #setInEdgeTerm}) */
+    static final int HAS_IN_EDGE = 1 << 6;
+    /** Feature of a class: it is a multiplexer class (its name starts with {@value #MUX_CLASS_PREFIX}) */
+    static final int IS_MUX = 1 << 7;
+
     /** Delay of a general interconnect node of a clock route, from the data interconnect model */
     @FunctionalInterface
     interface DataNodeDelay {
@@ -110,6 +146,8 @@ final class ClockDelayParams {
     private final Map<String, Integer> classIndex = new HashMap<>();
     /** [term][corner][class] */
     private final float[][][] classTerms = new float[NUM_TERMS][NUM_CORNERS][0];
+    /** The features of each class, null until asked for after a class, term or line was set */
+    private volatile int[] features;
     private final float[] routeScale = {1f, 1f, 1f, 1f};
     private final List<Pattern> tapPatterns = new ArrayList<>();
     private final List<float[][]> tapDelays = new ArrayList<>();
@@ -156,6 +194,7 @@ final class ClockDelayParams {
         int idx = classNames.size();
         classNames.add(name);
         classIndex.put(name, idx);
+        features = null;
         for (int t = 0; t < NUM_TERMS; t++) {
             for (int c = 0; c < NUM_CORNERS; c++) {
                 classTerms[t][c] = Arrays.copyOf(classTerms[t][c], idx + 1);
@@ -184,6 +223,7 @@ final class ClockDelayParams {
     void setClassTerm(String name, Corner corner, Term term, float value) {
         int cls = addClass(name);
         classTerms[term.ordinal()][corner.ordinal()][cls] = value;
+        features = null;
     }
 
     /** @return A delay term of a node class at a corner ordinal. */
@@ -248,6 +288,265 @@ final class ClockDelayParams {
     }
 
     /**
+     * Gets the delay a node of a class adds by the way it is left: the tap terms between the PIP
+     * entering it and the PIP leaving it, with the terms of the tap direction and of the end the node is entered
+     * at ({@link Term#TAP_Y_DOWN}, {@link Term#ENTER_HIGH}, {@link Term#TAP_Y_DOWN_LEN}, {@link Term#ENTER_HIGH_LEN}).
+     * @param cls The class index.
+     * @param corner The corner ordinal.
+     * @param tapX Tiles |dx| between the PIP entering the node and the one leaving it.
+     * @param signedTapY Tiles dy between them: the tile Y coordinate of the leaving PIP's tile minus that of the
+     *                   entering PIP's tile (negative when the node is left below the tile it is entered at).
+     * @param enterHigh Whether the node is entered at the highest tile of its wires.
+     * @param length The node's LENGTH (dx+dy of the tile bounding box of its wires); used only by the length
+     *               scaled terms.
+     * @return The delay in ps, scaled.
+     */
+    float getLeaveDelay(int cls, int corner, int tapX, int signedTapY, boolean enterHigh, int length) {
+        int tapY = Math.abs(signedTapY);
+        float d = term(Term.TAP_X, corner, cls) * tapX + term(Term.TAP_Y, corner, cls) * tapY;
+        if (signedTapY < 0) {
+            d += (term(Term.TAP_Y_DOWN, corner, cls) + term(Term.TAP_Y_DOWN_LEN, corner, cls) * length) * tapY;
+        }
+        if (enterHigh) {
+            d += term(Term.ENTER_HIGH, corner, cls) + term(Term.ENTER_HIGH_LEN, corner, cls) * length;
+        }
+        return d * routeScale[corner];
+    }
+
+    /** Whether a class has a term of the tap direction or the entry end at any corner (see {@link Term#TAP_Y_DOWN}). */
+    boolean dependsOnDirection(int cls) {
+        return (getFeatures(cls) & HAS_DIRECTION) != 0;
+    }
+
+    /** Whether a class has a term of the end it is entered at at any corner ({@link Term#ENTER_HIGH} or
+     * {@link Term#ENTER_HIGH_LEN}). */
+    boolean dependsOnEntryEnd(int cls) {
+        return (getFeatures(cls) & HAS_ENTRY_END) != 0;
+    }
+
+    /** Whether a class has a length scaled leave term at any corner ({@link Term#TAP_Y_DOWN_LEN} or
+     * {@link Term#ENTER_HIGH_LEN}). */
+    boolean dependsOnLengthWhenLeft(int cls) {
+        return (getFeatures(cls) & HAS_LEAVE_LENGTH) != 0;
+    }
+
+    private boolean anyTerm(int cls, Term... terms) {
+        for (int c = 0; c < NUM_CORNERS; c++) {
+            for (Term t : terms) {
+                if (term(t, c, cls) != 0) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Gets what the delay of a class depends on: the features ({@link #HAS_SPAN}, {@link #HAS_TAP}, ...) of its terms
+     * and entering-edge lines at any corner, and of its name. The features of all classes are computed on the first
+     * call after a class, term or line was set, so that timing a route node tests a bit rather than its class's terms.
+     * @param cls The class index.
+     * @return The features, as a set of bits.
+     */
+    int getFeatures(int cls) {
+        int[] f = features;
+        if (f == null) {
+            f = new int[classNames.size()];
+            for (int k = 0; k < f.length; k++) {
+                boolean entryEnd = anyTerm(k, Term.ENTER_HIGH, Term.ENTER_HIGH_LEN);
+                f[k] = (anyTerm(k, Term.LENGTH, Term.CR_COL, Term.CR_ROW, Term.SLR) ? HAS_SPAN : 0)
+                        | (anyTerm(k, Term.TAP_X, Term.TAP_Y) ? HAS_TAP : 0)
+                        | (entryEnd || anyTerm(k, Term.TAP_Y_DOWN, Term.TAP_Y_DOWN_LEN) ? HAS_DIRECTION : 0)
+                        | (entryEnd ? HAS_ENTRY_END : 0)
+                        | (anyTerm(k, Term.TAP_Y_DOWN_LEN, Term.ENTER_HIGH_LEN) ? HAS_LEAVE_LENGTH : 0)
+                        | (anyTerm(k, Term.INTO_MUX) ? HAS_INTO_MUX : 0)
+                        | (hasInEdgeLine(k) ? HAS_IN_EDGE : 0)
+                        | (classNames.get(k).startsWith(MUX_CLASS_PREFIX) ? IS_MUX : 0);
+            }
+            features = f;
+        }
+        return f[cls];
+    }
+
+    /**
+     * Gets the delay a node of a class adds when the node it drives is a multiplexer ({@link Term#INTO_MUX}).
+     * @param cls The class index.
+     * @param corner The corner ordinal.
+     * @return The delay in ps, scaled (it may be negative).
+     */
+    float getIntoMuxDelay(int cls, int corner) {
+        return term(Term.INTO_MUX, corner, cls) * routeScale[corner];
+    }
+
+    /** Whether a class has an {@link Term#INTO_MUX} term at any corner. */
+    boolean dependsOnIntoMux(int cls) {
+        return (getFeatures(cls) & HAS_INTO_MUX) != 0;
+    }
+
+    /** Whether a class is a multiplexer class (its name starts with {@value #MUX_CLASS_PREFIX}). */
+    boolean isMuxClass(int cls) {
+        return (getFeatures(cls) & IS_MUX) != 0;
+    }
+
+    /** The direction of the edge into a node, see {@link #setInEdgeTerm}: the leaving PIP in the entering one's tile */
+    static final int IN_EDGE_LOC = 0;
+    /** The direction of the edge into a node: the leaving PIP above the entering one (a larger tile Y coordinate) */
+    static final int IN_EDGE_UP = 1;
+    /** The direction of the edge into a node: the leaving PIP below the entering one (a smaller tile Y coordinate) */
+    static final int IN_EDGE_DN = -1;
+
+    /** A line of an entering-edge term: the node's driver class and driven class patterns, the direction, ps by corner */
+    private static final class InEdgeLine {
+        final Pattern driver;
+        final int dir;
+        final Pattern driven;
+        final float[] value = new float[NUM_CORNERS];
+
+        InEdgeLine(Pattern driver, int dir, Pattern driven) {
+            this.driver = driver;
+            this.dir = dir;
+            this.driven = driven;
+        }
+    }
+
+    /** The lines of the entering-edge terms of each class, by class index and term key */
+    private final Map<Integer, Map<String, InEdgeLine>> inEdgeLines = new HashMap<>();
+    /**
+     * The sum of the matching lines of an entering-edge term by class, driver class, direction and driven class (see
+     * {@link #inEdgeKey}): ps by corner, before the route scale; cached
+     */
+    private final Map<Long, float[]> inEdgeSums = new ConcurrentHashMap<>();
+
+    /**
+     * Parses the direction of an entering-edge term key.
+     * @param dir loc, up or dn.
+     * @param key The key, for the message.
+     * @return {@link #IN_EDGE_LOC}, {@link #IN_EDGE_UP} or {@link #IN_EDGE_DN}.
+     */
+    private static int parseInEdgeDirection(String dir, String key) {
+        switch (dir) {
+            case "loc":
+                return IN_EDGE_LOC;
+            case "up":
+                return IN_EDGE_UP;
+            case "dn":
+                return IN_EDGE_DN;
+            default:
+                throw new IllegalArgumentException("Bad direction " + dir + " in the term " + key
+                        + ", expected loc, up or dn");
+        }
+    }
+
+    /**
+     * Sets a line of the entering-edge term of a node class at a corner (adding the class if need be). A node X of
+     * the class, driven in the route by a node S and leaving towards a node Y, adds the line's value, scaled with the
+     * route, when S's class name contains a match of the driver pattern, Y's class name one of the driven pattern, and
+     * the direction is that of the PIP entering X from the tile S is entered at (S's own tile for the route's source):
+     * {@code loc} in the same tile row, {@code up} above it (a larger tile Y coordinate), {@code dn} below it.
+     * @param name The class (e.g. a multiplexer class).
+     * @param corner The corner.
+     * @param key The term key, {@code inEdge:<driver pattern>:<loc|up|dn>:<driven pattern>} (the patterns are regular
+     *            expressions without ':').
+     * @param value The line's value in ps, before the route scale. It may be negative.
+     * @throws IllegalArgumentException If the key is not of that form.
+     */
+    void setInEdgeTerm(String name, Corner corner, String key, float value) {
+        String[] f = key.split(":", -1);
+        if (f.length != 4 || !key.startsWith(ClockData.IN_EDGE_PREFIX)) {
+            throw new IllegalArgumentException("Bad entering-edge term " + key + ", expected "
+                    + ClockData.IN_EDGE_PREFIX + "<driver pattern>:<loc|up|dn>:<driven pattern>");
+        }
+        int dir = parseInEdgeDirection(f[2], key);
+        int cls = addClass(name);
+        InEdgeLine line = inEdgeLines.computeIfAbsent(cls, (k) -> new LinkedHashMap<>())
+                .computeIfAbsent(key, (k) -> new InEdgeLine(Pattern.compile(f[1]), dir, Pattern.compile(f[3])));
+        line.value[corner.ordinal()] = value;
+        inEdgeSums.clear();
+        features = null;
+    }
+
+    /** Whether a class has an entering-edge term line with a value other than 0 at any corner. */
+    boolean dependsOnInEdge(int cls) {
+        return cls >= 0 && (getFeatures(cls) & HAS_IN_EDGE) != 0;
+    }
+
+    private boolean hasInEdgeLine(int cls) {
+        Map<String, InEdgeLine> lines = inEdgeLines.get(cls);
+        if (lines == null) {
+            return false;
+        }
+        for (InEdgeLine line : lines.values()) {
+            for (float v : line.value) {
+                if (v != 0) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    /** @return The number of entering-edge term lines of a class. */
+    int getInEdgeLineCount(int cls) {
+        Map<String, InEdgeLine> lines = inEdgeLines.get(cls);
+        return lines == null ? 0 : lines.size();
+    }
+
+    private static long inEdgeKey(int cls, int driverCls, int dir, int drivenCls) {
+        return (((long) cls * 65537L + (driverCls + 1)) * 3L + (dir + 1)) * 65537L + (drivenCls + 1);
+    }
+
+    /**
+     * Gets the entering-edge term of a node of a class at every corner: the sum of its lines matching the classes of
+     * the node driving it and of the node it drives and the direction of the edge into it (see
+     * {@link #setInEdgeTerm}). A driver or driven node without a class matches no line.
+     * @param cls The class index of the node.
+     * @param driverCls The class index of the node driving it in the route, negative if it has none.
+     * @param dir The direction: {@link #IN_EDGE_LOC}, {@link #IN_EDGE_UP} or {@link #IN_EDGE_DN}.
+     * @param drivenCls The class index of the node it drives (the end node of the PIP leaving it), negative if it has
+     *                  none.
+     * @return The sums in ps by corner ordinal, before the route scale (they may be negative), not to be modified;
+     *         null if the driver or the driven node has no class.
+     */
+    float[] getInEdgeSums(int cls, int driverCls, int dir, int drivenCls) {
+        if (driverCls < 0 || drivenCls < 0) {
+            return null;
+        }
+        Long key = inEdgeKey(cls, driverCls, dir, drivenCls);
+        float[] sum = inEdgeSums.get(key);
+        return sum != null ? sum : inEdgeSums.computeIfAbsent(key, (k) -> {
+            float[] s = new float[NUM_CORNERS];
+            Map<String, InEdgeLine> lines = inEdgeLines.get(cls);
+            if (lines == null) {
+                return s;
+            }
+            String driver = classNames.get(driverCls);
+            String driven = classNames.get(drivenCls);
+            for (InEdgeLine line : lines.values()) {
+                if (line.dir == dir && line.driver.matcher(driver).find() && line.driven.matcher(driven).find()) {
+                    for (int c = 0; c < NUM_CORNERS; c++) {
+                        s[c] += line.value[c];
+                    }
+                }
+            }
+            return s;
+        });
+    }
+
+    /**
+     * Gets the delay a node of a class adds by its entering-edge term at a corner (see {@link #getInEdgeSums}).
+     * @param cls The class index of the node.
+     * @param corner The corner ordinal.
+     * @param driverCls The class index of the node driving it in the route, negative if it has none.
+     * @param dir The direction: {@link #IN_EDGE_LOC}, {@link #IN_EDGE_UP} or {@link #IN_EDGE_DN}.
+     * @param drivenCls The class index of the node it drives, negative if it has none.
+     * @return The delay in ps, scaled (it may be negative).
+     */
+    float getInEdgeDelay(int cls, int corner, int driverCls, int dir, int drivenCls) {
+        float[] sum = getInEdgeSums(cls, driverCls, dir, drivenCls);
+        return sum == null ? 0f : sum[corner] * routeScale[corner];
+    }
+
+    /**
      * Adds a delay tap table: the nodes whose base wire name matches a regular expression add, for the
      * delay index of the PIP leaving them, the delay of that tap.
      * @param wireRegex The regular expression (found in the wire name), e.g. ^CLK_LEAF_SITES_\d+_CLK_IN$.
@@ -302,23 +601,12 @@ final class ClockDelayParams {
 
     /** Whether the delay of a class depends on the span of its nodes at any corner. */
     boolean dependsOnSpan(int cls) {
-        for (int c = 0; c < NUM_CORNERS; c++) {
-            if (term(Term.LENGTH, c, cls) != 0 || term(Term.CR_COL, c, cls) != 0 || term(Term.CR_ROW, c, cls) != 0
-                    || term(Term.SLR, c, cls) != 0) {
-                return true;
-            }
-        }
-        return false;
+        return (getFeatures(cls) & HAS_SPAN) != 0;
     }
 
     /** Whether a class has a tap term at any corner. */
     boolean dependsOnLeave(int cls) {
-        for (int c = 0; c < NUM_CORNERS; c++) {
-            if (term(Term.TAP_X, c, cls) != 0 || term(Term.TAP_Y, c, cls) != 0) {
-                return true;
-            }
-        }
-        return false;
+        return (getFeatures(cls) & HAS_TAP) != 0;
     }
 
     // ------------------------------------------------------------------------------------------

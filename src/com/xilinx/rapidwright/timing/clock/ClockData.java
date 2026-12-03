@@ -65,7 +65,10 @@ import com.xilinx.rapidwright.timing.family.TimingFamily;
  * and the rules (intent code and node name regular expressions) mapping clock route nodes to them, the
  * class of general interconnect nodes;</li>
  * <li>{@code clockCorners}: the per-class terms of each corner (base, length, clock region column and row,
- * SLR crossing and fanout terms, see {@code ClockDelayParams});</li>
+ * SLR crossing and fanout terms, the tap terms tapX and tapY, intoMux, and the terms of the tap direction and
+ * entry end tapYDown, enterHigh, tapYDownLen and enterHighLen, see {@link Term} and {@code ClockDelayParams}, and
+ * the lines of the entering-edge terms, keys {@code inEdge:<driver pattern>:<loc|up|dn>:<driven pattern>}, see
+ * {@link #IN_EDGE_PREFIX});</li>
  * <li>{@code speedScalesByCorner}, {@code gradeGroups}: the scale of the route delays at other speed grades,
  * and per-grade-group class terms and load pin deltas ({@code gradeRegex} selects the group);</li>
  * <li>{@code delayTaps}, {@code siteTaps}, {@code clockModifier}: the delays per tap value of the
@@ -219,13 +222,18 @@ public final class ClockData {
      * A term of the delay of a clock node class at a corner. A node of the class on a clock route has the delay
      * <pre>
      *   scale * (BASE + LENGTH*length + CR_COL*columns + CR_ROW*rows + SLR*crossings + FANOUT*(branches - 1)
-     *            + TAP_X*|dx| + TAP_Y*|dy|)
+     *            + TAP_X*|dx| + TAP_Y*|dy| + INTO_MUX*intoMux
+     *            + (TAP_Y_DOWN + TAP_Y_DOWN_LEN*length)*|dy|*down + (ENTER_HIGH + ENTER_HIGH_LEN*length)*high)
      * </pre>
      * with scale the route scale of the speed grade at the corner, length the dx+dy of the tile bounding box of the
      * node's wires, columns and rows the clock region columns and rows it crosses (the largest minus the smallest
      * clock region column, row, of its wires' tiles), crossings the SLR boundaries it
-     * crosses, branches the nodes and loads it drives in the route, and dx and dy the tiles between the PIP that
-     * enters the node and the PIP that leaves it towards the load. Each term is in ps per unit of its feature.
+     * crosses, branches the nodes and loads it drives in the route, dx and dy the tiles between the PIP that
+     * enters the node and the PIP that leaves it towards the load, intoMux 1 if the node that PIP enters is of a
+     * multiplexer class (name starting with {@code CLK_GCLK_MUX}), else 0, down 1 if the PIP leaving the node is in a
+     * tile below (a smaller tile Y coordinate than) the tile of the PIP entering it, else 0, and high 1 if the PIP
+     * entering the node is in the highest tile of the node's wires (the node spanning more than one tile in Y), else 0.
+     * Each term is in ps per unit of its feature.
      */
     public enum Term {
         /** The delay of every node of the class, in ps */
@@ -243,8 +251,38 @@ public final class ClockData {
         /** The delay per tile in X between the PIPs that enter and leave the node, in ps */
         TAP_X,
         /** The delay per tile in Y between the PIPs that enter and leave the node, in ps */
-        TAP_Y
+        TAP_Y,
+        /**
+         * The delay added when the node that the PIP leaving the node enters is a multiplexer (its class name starts
+         * with {@code CLK_GCLK_MUX}), in ps. It may be negative: it is the difference to the node's other edges, and
+         * the node's other terms carry its delay.
+         */
+        INTO_MUX,
+        /**
+         * The delay per tile in Y between the PIPs that enter and leave the node when the leaving PIP is below the
+         * entering one, in ps, added to {@link #TAP_Y}. It may be negative.
+         */
+        TAP_Y_DOWN,
+        /**
+         * The delay added when the PIP entering the node is in the highest tile of the node's wires, in ps. It may be
+         * negative.
+         */
+        ENTER_HIGH,
+        /** {@link #TAP_Y_DOWN} per tile of the node's length, in ps. It may be negative. */
+        TAP_Y_DOWN_LEN,
+        /** {@link #ENTER_HIGH} per tile of the node's length, in ps. It may be negative. */
+        ENTER_HIGH_LEN
     }
+
+    /**
+     * The prefix of the keys of the entering-edge terms in {@code clockCorners}, beside the keys of the {@link Term}s:
+     * {@code inEdge:<driver pattern>:<loc|up|dn>:<driven pattern>}, by class, in ps before the route scale (it may be
+     * negative). A node of the class pays it when the class name of the node driving it in the route contains a match
+     * of the driver pattern, the class name of the node the PIP leaving it enters one of the driven pattern, and the
+     * PIP entering it is in the tile row of the tile its driver is entered at ({@code loc}), above it ({@code up}) or
+     * below it ({@code dn}); see {@code ClockDelayParams}. The patterns are regular expressions without ':'.
+     */
+    static final String IN_EDGE_PREFIX = "inEdge:";
 
     /**
      * Changes to existing terms of clock data, for {@link ClockData#withOverrides(Overrides)}: the delay terms of
@@ -564,12 +602,21 @@ public final class ClockData {
             }
         }
         String[][] terms = {{"base", "BASE"}, {"length", "LENGTH"}, {"crCol", "CR_COL"}, {"crRow", "CR_ROW"},
-            {"slr", "SLR"}, {"fanout", "FANOUT"}, {"tapX", "TAP_X"}, {"tapY", "TAP_Y"}};
+            {"slr", "SLR"}, {"fanout", "FANOUT"}, {"tapX", "TAP_X"}, {"tapY", "TAP_Y"}, {"intoMux", "INTO_MUX"},
+            {"tapYDown", "TAP_Y_DOWN"}, {"enterHigh", "ENTER_HIGH"}, {"tapYDownLen", "TAP_Y_DOWN_LEN"},
+            {"enterHighLen", "ENTER_HIGH_LEN"}};
         for (Corner c : Corner.values()) {
             Map<String, Object> cc = map(corners.get(c.name()));
             for (String[] t : terms) {
                 for (Map.Entry<String, Object> e : map(cc.get(t[0])).entrySet()) {
                     p.setClassTerm(e.getKey(), c, Term.valueOf(t[1]), num(e.getValue(), 0));
+                }
+            }
+            // The lines of the entering-edge terms, keyed by their patterns and direction
+            for (Map.Entry<String, Object> t : cc.entrySet()) {
+                if (!t.getKey().startsWith(IN_EDGE_PREFIX)) continue;
+                for (Map.Entry<String, Object> e : map(t.getValue()).entrySet()) {
+                    p.setInEdgeTerm(e.getKey(), c, t.getKey(), num(e.getValue(), 0));
                 }
             }
             p.setRouteScale(c, gradeScale(scales, speedGrade, c));
@@ -834,7 +881,10 @@ public final class ClockData {
                 cls = dataTarget;
                 dataRule = true;
             }
-            out.add(new ClockNodeClassifier.Rule(str(m.get("intent"), ".*"), str(m.get("wire"), ""), cls));
+            // An optional tile type regular expression ("tile"): the rule holds in tiles of matching types only;
+            // an optional device name regular expression ("device"): the rule holds on devices of matching names only
+            out.add(new ClockNodeClassifier.Rule(str(m.get("intent"), ".*"), str(m.get("wire"), ""),
+                    str(m.get("tile"), null), str(m.get("device"), null), cls));
         }
         List<Object> intents = list(o.get("dataIntents"));
         if (!dataRule && !intents.isEmpty()) {

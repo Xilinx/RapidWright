@@ -47,7 +47,10 @@ import com.xilinx.rapidwright.device.Tile;
  * node has the delay of its class (by its span and its number of branches in the route), the programmable delay
  * of its site if it is a site output pin with one, and the delay that the node driving it adds by the way it is
  * left towards it (its tap terms, from the tile it is entered at to the tile of the PIP leaving it, in tile
- * coordinates, and the delay tap of that PIP). The load site pin's node adds its tap terms to the load's site.
+ * coordinates, with the direction of that tap and whether the node is entered at the highest tile of its wires, and
+ * the delay tap of that PIP, and for a class with an entering-edge term the classes of the node driving it and of the
+ * node it drives with the direction of the edge into it). The load site pin's node adds its tap terms to the load's
+ * site.
  * {@link ClockModel} times the clock nets' routes this way, and the timing analysis the routes of the clock
  * nets that carry data (those of clock buffers used as data).
  */
@@ -136,8 +139,18 @@ public final class ClockRoute {
             float[] leave = new float[out.length];
             Tile in = enterTile(from);
             Tile to = pip.getTile();
-            model.getLeaveDelays(from, Math.abs(to.getTileXCoordinate() - in.getTileXCoordinate()),
-                    Math.abs(to.getTileYCoordinate() - in.getTileYCoordinate()), pip, leave);
+            // The class of the left node, looked up once: most classes have neither of the terms below
+            int cls = model.getClassIndex(from);
+            ClockDelayParams params = model.getParams();
+            // For a term of the entry end: whether the left node is entered at the highest tile of its wires
+            boolean high = cls >= 0 && params.dependsOnEntryEnd(cls) && model.isEnteredAtHighEnd(from, in);
+            // For an entering-edge term: the node driving the left node, and the direction of the PIP entering the
+            // left node from the tile that driver is entered at
+            Node driver = cls >= 0 && params.dependsOnInEdge(cls) ? up.get(from) : null;
+            int driverDy = driver == null ? 0
+                    : in.getTileYCoordinate() - enterTile(driver).getTileYCoordinate();
+            model.getLeaveDelays(cls, from, Math.abs(to.getTileXCoordinate() - in.getTileXCoordinate()),
+                    to.getTileYCoordinate() - in.getTileYCoordinate(), high, pip, node, driver, driverDy, leave);
             for (int c = 0; c < out.length; c++) {
                 out[c] += leave[c];
             }
