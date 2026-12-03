@@ -23,6 +23,7 @@
 
 package com.xilinx.rapidwright.design;
 
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
@@ -38,6 +39,7 @@ import java.util.stream.Collectors;
 
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -186,6 +188,127 @@ public class TestDesignTools {
         }};
 
         testCopyImplementationHelper(keepStaticRouting, numPIPs);
+    }
+
+    @Test
+    public void testCopyImplementationEvictsStaticSource(@TempDir Path tempDir) {
+        final String part = "xcvu3p";
+        final String contestedSiteName = "SLICE_X0Y0";
+        final String unrelatedSiteName = "SLICE_X2Y0";
+
+        // Build source design with a hierarchical instance "sub" placing two cells on contestedSiteName
+        Design src = new Design("top", part);
+        EDIFCell srcTop = src.getTopEDIFCell();
+        EDIFCell srcSubCell = new EDIFCell(src.getNetlist().getWorkLibrary(), "sub_mod");
+        EDIFPort srcSubIn = srcSubCell.createPort("I", EDIFDirection.INPUT, 1);
+        EDIFPort srcSubOut = srcSubCell.createPort("O", EDIFDirection.OUTPUT, 1);
+        EDIFCellInst srcSubInst = srcTop.createChildCellInst("sub", srcSubCell);
+        srcTop.createPort("I", EDIFDirection.INPUT, 1);
+        srcTop.createPort("O", EDIFDirection.OUTPUT, 1);
+        EDIFNet srcTopIn = srcTop.createNet("I");
+        srcTopIn.createPortInst(srcTop.getPort("I"));
+        srcTopIn.createPortInst(srcSubIn, srcSubInst);
+        EDIFNet srcTopOut = srcTop.createNet("O");
+        srcTopOut.createPortInst(srcTop.getPort("O"));
+        srcTopOut.createPortInst(srcSubOut, srcSubInst);
+
+        EDIFCell lut1 = Design.getUnisimCell(Unisim.LUT1);
+        src.getNetlist().getHDIPrimitivesLibrary().addCell(lut1);
+        EDIFCellInst lut0Inst = srcSubCell.createChildCellInst("lut0", lut1);
+        EDIFCellInst lut1Inst = srcSubCell.createChildCellInst("lut1", lut1);
+        EDIFNet subInNet = srcSubCell.createNet("I");
+        subInNet.createPortInst(srcSubIn);
+        subInNet.createPortInst("I0", lut0Inst);
+        EDIFNet subMidNet = srcSubCell.createNet("mid");
+        subMidNet.createPortInst("O", lut0Inst);
+        subMidNet.createPortInst("I0", lut1Inst);
+        EDIFNet subOutNet = srcSubCell.createNet("O");
+        subOutNet.createPortInst("O", lut1Inst);
+        subOutNet.createPortInst(srcSubOut);
+
+        Site srcSite = src.getDevice().getSite(contestedSiteName);
+        src.placeCell(src.createCell("sub/lut0", lut0Inst), srcSite, srcSite.getBEL("A6LUT"));
+        src.placeCell(src.createCell("sub/lut1", lut1Inst), srcSite, srcSite.getBEL("B6LUT"));
+        src.routeSites();
+
+        // Build destination design with a matching hierarchical instance "sub" and a DCP-loaded
+        // STATIC_SOURCE SiteInst occupying contestedSiteName (plus an unrelated STATIC_SOURCE).
+        Design dstInit = new Design("top", part);
+        EDIFCell dstTop = dstInit.getTopEDIFCell();
+        EDIFCell dstSubCell = new EDIFCell(dstInit.getNetlist().getWorkLibrary(), "sub_mod_old");
+        EDIFPort dstSubIn = dstSubCell.createPort("I", EDIFDirection.INPUT, 1);
+        EDIFPort dstSubOut = dstSubCell.createPort("O", EDIFDirection.OUTPUT, 1);
+        EDIFCellInst dstSubInst = dstTop.createChildCellInst("sub", dstSubCell);
+        dstTop.createPort("I", EDIFDirection.INPUT, 1);
+        dstTop.createPort("O", EDIFDirection.OUTPUT, 1);
+        EDIFNet dstTopIn = dstTop.createNet("I");
+        dstTopIn.createPortInst(dstTop.getPort("I"));
+        dstTopIn.createPortInst(dstSubIn, dstSubInst);
+        EDIFNet dstTopOut = dstTop.createNet("O");
+        dstTopOut.createPortInst(dstTop.getPort("O"));
+        dstTopOut.createPortInst(dstSubOut, dstSubInst);
+        // Attach routed GND output pins on empty sites so DCP round-trip creates real STATIC_SOURCE SiteInsts.
+        // Use H_O on contestedSiteName so it does not collide with A_O/B_O from lut0/lut1, matching the
+        // silent unplaced-cells failure mode when STATIC_SOURCE is not evicted.
+        Site contestedSite = dstInit.getDevice().getSite(contestedSiteName);
+        Site unrelatedSite = dstInit.getDevice().getSite(unrelatedSiteName);
+        SiteInst tmpContested = new SiteInst(SiteInst.STATIC_SOURCE + "_" + contestedSiteName,
+                contestedSite.getSiteTypeEnum());
+        tmpContested.place(contestedSite);
+        SitePinInst tmpContestedPin = dstInit.getGndNet().createPin("H_O", tmpContested);
+        dstInit.getGndNet().addPIP(tmpContestedPin.getConnectedNode().getAllDownhillPIPs().get(0));
+        SiteInst tmpUnrelated = new SiteInst(SiteInst.STATIC_SOURCE + "_" + unrelatedSiteName,
+                unrelatedSite.getSiteTypeEnum());
+        tmpUnrelated.place(unrelatedSite);
+        SitePinInst tmpUnrelatedPin = dstInit.getGndNet().createPin("A_O", tmpUnrelated);
+        dstInit.getGndNet().addPIP(tmpUnrelatedPin.getConnectedNode().getAllDownhillPIPs().get(0));
+
+        Path dstInDcp = tempDir.resolve("dst_in.dcp");
+        dstInit.writeCheckpoint(dstInDcp);
+        Design dst = Design.readCheckpoint(dstInDcp, CodePerfTracker.SILENT);
+
+        SiteInst evicted = dst.getSiteInstFromSiteName(contestedSiteName);
+        Assertions.assertNotNull(evicted);
+        Assertions.assertTrue(evicted.getName().startsWith(SiteInst.STATIC_SOURCE));
+        Assertions.assertFalse(dst.getSiteInsts().contains(evicted));
+        SitePinInst evictedPin = evicted.getSitePinInst("H_O");
+        Assertions.assertNotNull(evictedPin);
+
+        SiteInst unrelated = dst.getSiteInstFromSiteName(unrelatedSiteName);
+        Assertions.assertNotNull(unrelated);
+        Assertions.assertTrue(unrelated.getName().startsWith(SiteInst.STATIC_SOURCE));
+
+        DesignTools.copyImplementation(src, dst, "sub");
+
+        // Evicted STATIC_SOURCE must be removed and replaced by a real SiteInst in dst.getSiteInsts()
+        SiteInst replaced = dst.getSiteInstFromSiteName(contestedSiteName);
+        Assertions.assertNotNull(replaced);
+        Assertions.assertNotSame(evicted, replaced);
+        Assertions.assertEquals(contestedSiteName, replaced.getName());
+        Assertions.assertTrue(dst.getSiteInsts().contains(replaced));
+        Assertions.assertNull(evicted.getDesign());
+        Assertions.assertNull(evictedPin.getNet());
+        Assertions.assertFalse(dst.getGndNet().getPins().contains(evictedPin));
+
+        // Unrelated STATIC_SOURCE must remain intact
+        Assertions.assertSame(unrelated, dst.getSiteInstFromSiteName(unrelatedSiteName));
+        Assertions.assertTrue(dst.getGndNet().getPins().contains(unrelated.getSitePinInst("A_O")));
+
+        // Both copied cells must be placed and survive checkpoint round-trip
+        Assertions.assertSame(replaced, dst.getCell("sub/lut0").getSiteInst());
+        Assertions.assertSame(replaced, dst.getCell("sub/lut1").getSiteInst());
+
+        Path dstOutDcp = tempDir.resolve("dst_out.dcp");
+        dst.writeCheckpoint(dstOutDcp);
+        Design reloaded = Design.readCheckpoint(dstOutDcp, CodePerfTracker.SILENT);
+        Cell reloadedLut0 = reloaded.getCell("sub/lut0");
+        Cell reloadedLut1 = reloaded.getCell("sub/lut1");
+        Assertions.assertNotNull(reloadedLut0);
+        Assertions.assertNotNull(reloadedLut1);
+        Assertions.assertTrue(reloadedLut0.isPlaced());
+        Assertions.assertTrue(reloadedLut1.isPlaced());
+        Assertions.assertEquals(contestedSiteName, reloadedLut0.getSiteName());
+        Assertions.assertEquals(contestedSiteName, reloadedLut1.getSiteName());
     }
 
     @ParameterizedTest

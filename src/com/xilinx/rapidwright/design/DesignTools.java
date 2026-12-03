@@ -3716,6 +3716,7 @@ public class DesignTools {
 
         // Identify cells to copy placement
         Set<SiteInst> siteInstsOfCells = new HashSet<>();
+        Map<Net, Set<SitePinInst>> deferredRemovals = new HashMap<>();
         for (Cell cell : src.getCells()) {
             String cellName = cell.getName();
 
@@ -3724,6 +3725,20 @@ public class DesignTools {
                 SiteInst dstSiteInst = dest.getSiteInstFromSite(cell.getSite());
                 SiteInst srcSiteInst = cell.getSiteInst();
                 siteInstsOfCells.add(srcSiteInst);
+                if (dstSiteInst != null && dstSiteInst.getName().startsWith(SiteInst.STATIC_SOURCE)
+                        && dstSiteInst.getCells().isEmpty()) {
+                    // Evict placeholder STATIC_SOURCE SiteInsts so copied cells are placed on a
+                    // real SiteInst tracked by dest.getSiteInsts(), and defer removing their static
+                    // output pins so affected static net branches are cleaned up in one batch.
+                    for (SitePinInst spi : dstSiteInst.getSitePinInsts()) {
+                        assert (spi.isOutPin());
+                        assert (spi.getNet() == null || spi.getNet().isStaticNet());
+                    }
+                    boolean keepSitePinRouting = false;
+                    if (dest.removeSiteInst(dstSiteInst, keepSitePinRouting, deferredRemovals)) {
+                        dstSiteInst = null;
+                    }
+                }
                 if (dstSiteInst == null) {
                     dstSiteInst = dest.createSiteInst(srcSiteInst.getName(),
                                     srcSiteInst.getSiteTypeEnum(), srcSiteInst.getSite());
@@ -3737,6 +3752,11 @@ public class DesignTools {
                 // Preserve site routing from cell pins to site pins
                 copySiteRouting(copy, cell, srcToDestInstNames, prefixes);
             }
+        }
+
+        if (!deferredRemovals.isEmpty()) {
+            boolean preserveOtherRoutes = true;
+            DesignTools.batchRemoveSitePins(deferredRemovals, preserveOtherRoutes);
         }
 
         List<Net> staticNets = new ArrayList<Net>();
