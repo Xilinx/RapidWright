@@ -282,7 +282,7 @@ public final class TimingData {
      * are the reference speed grade of the delays ({@code speedRef}), the node classes ({@code nodeClasses}),
      * the classes of the tile types between INT columns and rows with their tile type patterns
      * ({@code colClassNames}, {@code colClassRegexes}, {@code rowClassNames}, {@code rowClassRegexes}), the keys
-     * of the pin and track deltas, the corners ({@code corner.<n>}) with their terms per node class, their
+     * of the pin and track deltas, optionally the direct pin pairs ({@code directPinPairs}), the corners ({@code corner.<n>}) with their terms per node class, their
      * transitions, speed grade and device factors and deltas ({@code <corner>.base} etc., see
      * {@link InterconnectParams.Builder}; optionally per-class speed grade factors,
      * {@code <corner>.classSpeedGrades} and {@code <corner>.classSpeedScales}), and the lookahead and pre-route
@@ -328,6 +328,9 @@ public final class TimingData {
         if (s.has(c + "sinkPinDeltas")) {
             b.setPinDeltas(s.getStrings("sinkPinKeys"), s.getShorts(c + "sinkPinDeltas"),
                     s.getStrings("sourcePinKeys"), s.getShorts(c + "sourcePinDeltas"));
+        }
+        if (s.has("directPinPairs")) {
+            b.setDirectPinPairs(s.getStrings("directPinPairs"));
         }
         if (s.has(c + "trackDeltas")) {
             if (s.has("trackClass")) {

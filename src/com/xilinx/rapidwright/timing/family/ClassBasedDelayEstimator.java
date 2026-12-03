@@ -24,18 +24,24 @@
 package com.xilinx.rapidwright.timing.family;
 
 import java.util.ArrayDeque;
+import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.EnumSet;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Map;
 import java.util.Queue;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 
 import com.xilinx.rapidwright.design.SitePinInst;
 import com.xilinx.rapidwright.device.Device;
 import com.xilinx.rapidwright.device.Node;
+import com.xilinx.rapidwright.device.PIP;
 import com.xilinx.rapidwright.device.Site;
 import com.xilinx.rapidwright.device.SitePin;
+import com.xilinx.rapidwright.device.SiteTypeEnum;
 import com.xilinx.rapidwright.device.Tile;
 import com.xilinx.rapidwright.device.TileTypeEnum;
 import com.xilinx.rapidwright.device.Wire;
@@ -96,6 +102,8 @@ public class ClassBasedDelayEstimator implements DelayEstimator {
     private final float[][] trackDeltas;
     /** The crossing classes whose crossings add the track deltas; empty without track deltas */
     private final int[] trackClasses;
+    /** By source pin node, the nodes it reaches through pin stub nodes (see {@link #getStubReach(Node)}) */
+    private final Map<Node, Set<Node>> stubReach = new ConcurrentHashMap<>();
 
     /**
      * Creates a delay estimator.
@@ -512,7 +520,11 @@ public class ClassBasedDelayEstimator implements DelayEstimator {
 
     /**
      * Gets the pin deltas of the parameters (see {@link InterconnectParams#getSinkPinDelta}) of a
-     * connection's source and sink site pins, scaled like the node delays.
+     * connection's source and sink site pins, scaled like the node delays. A connection between the pins of a
+     * direct pin pair of site types (see {@link InterconnectParams#getDirectPinPairs()}) whose sink pin the source
+     * pin reaches through nodes of the pin stubs only (see {@link #isPinStubNode(Node)}), without entering the
+     * interconnect, takes neither pin's delta: the deltas are the delays of the paths between the pins and the
+     * interconnect, which such a connection does not take.
      */
     @Override
     public short getPinDelay(SitePinInst source, SitePinInst sink) {
@@ -527,6 +539,9 @@ public class ClassBasedDelayEstimator implements DelayEstimator {
         if (sink != null) {
             Site site = sink.getSite();
             delta += params.getSinkPinDelta(site.getSiteTypeEnum(), getPrimaryPinName(sink));
+            if (delta != 0 && source != null && isDirectPinConnection(source, site, sink.getConnectedNode())) {
+                return 0;
+            }
         }
         return (short) Math.round(delta * scale);
     }
@@ -541,7 +556,72 @@ public class ClassBasedDelayEstimator implements DelayEstimator {
             delta += params.getSourcePinDelta(source.getSite().getSiteTypeEnum(), getPrimaryPinName(source));
         }
         delta += params.getSinkPinDelta(sinkSite.getSiteTypeEnum(), sinkPinName);
+        if (delta != 0 && source != null && params.hasDirectPinPairs()
+                && isDirectPinConnection(source, sinkSite, sinkSite.getConnectedNode(sinkPinName))) {
+            return 0;
+        }
         return (short) Math.round(delta * scale);
+    }
+
+    /**
+     * Checks if a connection is direct: its site pins are of a direct pin pair of site types (see
+     * {@link InterconnectParams#getDirectPinPairs()}) and the source pin's node reaches the sink pin's node downhill
+     * through pin stub nodes only (see {@link #isPinStubNode(Node)}), at most {@link #MAX_STUB_DEPTH} nodes deep.
+     * @param source The source site pin.
+     * @param sinkSite The site of the sink pin.
+     * @param sinkNode The node of the sink pin, or null if it has none.
+     * @return True if so.
+     */
+    private boolean isDirectPinConnection(SitePinInst source, Site sinkSite, Node sinkNode) {
+        if (sinkNode == null || !params.hasDirectPinPairs()) {
+            return false;
+        }
+        Set<SiteTypeEnum> sinkTypes = params.getDirectPinPairs().get(source.getSite().getSiteTypeEnum());
+        if (sinkTypes == null || !sinkTypes.contains(sinkSite.getSiteTypeEnum())) {
+            return false;
+        }
+        Node sourceNode = source.getConnectedNode();
+        if (sourceNode == null || !isPinStubNode(sourceNode) || !isPinStubNode(sinkNode)) {
+            return false;
+        }
+        return stubReach.computeIfAbsent(sourceNode, this::getStubReach).contains(sinkNode);
+    }
+
+    /** The most nodes of a path from a source pin's node that {@link #getStubReach(Node)} follows */
+    private static final int MAX_STUB_DEPTH = 24;
+
+    /**
+     * Gets the nodes that a source pin's node reaches downhill (route-thru PIPs included) through pin stub nodes
+     * only, at most {@link #MAX_STUB_DEPTH} nodes deep, itself included.
+     */
+    private Set<Node> getStubReach(Node start) {
+        Set<Node> reached = new HashSet<>();
+        reached.add(start);
+        List<Node> level = Collections.singletonList(start);
+        for (int depth = 1; depth < MAX_STUB_DEPTH && !level.isEmpty(); depth++) {
+            List<Node> next = new ArrayList<>();
+            for (Node node : level) {
+                for (PIP pip : node.getAllDownhillPIPs()) {
+                    Node end = pip.getEndNode();
+                    if (end != null && isPinStubNode(end) && reached.add(end)) {
+                        next.add(end);
+                    }
+                }
+            }
+            level = next;
+        }
+        return reached;
+    }
+
+    /**
+     * Checks if a node belongs to the hard-block nodes between a site pin and the interconnect, whose delay the pin
+     * deltas carry (see {@link InterconnectParams#getDirectPinPairs()}). A family whose data has direct pin pairs
+     * defines these nodes; by default no node is one, and no connection is direct.
+     * @param node The node.
+     * @return True if so.
+     */
+    protected boolean isPinStubNode(Node node) {
+        return false;
     }
 
     /**

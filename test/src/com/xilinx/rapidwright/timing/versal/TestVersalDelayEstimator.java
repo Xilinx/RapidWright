@@ -25,7 +25,9 @@ package com.xilinx.rapidwright.timing.versal;
 
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
@@ -41,6 +43,9 @@ import com.xilinx.rapidwright.design.SitePinInst;
 import com.xilinx.rapidwright.device.Device;
 import com.xilinx.rapidwright.device.IntentCode;
 import com.xilinx.rapidwright.device.Node;
+import com.xilinx.rapidwright.device.PIP;
+import com.xilinx.rapidwright.device.Site;
+import com.xilinx.rapidwright.device.SitePin;
 import com.xilinx.rapidwright.device.SiteTypeEnum;
 import com.xilinx.rapidwright.device.Tile;
 import com.xilinx.rapidwright.device.TileTypeEnum;
@@ -399,6 +404,73 @@ public class TestVersalDelayEstimator {
             Assertions.assertEquals(expected[i], estimator.getPinDelay(source, sink), corners[i].toString());
             Assertions.assertEquals(expected[i], estimator.getPinDelay(source, sink.getSite(), sink.getName()),
                     corners[i].toString());
+        }
+    }
+
+    /**
+     * The first input pin of a site of a type that a node reaches downhill (route-thru PIPs included) within a few
+     * nodes, without entering an INT tile; null if none.
+     */
+    private static SitePin findInputPinDownhill(Node start, SiteTypeEnum type) {
+        Set<Node> seen = new HashSet<>();
+        List<Node> level = new ArrayList<>();
+        level.add(start);
+        seen.add(start);
+        for (int depth = 0; depth < 8 && !level.isEmpty(); depth++) {
+            List<Node> next = new ArrayList<>();
+            for (Node node : level) {
+                for (PIP pip : node.getAllDownhillPIPs()) {
+                    Node end = pip.getEndNode();
+                    if (end == null || end.getTile().getTileTypeEnum() == TileTypeEnum.INT || !seen.add(end)) {
+                        continue;
+                    }
+                    SitePin sp = end.getSitePin();
+                    if (sp != null && sp.isInput() && sp.getSite().getSiteTypeEnum() == type) {
+                        return sp;
+                    }
+                    next.add(end);
+                }
+            }
+            level = next;
+        }
+        return null;
+    }
+
+    /**
+     * A pin delta is the delay between a hard-block site pin and the interconnect. An XPHY output drives an input of
+     * the I/O logic site next to it through the I/O tile's own wires (the path of the XPHY pin to the interconnect
+     * passes through that site): that connection, of a direct pin pair of site types in the data, takes no pin delta
+     * at any corner. The same XPHY pin keeps its delta into a slice, and into the same pin of an I/O logic site of
+     * another bank, which it reaches only through the interconnect.
+     */
+    @Test
+    public void testDirectPinConnectionsTakeNoPinDelays() {
+        Design design = new Design("direct_pins", "xcv80");
+        Device device = design.getDevice();
+        SiteInst xphy = design.createSiteInst(device.getAllSitesOfType(SiteTypeEnum.XPHY)[0].getName());
+        Net net = design.createNet("n");
+        SitePinInst source = net.createPin("CNTVALUEOUT_0_", xphy);
+        SitePin direct = findInputPinDownhill(source.getConnectedNode(), SiteTypeEnum.XPIOLOGIC);
+        Assertions.assertNotNull(direct);
+        SitePinInst sink = net.createPin(direct.getPinName(), design.createSiteInst(direct.getSite().getName()));
+        Site[] logic = device.getAllSitesOfType(SiteTypeEnum.XPIOLOGIC);
+        Site far = logic[logic.length - 1];
+        Assertions.assertNotEquals(direct.getSite(), far);
+        SitePinInst farSink = net.createPin(direct.getPinName(), design.createSiteInst(far.getName()));
+        SitePinInst slice = net.createPin("A1", design.createSiteInst("SLICE_X110Y900"));
+        for (Corner corner : new Corner[]{Corner.SLOW_MAX, Corner.SLOW_MIN, Corner.FAST_MAX, Corner.FAST_MIN}) {
+            InterconnectParams params = VersalTimingFamily.getInterconnectParams(VersalTimingFamily.Generation.GEN1, corner);
+            Assertions.assertTrue(params.getDirectPinPairs().get(SiteTypeEnum.XPHY).contains(SiteTypeEnum.XPIOLOGIC));
+            VersalDelayEstimator estimator = new VersalDelayEstimator(device, params, null);
+            short own = estimator.getPinDelay(source, null);
+            Assertions.assertTrue(own > 300, corner + " " + own);
+            Assertions.assertEquals(0, estimator.getPinDelay(source, sink), corner.toString());
+            Assertions.assertEquals(0, estimator.getPinDelay(source, sink.getSite(), sink.getName()), corner.toString());
+            Assertions.assertEquals(own, estimator.getPinDelay(source, slice), corner.toString());
+            Assertions.assertEquals(own, estimator.getPinDelay(source, slice.getSite(), slice.getName()), corner.toString());
+            Assertions.assertEquals((float) (own + estimator.getPinDelay(null, farSink)),
+                    (float) estimator.getPinDelay(source, farSink), 1f, corner.toString());
+            Assertions.assertTrue(estimator.getPinDelay(source, farSink) >= own - 1, corner.toString());
         }
     }
 

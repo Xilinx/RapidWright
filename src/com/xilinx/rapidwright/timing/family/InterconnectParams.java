@@ -27,6 +27,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.EnumMap;
+import java.util.EnumSet;
 import java.util.HashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -54,6 +55,8 @@ import com.xilinx.rapidwright.device.SiteTypeEnum;
  * each column or row class that the node spans, e.g. a wire across an I/O column that branches.</li>
  * <li>pin deltas (optional): the delay a connection adds for its source and sink site pins, see
  * {@link #getSinkPinDelta(SiteTypeEnum, String)};</li>
+ * <li>direct pin pairs (optional): the pairs of site types between whose pins a connection that does not enter the
+ * interconnect takes no pin deltas, see {@link #getDirectPinPairs()};</li>
  * <li>track deltas (optional): the delay a node that crosses a gap of some column or row classes adds for the
  * track it takes through the gap, keyed by the wires it has in the tiles there, see {@link #getTrackDeltas()}.</li>
  * </ul>
@@ -98,6 +101,8 @@ public final class InterconnectParams {
     /** Pin deltas in ps, by site type, then pin or bus name; empty if the data has none */
     private final Map<SiteTypeEnum, Map<String, Float>> sinkPinDeltas;
     private final Map<SiteTypeEnum, Map<String, Float>> sourcePinDeltas;
+    /** Direct pin pairs: by source site type, the sink site types; empty if the data has none */
+    private final Map<SiteTypeEnum, Set<SiteTypeEnum>> directPinPairs;
     /**
      * The crossing classes whose crossings the track deltas apply to (indexes of the column classes, then of the
      * row classes after them); empty if the data has none
@@ -165,6 +170,7 @@ public final class InterconnectParams {
         deviceScales = toMap(b.devices, b.deviceScales);
         sinkPinDeltas = toPinMap(b.sinkPinKeys, b.sinkPinDeltas);
         sourcePinDeltas = toPinMap(b.sourcePinKeys, b.sourcePinDeltas);
+        directPinPairs = toPairMap(b.directPinPairs);
         trackDeltas = toTrackMap(b.trackKeys, b.trackDeltas);
         trackClasses = new int[b.trackClasses.length];
         for (int i = 0; i < trackClasses.length; i++) {
@@ -220,6 +226,23 @@ public final class InterconnectParams {
         // Read-only from here on (see getSinkPinDeltas())
         for (Map.Entry<SiteTypeEnum, Map<String, Float>> e : map.entrySet()) {
             e.setValue(Collections.unmodifiableMap(e.getValue()));
+        }
+        return Collections.unmodifiableMap(map);
+    }
+
+    private static Map<SiteTypeEnum, Set<SiteTypeEnum>> toPairMap(String[] pairs) {
+        Map<SiteTypeEnum, Set<SiteTypeEnum>> map = new EnumMap<>(SiteTypeEnum.class);
+        for (String pair : pairs) {
+            int sep = pair.indexOf('>');
+            if (sep < 0) {
+                throw new IllegalArgumentException("Direct pin pair " + pair + " is not <source site type>><sink site type>");
+            }
+            map.computeIfAbsent(SiteTypeEnum.valueOf(pair.substring(0, sep)), k -> EnumSet.noneOf(SiteTypeEnum.class))
+                    .add(SiteTypeEnum.valueOf(pair.substring(sep + 1)));
+        }
+        // Read-only from here on (see getDirectPinPairs())
+        for (Map.Entry<SiteTypeEnum, Set<SiteTypeEnum>> e : map.entrySet()) {
+            e.setValue(Collections.unmodifiableSet(e.getValue()));
         }
         return Collections.unmodifiableMap(map);
     }
@@ -634,6 +657,29 @@ public final class InterconnectParams {
     }
 
     /**
+     * @return True if the data has direct pin pairs, see {@link #getDirectPinPairs()}.
+     */
+    public boolean hasDirectPinPairs() {
+        return !directPinPairs.isEmpty();
+    }
+
+    /**
+     * Gets the direct pin pairs: pairs of site types (source, sink) between whose pins a connection that reaches its
+     * sink pin without entering the interconnect takes no pin deltas. A pin delta is the delay of the nodes between
+     * a hard-block site pin and the interconnect; where a hard-block pin drives a pin of another hard-block site
+     * through such nodes only (e.g. an XPHY output into the I/O logic site next to it, whose route to the
+     * interconnect passes through that site), the connection does not take that path, and neither pin's delta
+     * applies (see {@link ClassBasedDelayEstimator#getPinDelay}). Pairs of site types not listed keep their pin
+     * deltas, e.g. where the other pin lies at the interconnect end of the path, as a boundary logic interface
+     * site's does.
+     * @return By source site type (a site's primary type), the sink site types; an unmodifiable map of unmodifiable
+     * sets, empty if the data has none. Safe to read from several threads.
+     */
+    public Map<SiteTypeEnum, Set<SiteTypeEnum>> getDirectPinPairs() {
+        return directPinPairs;
+    }
+
+    /**
      * Creates a builder that holds every term of these parameters, e.g. to derive parameters that differ in a
      * few terms (a builder setter then replaces those) without changing these, which may be shared. Built
      * unchanged, it gives parameters that equal these in every getter, with the given data version.
@@ -694,6 +740,13 @@ public final class InterconnectParams {
         String[] sinkKeys = toKeys(sinkPinDeltas);
         String[] sourceKeys = toKeys(sourcePinDeltas);
         b.setPinDeltas(sinkKeys, toTenths(sinkPinDeltas, sinkKeys), sourceKeys, toTenths(sourcePinDeltas, sourceKeys));
+        List<String> pairs = new ArrayList<>();
+        for (Map.Entry<SiteTypeEnum, Set<SiteTypeEnum>> e : directPinPairs.entrySet()) {
+            for (SiteTypeEnum sink : e.getValue()) {
+                pairs.add(e.getKey() + ">" + sink);
+            }
+        }
+        b.setDirectPinPairs(pairs.toArray(new String[0]));
         String[] classes = new String[trackClasses.length];
         for (int i = 0; i < classes.length; i++) {
             int c = trackClasses[i];
@@ -818,6 +871,7 @@ public final class InterconnectParams {
         private short[] sinkPinDeltas = new short[0];
         private String[] sourcePinKeys = new String[0];
         private short[] sourcePinDeltas = new short[0];
+        private String[] directPinPairs = new String[0];
         private String[] trackClasses = new String[0];
         private String[] trackKeys = new String[0];
         private short[] trackDeltas = new short[0];
@@ -969,6 +1023,16 @@ public final class InterconnectParams {
             sinkPinDeltas = sinkDeltasTenthsPs;
             sourcePinKeys = sourceKeys;
             sourcePinDeltas = sourceDeltasTenthsPs;
+            return this;
+        }
+
+        /**
+         * Sets the direct pin pairs, see {@link InterconnectParams#getDirectPinPairs()}.
+         * @param pairs The pairs, as &lt;source site type&gt;&gt;&lt;sink site type&gt;, e.g. XPHY&gt;XPIOLOGIC.
+         * @return This builder.
+         */
+        public Builder setDirectPinPairs(String[] pairs) {
+            directPinPairs = pairs.clone();
             return this;
         }
 

@@ -27,6 +27,9 @@ import java.io.File;
 import java.util.Arrays;
 import java.util.HashSet;
 import java.util.Map;
+import java.util.Set;
+import java.util.TreeMap;
+import java.util.TreeSet;
 
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
@@ -62,7 +65,7 @@ public class TestTimingData {
     public void testChecksums() {
         Assertions.assertAll(
                 () -> checkChecksums("ultrascaleplus", 0xfc641f458e1a9e83L, 0xca081f83f7c2580bL, 0x0efd6076d3c6b9bcL),
-                () -> checkChecksums("versal_gen1", 0xf2940f0419d4676fL, 0xf73555af783aaae0L, 0x792584383cbbf0f7L),
+                () -> checkChecksums("versal_gen1", 0xa077934ba68e339bL, 0xf73555af783aaae0L, 0x792584383cbbf0f7L),
                 () -> checkChecksums("versal_gen2", 0x84dcb322dfced79aL, 0xb5e0e2bff21382edL, 0x87596191ac44bf4cL));
     }
 
@@ -265,6 +268,52 @@ public class TestTimingData {
             Assertions.assertTrue(pins > 23000, corners[i] + " " + pins);
         }
     }
+
+    /**
+     * The Versal gen1 direct pin pairs: the pairs of site types between whose pins a connection that does not enter
+     * the interconnect takes no pin delta (see TestVersalDelayEstimator.testDirectPinConnectionsTakeNoPinDelays), the
+     * same at every corner; none involves the NoC HBM unit, whose pin deltas apply as before. The other data sets have
+     * none.
+     */
+    @Test
+    public void testVersalDirectPinPairs() {
+        Map<SiteTypeEnum, Set<SiteTypeEnum>> expected = new TreeMap<>();
+        for (String pair : DIRECT_PIN_PAIRS) {
+            String[] p = pair.split(">");
+            expected.computeIfAbsent(SiteTypeEnum.valueOf(p[0]), k -> new TreeSet<>()).add(SiteTypeEnum.valueOf(p[1]));
+        }
+        for (Corner corner : Corner.values()) {
+            InterconnectParams p = VersalTimingFamily.getInterconnectParams(VersalTimingFamily.Generation.GEN1, corner);
+            Assertions.assertTrue(p.hasDirectPinPairs(), corner.toString());
+            Map<SiteTypeEnum, Set<SiteTypeEnum>> actual = new TreeMap<>();
+            for (Map.Entry<SiteTypeEnum, Set<SiteTypeEnum>> e : p.getDirectPinPairs().entrySet()) {
+                actual.put(e.getKey(), new TreeSet<>(e.getValue()));
+                Assertions.assertNotEquals(SiteTypeEnum.NOC_NMU_HBM2E, e.getKey());
+                Assertions.assertFalse(e.getValue().contains(SiteTypeEnum.NOC_NMU_HBM2E));
+            }
+            Assertions.assertEquals(expected, actual, corner.toString());
+            Assertions.assertFalse(VersalTimingFamily.getInterconnectParams(VersalTimingFamily.Generation.GEN2, corner)
+                    .hasDirectPinPairs(), corner.toString());
+        }
+        Assertions.assertFalse(UltraScalePlusTimingFamily.getInterconnectParams(Corner.SLOW_MAX).hasDirectPinPairs());
+    }
+
+    /** The direct pin pairs of the Versal gen1 data, SOURCE&gt;SINK site types */
+    private static final String[] DIRECT_PIN_PAIRS = {
+        "XPHY>XPIOLOGIC", "XPIOLOGIC>XPHY", "XPIOB>XPHY", "XPIOB>XPIOLOGIC", "XPHY>XPIOB", "XPHY>XPIO_VREF",
+        "HDIOLOGIC>HDIOB", "GTYP_QUAD>GTYP_REFCLK",
+        "BLI_D_GRP4>AIE_PL", "BLI_D_GRP5>AIE_PL", "BLI_D_GRP6>AIE_PL", "BLI_D_GRP7>AIE_PL",
+        "BLI_D_GRP4>AIE_ML_PL", "BLI_D_GRP5>AIE_ML_PL", "BLI_D_GRP6>AIE_ML_PL", "BLI_D_GRP7>AIE_ML_PL",
+        "BLI_D_GRP4>XPHY", "BLI_D_GRP6>XPHY", "BLI_D_GRP7>XPHY", "BLI_D_GRP6>DDRMC", "BLI_D_GRP7>DDRMC",
+        "AIE_PLL>BLI_D_GRP6", "AIE_PLL>BLI_D_GRP5",
+        "AIE_INTF_B_TEST>BLI_C_GRP1", "AIE_INTF_B_TEST>BLI_D_GRP4", "AIE_INTF_B_TEST>BLI_D_GRP5",
+        "BLI_A_GRP0>AIE_PL", "BLI_A_GRP2>AIE_PL", "BLI_B_GRP0>AIE_PL", "BLI_B_GRP2>AIE_PL", "BLI_C_GRP0>AIE_PL",
+        "BLI_C_GRP2>AIE_PL",
+        "AIE_ML_PL>BLI_A_GRP0", "AIE_ML_PL>BLI_A_GRP1", "AIE_ML_PL>BLI_B_GRP0", "AIE_ML_PL>BLI_B_GRP1",
+        "AIE_ML_PL>BLI_C_GRP0", "AIE_ML_PL>BLI_C_GRP1", "AIE_ML_PL>BLI_D_GRP4", "AIE_ML_PL>BLI_D_GRP5",
+        "AIE_ML_PL>BLI_D_GRP6", "AIE_ML_PL>BLI_D_GRP7",
+        "DDRMC>XPIOB", "XPIOB>DDRMC", "GCLK_DELAY_SSIT>GCLK_DELAY_SSIT", "GTYP_QUAD>CPM5", "XPIOLOGIC>XPIOB",
+    };
 
     @Test
     public void testNoTimingFolderUnpacked() {
