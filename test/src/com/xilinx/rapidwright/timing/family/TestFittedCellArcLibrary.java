@@ -189,11 +189,11 @@ public class TestFittedCellArcLibrary {
     @Test
     public void testSizes() {
         // UltraScale+ and Versal gen1: the fitted arcs, less those of the UltraRAM keys given per configuration, plus the
-        // hard-block and UltraRAM arcs with values per speed grade group
+        // hard-block and UltraRAM arcs with values per speed grade group (Versal gen1: and the XPHY CTRL_CLK -> CNTVALUEOUT arc)
         Assertions.assertAll(
                 () -> Assertions.assertEquals(1867 - 115 + 6743, library("usplus").getNumArcs(), "usplus"),
                 () -> Assertions.assertEquals(2095, library("usplus").getNumConfigDelays(), "usplus"),
-                () -> Assertions.assertEquals(3477 - 48 + 6664, library("versal_gen1").getNumArcs(), "versal_gen1"),
+                () -> Assertions.assertEquals(3477 - 48 + 6664 + 1, library("versal_gen1").getNumArcs(), "versal_gen1"),
                 () -> Assertions.assertEquals(3066, library("versal_gen2").getNumArcs(), "versal_gen2"));
         Assertions.assertEquals("2", library("usplus").getSpeedRef());
         Assertions.assertEquals("2MP", library("versal_gen1").getSpeedRef());
@@ -293,6 +293,16 @@ public class TestFittedCellArcLibrary {
         "V 2MHP 6 BUFGCTRL BUFGCTRL BUFGCTRL HOLD I0 -1 CE0 -1 970,910,950,900",
         "V 2MP 0 BUFGCTRL BUFGCTRL BUFGCTRL HOLD I0 -1 CE0 -1 970,910,950,900",
         "V 3HP 7 BUFGCTRL BUFGCTRL BUFGCTRL HOLD I0 -1 CE0 -1 940,900,920,890",
+        // the XPHY delay-control clock-to-out, a value per bit: the smallest and largest bit at FAST_MIN, grades whose
+        // values differ from the reference grade's at the slow corners (-1LHP, -1MP) or at every corner (-3HP)
+        "V 2MP 0 XPHY XPHY XPHY CLK_TO_Q CTRL_CLK -1 CNTVALUEOUT 0 3630,4830,2520,3660",
+        "V 2MP 0 XPHY XPHY XPHY CLK_TO_Q CTRL_CLK -1 CNTVALUEOUT 9 3390,4970,2410,3790",
+        "V 2MP 0 XPHY XPHY XPHY CLK_TO_Q CTRL_CLK -1 CNTVALUEOUT 28 3990,5200,2860,4110",
+        "V 2MP 0 XPHY XPHY XPHY CLK_TO_Q CTRL_CLK -1 CNTVALUEOUT 53 3490,4640,2490,3540",
+        "V 1LHP 1 XPHY XPHY XPHY CLK_TO_Q CTRL_CLK -1 CNTVALUEOUT 9 3380,5380,2410,3790",
+        "V 1MP 3 XPHY XPHY XPHY CLK_TO_Q CTRL_CLK -1 CNTVALUEOUT 53 3480,5060,2490,3540",
+        "V 2LHP 4 XPHY XPHY XPHY CLK_TO_Q CTRL_CLK -1 CNTVALUEOUT 28 3990,5200,2860,4110",
+        "V 3HP 7 XPHY XPHY XPHY CLK_TO_Q CTRL_CLK -1 CNTVALUEOUT 0 3170,4160,2330,3380",
         "C 1LHP 1 URAM288E5 URAM288 URAM288 CLK_TO_Q CLK -1 RDACCESS_A -1 - 2290,4120,1480,2360",
         "C 1LHP 1 URAM288E5 URAM288 URAM288 HOLD CLK -1 SLEEP -1 - -1150,-1850,-400,-580",
         "C 1LHP 1 URAM288E5 URAM288 URAM288 SETUP CLK -1 SLEEP -1 - 4420,5150,2540,2920",
@@ -728,7 +738,7 @@ public class TestFittedCellArcLibrary {
             String where = family + " " + w;
             boolean usplus = family.equals("usplus");
             // the added arcs of testSizes, with values of the reference group at every corner
-            Assertions.assertEquals(usplus ? 6743 : 6664, w.added, where);
+            Assertions.assertEquals(usplus ? 6743 : 6664 + 1, w.added, where);
             // arcs of the reference data with values of other groups at the minimum corners
             Assertions.assertTrue(w.existing >= (usplus ? EXISTING_USPLUS : EXISTING_GEN1), where);
             Assertions.assertEquals(w.arcs, w.added + w.existing, where);
@@ -841,6 +851,37 @@ public class TestFittedCellArcLibrary {
             }
             Assertions.assertTrue(clockToCascade, t[1]);
             Assertions.assertTrue(cascadeCheck, t[1]);
+        }
+    }
+
+    /**
+     * Versal gen1 XPHY: the clock-to-out of the delay-control count CTRL_CLK -> CNTVALUEOUT[0..53] is one arc with a value
+     * per bit and no configuration key (no cell property changes it), found at every speed grade; its values are pinned
+     * by rows of {@link #VERSAL_GEN1_SAMPLE}.
+     */
+    @Test
+    public void testXphyDelayControlClockToOut() {
+        FittedCellArcLibrary lib = library("versal_gen1");
+        Map<String, Integer> groupOf = groupOf(lib);
+        Set<Long> allBits = new HashSet<>();
+        for (long bit = 0; bit < 54; bit++) {
+            allBits.add(bit);
+        }
+        for (String grade : lib.getSpeedGrades()) {
+            String where = "-" + grade;
+            FittedCellArcLibrary.Result r = lib.forSpeedGrade(grade).lookup("XPHY", "XPHY", "XPHY",
+                    FittedCellArcLibrary.Role.CLK_TO_Q, "CTRL_CLK", -1, "CNTVALUEOUT", 0, null, null, null);
+            Assertions.assertNotNull(r.getArc(), where);
+            Assertions.assertEquals(FittedCellArcLibrary.Status.EXACT, r.getStatus(), where);
+            Assertions.assertEquals(0, r.getMismatch(), where);
+            Assertions.assertEquals(0, r.getArc().cfgKeys.length, where);
+            // a grade without values of its own uses the reference group's arc (times the grade's factors)
+            Assertions.assertEquals(groupOf.getOrDefault(grade, 0).intValue(), r.getArc().getSpeedGradeGroup(), where);
+            // values by the to bit: rows of bits 0..53 only; a bit without a row has the arc's own value (the data leaves
+            // out the rows equal to it)
+            Assertions.assertTrue(r.getArc().dependsOnToBit() && !r.getArc().dependsOnFromBit(), where);
+            Assertions.assertFalse(r.getArc().bits.isEmpty(), where);
+            Assertions.assertTrue(allBits.containsAll(r.getArc().bits.keySet()), where + " " + r.getArc().bits.keySet());
         }
     }
 
