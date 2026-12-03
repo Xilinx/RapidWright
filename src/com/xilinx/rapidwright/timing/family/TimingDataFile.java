@@ -705,6 +705,9 @@ public final class TimingDataFile {
         } else if (s.has("trackClasses")) {
             out.println("trackClasses " + String.join(" ", s.getStrings("trackClasses")));
         }
+        if (s.has("directPinPairs")) {
+            out.println("directPinPairs " + String.join(" ", s.getStrings("directPinPairs")));
+        }
         String[] classes = s.getStrings("nodeClasses");
         for (Corner corner : Corner.values()) {
             String c = corner + ".";

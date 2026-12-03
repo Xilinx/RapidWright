@@ -247,6 +247,31 @@ public interface DelayEstimator {
     }
 
     /**
+     * Gets the delay that a routed connection adds for its source and sink site pins, as
+     * {@link #getPinDelay(SitePinInst, SitePinInst)}, with the kind of its route given. Without the route, a model
+     * with pin delays that stand for the path between a site pin and the interconnect can only assume that a
+     * connection whose pins have a path between them outside the interconnect takes that path.
+     * @param source The source site pin of the connection, or null if unknown.
+     * @param sink The sink site pin of the connection, or null if unknown.
+     * @param direct True if no node of the connection's route is in the interconnect: every node of it, the nodes
+     *               of its site pins included, is a pin stub node (see {@link #isPinStubNode(Node)}).
+     * @return The delay in ps, which may be negative; 0 for models without pin delays.
+     */
+    default short getPinDelay(SitePinInst source, SitePinInst sink, boolean direct) {
+        return getPinDelay(source, sink);
+    }
+
+    /**
+     * Checks if a node belongs to the nodes between a site pin and the interconnect whose delay the model's pin
+     * delays stand for (see {@link #getPinDelay(SitePinInst, SitePinInst, boolean)}).
+     * @param node The node.
+     * @return True if so; false for models without such nodes.
+     */
+    default boolean isPinStubNode(Node node) {
+        return false;
+    }
+
+    /**
      * Gets the delay per tile of horizontal distance of the pre-route estimate of a connection's delay
      * (the delay that the timing analysis assumes for a connection that is not routed yet): an estimate
      * of a typical route's delay, which may exceed that of a route (it is not a lower bound). A router's

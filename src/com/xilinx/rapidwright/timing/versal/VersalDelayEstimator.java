@@ -23,6 +23,7 @@
 
 package com.xilinx.rapidwright.timing.versal;
 import com.xilinx.rapidwright.device.Device;
+import com.xilinx.rapidwright.device.Node;
 import com.xilinx.rapidwright.timing.family.ClassBasedDelayEstimator;
 import com.xilinx.rapidwright.timing.family.Corner;
 import com.xilinx.rapidwright.timing.family.InterconnectParams;
@@ -49,5 +50,19 @@ public class VersalDelayEstimator extends ClassBasedDelayEstimator {
         // The lookahead and pre-route delays of the data are those of SLOW_MAX
         setCornerReference(VersalTimingFamily.getInterconnectParams(VersalTimingFamily.getGeneration(device),
                 Corner.SLOW_MAX));
+    }
+
+    /**
+     * The nodes between a hard-block site pin and the interconnect are those of no interconnect class: site pin nodes
+     * and nodes without a routing role ({@code VersalNodeClass.OTHER}, but not the clock network's), and the
+     * hard-block output and dedicated nodes ({@code OUTPUT}, {@code DEDICATED}).
+     */
+    @Override
+    public boolean isPinStubNode(Node node) {
+        int c = getNodeClass(node);
+        if (c == VersalNodeClass.OUTPUT.ordinal() || c == VersalNodeClass.DEDICATED.ordinal()) {
+            return true;
+        }
+        return c == VersalNodeClass.OTHER.ordinal() && !node.getIntentCode().name().startsWith("NODE_GLOBAL_");
     }
 }

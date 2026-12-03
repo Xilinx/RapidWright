@@ -93,6 +93,7 @@ public class TestInterconnectParams {
                 .setDeviceScales(new String[]{"xcvu3p"}, new float[]{1.01f})
                 .setPinDeltas(new String[]{"SLICEL.A1", "DSP48E2.A", "DSP48E2.A3"}, new short[]{15, -7, 2},
                         new String[]{"SLICEL.AQ"}, new short[]{3})
+                .setDirectPinPairs(new String[]{"XPHY>XPIOLOGIC", "XPIOB>XPHY", "XPIOB>XPIOLOGIC"})
                 .setTrackDeltas(new String[]{"C1", "R0"}, new String[]{"TILE_A.WIRE_0", "TILE_B.WIRE.1"},
                         new short[]{25, -4})
                 .build();
@@ -218,6 +219,33 @@ public class TestInterconnectParams {
                 Corner.SLOW_MAX);
         Assertions.assertTrue(v.getSinkPinDeltas().isEmpty());
         Assertions.assertTrue(v.getSourcePinDeltas().isEmpty());
+    }
+
+    /**
+     * The direct pin pairs are read as source site type to sink site types, in one direction only, and cannot be
+     * modified; a pair that is not of two site types fails.
+     */
+    @Test
+    public void testDirectPinPairs() {
+        InterconnectParams p = createFullParams();
+        Assertions.assertTrue(p.hasDirectPinPairs());
+        Map<SiteTypeEnum, Set<SiteTypeEnum>> pairs = p.getDirectPinPairs();
+        Assertions.assertEquals(new TreeSet<>(Arrays.asList(SiteTypeEnum.XPHY, SiteTypeEnum.XPIOB)), new TreeSet<>(pairs.keySet()));
+        Assertions.assertEquals(Collections.singleton(SiteTypeEnum.XPIOLOGIC), pairs.get(SiteTypeEnum.XPHY));
+        Assertions.assertEquals(new TreeSet<>(Arrays.asList(SiteTypeEnum.XPHY, SiteTypeEnum.XPIOLOGIC)),
+                new TreeSet<>(pairs.get(SiteTypeEnum.XPIOB)));
+        Assertions.assertNull(pairs.get(SiteTypeEnum.XPIOLOGIC));
+        Assertions.assertThrows(UnsupportedOperationException.class, () -> pairs.remove(SiteTypeEnum.XPHY));
+        Assertions.assertThrows(UnsupportedOperationException.class,
+                () -> pairs.get(SiteTypeEnum.XPHY).add(SiteTypeEnum.XPIOB));
+        Assertions.assertThrows(IllegalArgumentException.class, () -> p.toBuilder(p.getDataVersion())
+                .setDirectPinPairs(new String[]{"XPHY.XPIOLOGIC"}).build());
+        Assertions.assertThrows(IllegalArgumentException.class, () -> p.toBuilder(p.getDataVersion())
+                .setDirectPinPairs(new String[]{"XPHY>NO_SUCH_SITE_TYPE"}).build());
+        // Data without pairs
+        InterconnectParams u = UltraScalePlusTimingFamily.getInterconnectParams(Corner.SLOW_MAX);
+        Assertions.assertFalse(u.hasDirectPinPairs());
+        Assertions.assertTrue(u.getDirectPinPairs().isEmpty());
     }
 
     // ------------------------------------------------------------------------------------------

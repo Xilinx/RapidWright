@@ -685,6 +685,71 @@ public final class ClockNetwork {
         return v == null ? null : v.getValue().replace("\"", "").trim();
     }
 
+    /** The leaf cell of a hierarchical cell name, null if none (or if the network was built without a netlist) */
+    private EDIFCellInst getLeafCell(String cellName) {
+        if (cellName == null || netlist == null) return null;
+        EDIFHierCellInst hc = netlist.getHierCellInstFromName(cellName);
+        return hc == null ? null : hc.getInst();
+    }
+
+    /**
+     * Gets the cell that a clock is defined on or derived at: that of its first source pin (an auto-derived clock's
+     * output pin, or the pin of a create_clock / create_generated_clock).
+     * @param c The clock.
+     * @return The hierarchical cell name, null for a clock on a port or a net, or of a source not in the netlist.
+     */
+    String getSourceCell(Clock c) {
+        for (String s : c.getSources()) {
+            int k = s.lastIndexOf('/');
+            if (s.startsWith("port:") || s.startsWith("net:") || k <= 0) continue;
+            String cell = s.substring(0, k);
+            if (getLeafCell(cell) != null) return cell;
+        }
+        return null;
+    }
+
+    /** @return The type of a cell (hierarchical name), null if the netlist has no such cell. */
+    String getCellType(String cellName) {
+        EDIFCellInst ci = getLeafCell(cellName);
+        return ci == null ? null : ci.getCellType().getName();
+    }
+
+    /** @return A property of a cell (hierarchical name), quotes removed; null if the cell or property is missing. */
+    String getCellProperty(String cellName, String key) {
+        EDIFCellInst ci = getLeafCell(cellName);
+        return ci == null ? null : getString(ci, key);
+    }
+
+    /**
+     * Whether a clock generator takes its input clock from an input buffer of a top-level port or from the port
+     * directly (as from a clock-capable input), rather than from a clock buffer, another generator or a fabric cell:
+     * one of its clock inputs (CLKIN1, CLKIN2, CLKIN) is driven so. Vivado then charges the phase error between its
+     * input and output clocks (see {@link UncertaintyModel.Coefficients#phaseErrorByLineage}).
+     * @param cellName The generator's hierarchical name.
+     * @return True if so; false if not, or if the cell is not in the netlist.
+     */
+    boolean isGeneratorInputFromPort(String cellName) {
+        EDIFHierCellInst hc = netlist.getHierCellInstFromName(cellName);
+        if (hc == null) return false;
+        for (String in : new String[]{"CLKIN1", "CLKIN2", "CLKIN"}) {
+            EDIFPortInst pi = hc.getInst().getPortInst(in);
+            if (pi == null || pi.getNet() == null) continue;
+            EDIFHierNet hn = new EDIFHierPortInst(hc.getParent(), pi).getHierarchicalNet();
+            if (hn == null) continue;
+            EDIFHierPortInst src = hn.getLeafSourcePortInst();
+            if (src == null) {
+                EDIFHierNet root = netlist.getParentNet(hn);
+                for (EDIFPortInst p : (root != null ? root : hn).getNet().getPortInsts()) {
+                    if (p.isTopLevelPort() && p.isInput()) return true;
+                }
+                continue;
+            }
+            String type = src.getPortInst().getCellInst().getCellType().getName();
+            if (type.startsWith("IBUF") || type.equals("INBUF") || type.equals("DIFFINBUF")) return true;
+        }
+        return false;
+    }
+
     // ------------------------------------------------------------------------------------------
     // Tracing
     // ------------------------------------------------------------------------------------------

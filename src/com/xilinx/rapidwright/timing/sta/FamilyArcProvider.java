@@ -1400,12 +1400,16 @@ public class FamilyArcProvider implements StaArcProvider {
         float delay = 0;
         Node node = sink.getConnectedNode();
         Map<Node, Integer> loads = estimator.hasFanoutDelays() ? getNumLoads(nr) : Collections.emptyMap();
+        // Direct: the route does not enter the interconnect (only then the pin delays of a direct pin pair are left
+        // out: pins with such a path between them may also be routed through the interconnect)
+        boolean direct = node != null && estimator.isPinStubNode(node);
         int maxHops = nr.nodeToDriver.size() + 1;
         while (maxHops-- > 0) {
             Node driver = nr.nodeToDriver.get(node);
             if (driver == null) {
                 break;
             }
+            direct = direct && estimator.isPinStubNode(driver);
             if (estimator.isDelayCharged(node)) {
                 delay += estimator.getDelayOf(node);
             }
@@ -1427,7 +1431,8 @@ public class FamilyArcProvider implements StaArcProvider {
         if (n != null) {
             delay += estimator.getFanoutLoadDelay(node, n);
         }
-        return delay + estimator.getPinDelay(source, sink);
+        direct = direct && source != null && node != null && node.equals(source.getConnectedNode());
+        return delay + estimator.getPinDelay(source, sink, direct);
     }
 
     /**

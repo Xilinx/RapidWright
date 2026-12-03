@@ -23,6 +23,7 @@
 
 package com.xilinx.rapidwright.timing.clock;
 
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashMap;
@@ -30,6 +31,8 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.Function;
+import java.util.regex.Pattern;
 
 import com.xilinx.rapidwright.design.Cell;
 import com.xilinx.rapidwright.design.Design;
@@ -40,7 +43,7 @@ import com.xilinx.rapidwright.device.Site;
  * The clock uncertainty of the timing checks between clocks, in ps, as Vivado computes it:
  * <pre>
  *   unc = sqrt(TSJ^2 + TIJ^2 + DJ^2) / 2 + PE + UU       (UltraScale+)
- *   unc = sqrt((SJ + DJ)^2 + TIJ^2) / 2 + PE + UU        (Versal, see Coefficients#systemJitterAdds)
+ *   unc = sqrt((SJ + DJ)^2 + TIJ^2) / 2 + PE + PJ + UU   (Versal, see Coefficients#systemJitterAdds)
  * </pre>
  * <ul>
  * <li>TSJ, the total system jitter: the family's ({@link Coefficients#totalSystemJitter}), or
@@ -56,7 +59,16 @@ import com.xilinx.rapidwright.device.Site;
  * else their quadrature sum; on Versal devices with port clock jitter data ({@link PortJitter}), that
  * of a port clock depends on its period and on the clock regions its clock pins span;</li>
  * <li>PE, the phase error ({@link Coefficients#getPhaseErrorSetup}): between two outputs of one
- * generator, between a generator output and its input clock, else between other clocks;</li>
+ * generator, between a generator output and its input clock, else between other clocks; with data that says so
+ * ({@link Coefficients#phaseErrorByLineage}, Versal), by the lineage of the two clocks: their root clock and the
+ * generator outputs they derive from, after the part the two share;</li>
+ * <li>PJ, the phase jitter (data with {@link PhaseJitterTable phase jitter tables}, Versal): the quadrature sum of
+ * the phase jitter of the last generator output on each side of the two lineages (0 for two outputs of one
+ * generator, and for clocks without generators); between a clock that comes from a pin of a cell with a
+ * {@link TieFloor jitter floor} (Versal XPHY, CPM) and a clock of another kind, raised so that the jitter half and
+ * PJ reach the floor;</li>
+ * <li>with data that says so ({@link Coefficients#feedbackWithoutJitter}, Versal), no clock jitter between a clock
+ * generator's feedback output clock and another clock;</li>
  * <li>UU, the user uncertainty ({@code set_clock_uncertainty}): an inter-clock one (-from/-to) if
  * any, else the simple uncertainty of the capture clock, whatever the order of the commands; a later
  * command replaces the value of an earlier one of the same kind, or adds to it with {@code -add}.</li>
@@ -95,6 +107,54 @@ public final class UncertaintyModel {
         public float phaseErrorDiff;
         /** Uncertainty of the hold checks of a clock to itself, in ps */
         public float sameClockHold;
+        /**
+         * Versal: the phase error by the lineage of the two clocks (see {@link UncertaintyModel}) instead of by
+         * {@link #getPhaseErrorSetup}: {@link #phaseErrorSame} where they part at one generator through different
+         * outputs, {@link #phaseErrorDiff} where generators follow on both sides of the point where they part,
+         * {@link #phaseErrorIn} where they follow on one side only and one of them takes its input from a port, else
+         * 0.
+         */
+        public boolean phaseErrorByLineage;
+        /** Phase jitter tables by name (see {@link PhaseJitterTable}); none: no phase jitter */
+        public final Map<String, PhaseJitterTable> phaseJitterTables = new LinkedHashMap<>();
+        /** Which table a generator output takes: the first rule matching the generator */
+        public final List<PhaseJitterRule> phaseJitterRules = new ArrayList<>();
+        /** The jitter floors of clocks of some source cells (Versal XPHY, CPM), see {@link TieFloor} */
+        public final List<TieFloor> tieFloors = new ArrayList<>();
+        /**
+         * Versal: no clock jitter between a clock generator's feedback output clock (CLKFBOUT) and another clock (the
+         * feedback output is phase-locked to the input)
+         */
+        public boolean feedbackWithoutJitter;
+
+        /** Whether the coefficients have phase jitter data */
+        public boolean hasPhaseJitter() {
+            return !phaseJitterTables.isEmpty() && !phaseJitterRules.isEmpty();
+        }
+
+        /**
+         * Gets the table of a generator's phase jitter.
+         * @param type The generator's cell type.
+         * @param property A function giving a property of the generator (null if missing).
+         * @return The table, null if no rule matches.
+         */
+        PhaseJitterTable getPhaseJitterTable(String type, Function<String, String> property) {
+            for (PhaseJitterRule r : phaseJitterRules) {
+                if (r.matches(type, property)) {
+                    return phaseJitterTables.get(r.table);
+                }
+            }
+            return null;
+        }
+
+        /** @return The floor rule of a cell type, null if none. */
+        TieFloor getTieFloor(String cellType) {
+            if (cellType == null) return null;
+            for (TieFloor f : tieFloors) {
+                if (f.type.matcher(cellType).find()) return f;
+            }
+            return null;
+        }
         /** The jitter of the port clocks of devices by device name (Versal), see {@link PortJitter} */
         public final Map<String, PortJitter> portJitter = new HashMap<>();
 
@@ -325,6 +385,127 @@ public final class UncertaintyModel {
         }
     }
 
+    /**
+     * The phase jitter of the outputs of a kind of clock generator by its phase detector frequency (the input clock's
+     * frequency over the input divide DIVCLK_DIVIDE): linear between the listed frequencies, constant beyond them.
+     * Vivado's phase jitter depends on this frequency only (not on the multiplier, the VCO frequency, the output
+     * divide or the speed grade).
+     */
+    public static final class PhaseJitterTable {
+        /** Phase detector frequencies in MHz, increasing */
+        private final float[] pfd;
+        /** The jitter at those frequencies, in ps */
+        private final float[] jitter;
+
+        public PhaseJitterTable(float[] pfdMHz, float[] jitterPs) {
+            if (pfdMHz.length == 0 || pfdMHz.length != jitterPs.length) {
+                throw new IllegalArgumentException("Expected a phase jitter for each phase detector frequency");
+            }
+            for (int i = 1; i < pfdMHz.length; i++) {
+                if (!(pfdMHz[i] > pfdMHz[i - 1])) {
+                    throw new IllegalArgumentException("Expected increasing phase detector frequencies");
+                }
+            }
+            this.pfd = pfdMHz.clone();
+            this.jitter = jitterPs.clone();
+        }
+
+        /**
+         * @param pfdMHz The phase detector frequency in MHz.
+         * @return The phase jitter in ps.
+         */
+        public float getJitter(double pfdMHz) {
+            int n = pfd.length;
+            if (pfdMHz <= pfd[0]) return jitter[0];
+            if (pfdMHz >= pfd[n - 1]) return jitter[n - 1];
+            int i = 1;
+            while (pfd[i] < pfdMHz) {
+                i++;
+            }
+            double f = (pfdMHz - pfd[i - 1]) / (pfd[i] - pfd[i - 1]);
+            return (float) (jitter[i - 1] + f * (jitter[i] - jitter[i - 1]));
+        }
+    }
+
+    /**
+     * Selects the phase jitter table of a clock generator: by its cell type (regular expression, found anywhere in
+     * the type) and optionally a property of the cell (its value matching a regular expression).
+     */
+    public static final class PhaseJitterRule {
+        final Pattern type;
+        final String property;
+        final Pattern value;
+        final String table;
+
+        /**
+         * @param typeRegex The cell type regular expression.
+         * @param property A property of the cell, or null.
+         * @param valueRegex The property's value regular expression (null with no property; a missing property
+         *                   matches as the empty string).
+         * @param table The name of the table.
+         */
+        public PhaseJitterRule(String typeRegex, String property, String valueRegex, String table) {
+            this.type = Pattern.compile(typeRegex);
+            this.property = property;
+            this.value = property == null ? null : Pattern.compile(valueRegex == null ? "" : valueRegex);
+            this.table = table;
+        }
+
+        boolean matches(String cellType, Function<String, String> props) {
+            if (cellType == null || !type.matcher(cellType).find()) return false;
+            if (property == null) return true;
+            String v = props.apply(property);
+            return value.matcher(v == null ? "" : v).find();
+        }
+    }
+
+    /**
+     * A jitter floor of clocks that come from pins of some cells (Versal XPHY and CPM): the uncertainty between such
+     * a clock and a clock of another kind (or of no such kind) has at least the floor as the sum of its clock jitter
+     * half and its phase jitter (the phase jitter is raised to the floor less the clock jitter half; the phase error
+     * adds to it). Clocks of the same kind have no floor.
+     */
+    public static final class TieFloor {
+        final Pattern type;
+        final String kind;
+        final float floor;
+
+        /**
+         * @param typeRegex The source cell type regular expression.
+         * @param kind The name of the kind (clocks of one kind have no floor between them).
+         * @param floorPs The floor in ps.
+         */
+        public TieFloor(String typeRegex, String kind, float floorPs) {
+            this.type = Pattern.compile(typeRegex);
+            this.kind = kind;
+            this.floor = floorPs;
+        }
+    }
+
+    /**
+     * One step of the lineage of a clock, from its root: the root clock (a primary clock, or one defined or derived at
+     * a pin of a cell with a jitter floor), then each clock generator output it derives from.
+     */
+    private static final class Step {
+        /** The clock of the step (the root clock, or the generator output) */
+        final Clock clock;
+        /** The cell of the root's source pin or the generator, null for a root on a port */
+        final String cell;
+        final boolean generator;
+        /** Whether the generator takes its input from a port (see ClockNetwork#isGeneratorInputFromPort) */
+        final boolean fromPort;
+        /** The generator output's phase jitter, in ps */
+        final float phaseJitter;
+
+        Step(Clock clock, String cell, boolean generator, boolean fromPort, float phaseJitter) {
+            this.clock = clock;
+            this.cell = cell;
+            this.generator = generator;
+            this.fromPort = fromPort;
+            this.phaseJitter = phaseJitter;
+        }
+    }
+
     /** The kind whose discrete jitter data stands for that of a kind without data: {kind, fallback} */
     private static final String[][] JITTER_FALLBACK = {
         {"MMCM", "PLL"}, {"PLL", "MMCM"}, {"FABRIC", "PORT"}, {"GT", "PORT"}
@@ -452,6 +633,23 @@ public final class UncertaintyModel {
                 }
             }
         }
+        // Versal: the lineage of each clock (phase error and phase jitter) and its jitter floor
+        boolean lineage = coef.phaseErrorByLineage || coef.hasPhaseJitter();
+        List<List<Step>> steps = new ArrayList<>();
+        TieFloor[] tie = new TieFloor[numClocks];
+        boolean[] feedback = new boolean[numClocks];
+        if (coef.feedbackWithoutJitter) {
+            for (Clock c : clocks) {
+                feedback[c.getId()] = isFeedbackOutput(c, cn);
+            }
+        }
+        if (lineage || !coef.tieFloors.isEmpty()) {
+            Map<String, Boolean> fromPort = new HashMap<>();
+            for (Clock c : clocks) {
+                steps.add(lineage ? lineage(c, cn, coef, fromPort) : null);
+                tie[c.getId()] = getTieFloor(c, cn, coef);
+            }
+        }
         for (int l = 0; l < numClocks; l++) {
             for (int c = 0; c < numClocks; c++) {
                 boolean same = l == c;
@@ -469,10 +667,31 @@ public final class UncertaintyModel {
                 }
                 double djs = sjAdd + Math.sqrt(dj2);
                 float jitter = (float) (Math.sqrt(tsj2 + tij2 + djs * djs) / 2);
-                float peS = same ? 0f : coef.getPhaseErrorSetup(lc, cc);
-                float peH = same ? 0f : coef.getPhaseErrorHold(lc, cc);
-                setup[l][c] = jitter + peS + uuSetup[l][c];
-                hold[l][c] = same ? coef.sameClockHold + uuHold[l][c] : jitter + peH + uuHold[l][c];
+                if (coef.feedbackWithoutJitter && !same && (feedback[l] || feedback[c])) {
+                    jitter = 0f;
+                }
+                float peS;
+                float peH;
+                float pj = 0f;
+                if (same) {
+                    peS = peH = 0f;
+                } else {
+                    float[] pePj = lineage ? getPhaseErrorAndJitter(steps.get(l), steps.get(c), coef) : null;
+                    if (coef.phaseErrorByLineage) {
+                        peS = peH = pePj[0];
+                    } else {
+                        peS = coef.getPhaseErrorSetup(lc, cc);
+                        peH = coef.getPhaseErrorHold(lc, cc);
+                    }
+                    pj = pePj == null ? 0f : pePj[1];
+                }
+                if (!same && (tie[l] != null || tie[c] != null)
+                        && (tie[l] == null || tie[c] == null || !tie[l].kind.equals(tie[c].kind))) {
+                    float floor = Math.max(tie[l] == null ? 0f : tie[l].floor, tie[c] == null ? 0f : tie[c].floor);
+                    pj = Math.max(pj, floor - jitter);
+                }
+                setup[l][c] = jitter + peS + pj + uuSetup[l][c];
+                hold[l][c] = same ? coef.sameClockHold + uuHold[l][c] : jitter + peH + pj + uuHold[l][c];
             }
         }
     }
@@ -581,6 +800,163 @@ public final class UncertaintyModel {
         float rise = edges[0][l][c];
         float fall = edges[1][l][c];
         return Float.isNaN(rise) ? fall : Float.isNaN(fall) ? rise : Math.max(rise, fall);
+    }
+
+    private static boolean isGeneratorOutput(Clock c) {
+        return c.getGeneratorType() != null && ClockNetwork.isGenerator(c.getGeneratorType());
+    }
+
+    /** Whether a clock is (or derives through no other generator from) a generator's feedback output (CLKFBOUT) */
+    private static boolean isFeedbackOutput(Clock c, ClockNetwork cn) {
+        for (Clock x = c; x != null; x = x.getMaster()) {
+            String[] g = getGeneratorOf(x, cn);
+            if (g != null) {
+                for (String s : x.getSources()) {
+                    if (s.startsWith(g[0] + "/") && s.substring(g[0].length() + 1).startsWith("CLKFBOUT")) return true;
+                }
+                return false;
+            }
+        }
+        return false;
+    }
+
+    /** The output pins of a clock generator that clocks are derived or defined on */
+    private static final Pattern GENERATOR_OUTPUT_PIN = Pattern.compile("/CLK(FB)?OUT[A-Z0-9_]*$");
+
+    /**
+     * The clock generator a clock is an output of: an auto-derived output clock, or a clock defined on a generator's
+     * output pin (e.g. a create_generated_clock that names it).
+     * @return {generator cell, its type}, null if none.
+     */
+    private static String[] getGeneratorOf(Clock x, ClockNetwork cn) {
+        if (isGeneratorOutput(x)) {
+            return new String[]{x.getGeneratorCell(), x.getGeneratorType()};
+        }
+        if (cn == null) return null;
+        String cell = cn.getSourceCell(x);
+        String type = cell == null ? null : cn.getCellType(cell);
+        if (type == null || !ClockNetwork.isGenerator(type)) return null;
+        for (String s : x.getSources()) {
+            if (s.startsWith(cell + "/") && GENERATOR_OUTPUT_PIN.matcher(s).find()) {
+                return new String[]{cell, type};
+            }
+        }
+        return null;
+    }
+
+    /**
+     * The lineage of a clock from its root: the primary clock it derives from (or the clock defined or derived at a
+     * pin of a cell with a jitter floor, which starts a lineage of its own), then the clock generator outputs it
+     * derives from, in order (clocks of clock dividers and buffers add no step).
+     */
+    private List<Step> lineage(Clock c, ClockNetwork cn, Coefficients coef, Map<String, Boolean> fromPort) {
+        List<Step> steps = new ArrayList<>();
+        for (Clock x = c; x != null; x = x.getMaster()) {
+            String[] gen = getGeneratorOf(x, cn);
+            if (gen != null) {
+                String cell = gen[0];
+                boolean port = cn != null && fromPort.computeIfAbsent(cell, cn::isGeneratorInputFromPort);
+                steps.add(new Step(x, cell, true, port, getPhaseJitter(x, cell, gen[1], cn, coef)));
+                if (x.getMaster() == null) {
+                    steps.add(new Step(x, cell, false, false, 0f));
+                }
+                continue;
+            }
+            String cell = cn == null ? null : cn.getSourceCell(x);
+            if (x.getMaster() == null || cell != null && coef.getTieFloor(cn.getCellType(cell)) != null) {
+                steps.add(new Step(x, cell, false, false, 0f));
+                break;
+            }
+        }
+        Collections.reverse(steps);
+        return steps;
+    }
+
+    /**
+     * The phase jitter of a clock generator output: from the table of the generator's kind and settings at its phase
+     * detector frequency (the input clock's frequency over DIVCLK_DIVIDE); 0 for a feedback output, or without a table.
+     */
+    private float getPhaseJitter(Clock g, String cell, String type, ClockNetwork cn, Coefficients coef) {
+        if (!coef.hasPhaseJitter()) return 0f;
+        if (isFeedbackOutput(g, cn)) return 0f;
+        PhaseJitterTable t = coef.getPhaseJitterTable(type,
+                p -> cn == null ? null : cn.getCellProperty(cell, p));
+        double pfd = g.getVcoFrequency() / g.getGeneratorMultiplier();
+        if (t == null || Double.isNaN(pfd)) {
+            warnings.merge("clock generator outputs without phase jitter data (0 ps): " + type, 1,
+                    Integer::sum);
+            return 0f;
+        }
+        return t.getJitter(pfd);
+    }
+
+    /** The jitter floor of a clock: that of the first source cell with one, up to its generator output; else null */
+    private static TieFloor getTieFloor(Clock c, ClockNetwork cn, Coefficients coef) {
+        if (cn == null || coef.tieFloors.isEmpty()) return null;
+        for (Clock x = c; x != null; x = x.getMaster()) {
+            String cell = cn.getSourceCell(x);
+            TieFloor f = cell == null ? null : coef.getTieFloor(cn.getCellType(cell));
+            if (f != null) return f;
+            if (getGeneratorOf(x, cn) != null) return null;
+        }
+        return null;
+    }
+
+    /**
+     * The phase error and the phase jitter of two different clocks by their lineages (see {@link #lineage}): after
+     * the steps they share,
+     * <ul>
+     * <li>parting at one generator through different outputs (or at one cell with clocks on two of its pins, a
+     * generator following on a side): the phase error of outputs of one generator;</li>
+     * <li>else generators on both sides: that of other clocks; on one side only: that between a generator's input and
+     * output if one of them takes its input from a port, else none; no generator: none.</li>
+     * </ul>
+     * The phase jitter: the quadrature sum of those of the last generator output on each side (none for a side
+     * without one), 0 if both are outputs of one generator.
+     * @return {phase error, phase jitter} in ps.
+     */
+    private static float[] getPhaseErrorAndJitter(List<Step> a, List<Step> b, Coefficients coef) {
+        int k = 0;
+        while (k < a.size() && k < b.size() && a.get(k).clock == b.get(k).clock) {
+            k++;
+        }
+        Step gl = null;
+        Step gc = null;
+        boolean fromPort = false;
+        for (int i = k; i < a.size(); i++) {
+            if (a.get(i).generator) {
+                gl = a.get(i);
+                fromPort |= gl.fromPort;
+            }
+        }
+        for (int i = k; i < b.size(); i++) {
+            if (b.get(i).generator) {
+                gc = b.get(i);
+                fromPort |= gc.fromPort;
+            }
+        }
+        float pe;
+        Step pa = k < a.size() ? a.get(k) : null;
+        Step pb = k < b.size() ? b.get(k) : null;
+        if (pa != null && pb != null && pa.cell != null && pa.cell.equals(pb.cell) && pa.generator == pb.generator
+                && (pa.generator || gl != null || gc != null)) {
+            pe = coef.phaseErrorSame;
+        } else if (gl != null && gc != null) {
+            pe = coef.phaseErrorDiff;
+        } else if (gl != null || gc != null) {
+            pe = fromPort ? coef.phaseErrorIn : 0f;
+        } else {
+            pe = 0f;
+        }
+        float pj;
+        if (gl != null && gc != null && gl.cell.equals(gc.cell)) {
+            pj = 0f;
+        } else {
+            float x = gl == null ? 0f : gl.phaseJitter;
+            float y = gc == null ? 0f : gc.phaseJitter;
+            pj = (float) Math.sqrt(x * x + y * y);
+        }
+        return new float[]{pe, pj};
     }
 
     /** Whether two clocks derive from outputs of the same clock generator */
