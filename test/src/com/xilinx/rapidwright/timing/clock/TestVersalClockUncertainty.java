@@ -31,6 +31,7 @@ import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
 
 import com.xilinx.rapidwright.design.Unisim;
+import com.xilinx.rapidwright.edif.EDIFNetlist;
 
 /**
  * The Versal clock uncertainty terms beyond the clock jitter: the phase error (PE) by the lineage of the two clocks,
@@ -304,6 +305,27 @@ public class TestVersalClockUncertainty {
                 Assertions.assertEquals(120f, u.getHold(fb, o), 0.01f, other);
                 Assertions.assertEquals(120f, u.getSetup(o, fb), 0.01f, other);
             }
+        }
+    }
+
+    /**
+     * A clock network built from constraints alone (no netlist) keeps the names of the pins its clocks are defined
+     * on: the lineage terms find no cell for such a clock, and the uncertainty model is still built.
+     */
+    @Test
+    public void testClockNetworkWithoutNetlist() {
+        TimingConstraints tc = TimingConstraints.parse((EDIFNetlist) null, Arrays.asList(
+                "create_clock -period 10.000 -name p [get_ports clk]",
+                "create_clock -period 4.000 -name g [get_pins pll/CLKOUT0]"));
+        ClockNetwork cn = ClockNetwork.build((EDIFNetlist) null, tc);
+        int p = cn.getClock("p").getId();
+        int g = cn.getClock("g").getId();
+        Assertions.assertNull(cn.getSourceCell(cn.getClock("g")));
+        for (String grade : new String[]{"2MP", "1LP"}) {
+            ClockData data = ClockData.get("versal_gen1", grade);
+            UncertaintyModel u = data.createUncertaintyModel(cn, tc);
+            Assertions.assertTrue(Float.isFinite(u.getSetup(p, g)) && Float.isFinite(u.getHold(g, p)), grade);
+            Assertions.assertTrue(Float.isFinite(u.getSetup(g, g)) && Float.isFinite(u.getHold(g, g)), grade);
         }
     }
 

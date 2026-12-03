@@ -685,9 +685,9 @@ public final class ClockNetwork {
         return v == null ? null : v.getValue().replace("\"", "").trim();
     }
 
-    /** The leaf cell of a hierarchical cell name, null if none */
+    /** The leaf cell of a hierarchical cell name, null if none (or if the network was built without a netlist) */
     private EDIFCellInst getLeafCell(String cellName) {
-        if (cellName == null) return null;
+        if (cellName == null || netlist == null) return null;
         EDIFHierCellInst hc = netlist.getHierCellInstFromName(cellName);
         return hc == null ? null : hc.getInst();
     }
