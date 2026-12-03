@@ -115,6 +115,18 @@ public class TestClockLeaveDirectionTerms {
         Assertions.assertFalse(p.dependsOnDirection(t));
         Assertions.assertTrue(p.dependsOnLeave(t));
         Assertions.assertEquals(TAP_Y * 7, p.getLeaveDelay(t, Corner.SLOW_MIN.ordinal(), 0, -7, true, len), 1e-3f);
+        // What a class depends on follows the terms set and the classes added after it was first asked for
+        p.setClassTerm("T", Corner.FAST_MAX, Term.ENTER_HIGH_LEN, ENTER_HIGH_LEN);
+        Assertions.assertTrue(p.dependsOnDirection(t));
+        Assertions.assertTrue(p.dependsOnEntryEnd(t));
+        Assertions.assertTrue(p.dependsOnLengthWhenLeft(t));
+        Assertions.assertFalse(p.dependsOnEntryEnd(d));
+        int added = p.addClass("N");
+        Assertions.assertFalse(p.dependsOnDirection(added));
+        Assertions.assertFalse(p.dependsOnLeave(added));
+        p.setClassTerm("T", Corner.FAST_MAX, Term.ENTER_HIGH_LEN, 0f);
+        Assertions.assertFalse(p.dependsOnDirection(t));
+        Assertions.assertTrue(p.dependsOnLeave(t));
     }
 
     /**

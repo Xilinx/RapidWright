@@ -102,6 +102,13 @@ public class TestClockInEdgeTerm {
             Assertions.assertThrows(IllegalArgumentException.class, () -> p.setInEdgeTerm("M", Corner.SLOW_MAX, bad,
                     1f), bad);
         }
+        // A class depends on the term from its first line other than 0, also when set after it was asked for
+        p.setInEdgeTerm("A", Corner.FAST_MAX, "inEdge:.:loc:.", 0f);
+        Assertions.assertFalse(p.dependsOnInEdge(a));
+        p.setInEdgeTerm("A", Corner.FAST_MAX, "inEdge:.:loc:.", 2f);
+        Assertions.assertTrue(p.dependsOnInEdge(a));
+        Assertions.assertEquals(2f, p.getInEdgeDelay(a, Corner.FAST_MAX.ordinal(), b, ClockDelayParams.IN_EDGE_LOC, m),
+                1e-6f);
     }
 
     private static Map<String, Object> map(Object... kv) {

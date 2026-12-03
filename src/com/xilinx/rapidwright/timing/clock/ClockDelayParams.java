@@ -114,6 +114,23 @@ final class ClockDelayParams {
     /** The prefix of the names of the multiplexer classes, see {@link Term#INTO_MUX} */
     static final String MUX_CLASS_PREFIX = "CLK_GCLK_MUX";
 
+    /** Feature of a class (see {@link #getFeatures(int)}): a term of the span of its nodes */
+    static final int HAS_SPAN = 1;
+    /** Feature of a class: a tap term ({@link Term#TAP_X} or {@link Term#TAP_Y}) */
+    static final int HAS_TAP = 1 << 1;
+    /** Feature of a class: a term of the tap direction or of the entry end (see {@link Term#TAP_Y_DOWN}) */
+    static final int HAS_DIRECTION = 1 << 2;
+    /** Feature of a class: a term of the entry end ({@link Term#ENTER_HIGH} or {@link Term#ENTER_HIGH_LEN}) */
+    static final int HAS_ENTRY_END = 1 << 3;
+    /** Feature of a class: a length scaled leave term ({@link Term#TAP_Y_DOWN_LEN} or {@link Term#ENTER_HIGH_LEN}) */
+    static final int HAS_LEAVE_LENGTH = 1 << 4;
+    /** Feature of a class: an {@link Term#INTO_MUX} term */
+    static final int HAS_INTO_MUX = 1 << 5;
+    /** Feature of a class: an entering-edge term line other than 0 (see {@link #setInEdgeTerm}) */
+    static final int HAS_IN_EDGE = 1 << 6;
+    /** Feature of a class: it is a multiplexer class (its name starts with {@value #MUX_CLASS_PREFIX}) */
+    static final int IS_MUX = 1 << 7;
+
     /** Delay of a general interconnect node of a clock route, from the data interconnect model */
     @FunctionalInterface
     interface DataNodeDelay {
@@ -129,6 +146,8 @@ final class ClockDelayParams {
     private final Map<String, Integer> classIndex = new HashMap<>();
     /** [term][corner][class] */
     private final float[][][] classTerms = new float[NUM_TERMS][NUM_CORNERS][0];
+    /** The features of each class, null until asked for after a class, term or line was set */
+    private volatile int[] features;
     private final float[] routeScale = {1f, 1f, 1f, 1f};
     private final List<Pattern> tapPatterns = new ArrayList<>();
     private final List<float[][]> tapDelays = new ArrayList<>();
@@ -175,6 +194,7 @@ final class ClockDelayParams {
         int idx = classNames.size();
         classNames.add(name);
         classIndex.put(name, idx);
+        features = null;
         for (int t = 0; t < NUM_TERMS; t++) {
             for (int c = 0; c < NUM_CORNERS; c++) {
                 classTerms[t][c] = Arrays.copyOf(classTerms[t][c], idx + 1);
@@ -203,6 +223,7 @@ final class ClockDelayParams {
     void setClassTerm(String name, Corner corner, Term term, float value) {
         int cls = addClass(name);
         classTerms[term.ordinal()][corner.ordinal()][cls] = value;
+        features = null;
     }
 
     /** @return A delay term of a node class at a corner ordinal. */
@@ -294,19 +315,19 @@ final class ClockDelayParams {
 
     /** Whether a class has a term of the tap direction or the entry end at any corner (see {@link Term#TAP_Y_DOWN}). */
     boolean dependsOnDirection(int cls) {
-        return dependsOnEntryEnd(cls) || anyTerm(cls, Term.TAP_Y_DOWN, Term.TAP_Y_DOWN_LEN);
+        return (getFeatures(cls) & HAS_DIRECTION) != 0;
     }
 
     /** Whether a class has a term of the end it is entered at at any corner ({@link Term#ENTER_HIGH} or
      * {@link Term#ENTER_HIGH_LEN}). */
     boolean dependsOnEntryEnd(int cls) {
-        return anyTerm(cls, Term.ENTER_HIGH, Term.ENTER_HIGH_LEN);
+        return (getFeatures(cls) & HAS_ENTRY_END) != 0;
     }
 
     /** Whether a class has a length scaled leave term at any corner ({@link Term#TAP_Y_DOWN_LEN} or
      * {@link Term#ENTER_HIGH_LEN}). */
     boolean dependsOnLengthWhenLeft(int cls) {
-        return anyTerm(cls, Term.TAP_Y_DOWN_LEN, Term.ENTER_HIGH_LEN);
+        return (getFeatures(cls) & HAS_LEAVE_LENGTH) != 0;
     }
 
     private boolean anyTerm(int cls, Term... terms) {
@@ -321,6 +342,33 @@ final class ClockDelayParams {
     }
 
     /**
+     * Gets what the delay of a class depends on: the features ({@link #HAS_SPAN}, {@link #HAS_TAP}, ...) of its terms
+     * and entering-edge lines at any corner, and of its name. The features of all classes are computed on the first
+     * call after a class, term or line was set, so that timing a route node tests a bit rather than its class's terms.
+     * @param cls The class index.
+     * @return The features, as a set of bits.
+     */
+    int getFeatures(int cls) {
+        int[] f = features;
+        if (f == null) {
+            f = new int[classNames.size()];
+            for (int k = 0; k < f.length; k++) {
+                boolean entryEnd = anyTerm(k, Term.ENTER_HIGH, Term.ENTER_HIGH_LEN);
+                f[k] = (anyTerm(k, Term.LENGTH, Term.CR_COL, Term.CR_ROW, Term.SLR) ? HAS_SPAN : 0)
+                        | (anyTerm(k, Term.TAP_X, Term.TAP_Y) ? HAS_TAP : 0)
+                        | (entryEnd || anyTerm(k, Term.TAP_Y_DOWN, Term.TAP_Y_DOWN_LEN) ? HAS_DIRECTION : 0)
+                        | (entryEnd ? HAS_ENTRY_END : 0)
+                        | (anyTerm(k, Term.TAP_Y_DOWN_LEN, Term.ENTER_HIGH_LEN) ? HAS_LEAVE_LENGTH : 0)
+                        | (anyTerm(k, Term.INTO_MUX) ? HAS_INTO_MUX : 0)
+                        | (hasInEdgeLine(k) ? HAS_IN_EDGE : 0)
+                        | (classNames.get(k).startsWith(MUX_CLASS_PREFIX) ? IS_MUX : 0);
+            }
+            features = f;
+        }
+        return f[cls];
+    }
+
+    /**
      * Gets the delay a node of a class adds when the node it drives is a multiplexer ({@link Term#INTO_MUX}).
      * @param cls The class index.
      * @param corner The corner ordinal.
@@ -332,17 +380,12 @@ final class ClockDelayParams {
 
     /** Whether a class has an {@link Term#INTO_MUX} term at any corner. */
     boolean dependsOnIntoMux(int cls) {
-        for (int c = 0; c < NUM_CORNERS; c++) {
-            if (term(Term.INTO_MUX, c, cls) != 0) {
-                return true;
-            }
-        }
-        return false;
+        return (getFeatures(cls) & HAS_INTO_MUX) != 0;
     }
 
     /** Whether a class is a multiplexer class (its name starts with {@value #MUX_CLASS_PREFIX}). */
     boolean isMuxClass(int cls) {
-        return classNames.get(cls).startsWith(MUX_CLASS_PREFIX);
+        return (getFeatures(cls) & IS_MUX) != 0;
     }
 
     /** The direction of the edge into a node, see {@link #setInEdgeTerm}: the leaving PIP in the entering one's tile */
@@ -419,10 +462,15 @@ final class ClockDelayParams {
                 .computeIfAbsent(key, (k) -> new InEdgeLine(Pattern.compile(f[1]), dir, Pattern.compile(f[3])));
         line.value[corner.ordinal()] = value;
         inEdgeSums.clear();
+        features = null;
     }
 
     /** Whether a class has an entering-edge term line with a value other than 0 at any corner. */
     boolean dependsOnInEdge(int cls) {
+        return cls >= 0 && (getFeatures(cls) & HAS_IN_EDGE) != 0;
+    }
+
+    private boolean hasInEdgeLine(int cls) {
         Map<String, InEdgeLine> lines = inEdgeLines.get(cls);
         if (lines == null) {
             return false;
@@ -448,22 +496,24 @@ final class ClockDelayParams {
     }
 
     /**
-     * Gets the delay a node of a class adds by its entering-edge term: the sum of its lines matching the classes of
+     * Gets the entering-edge term of a node of a class at every corner: the sum of its lines matching the classes of
      * the node driving it and of the node it drives and the direction of the edge into it (see
      * {@link #setInEdgeTerm}). A driver or driven node without a class matches no line.
      * @param cls The class index of the node.
-     * @param corner The corner ordinal.
      * @param driverCls The class index of the node driving it in the route, negative if it has none.
      * @param dir The direction: {@link #IN_EDGE_LOC}, {@link #IN_EDGE_UP} or {@link #IN_EDGE_DN}.
      * @param drivenCls The class index of the node it drives (the end node of the PIP leaving it), negative if it has
      *                  none.
-     * @return The delay in ps, scaled (it may be negative).
+     * @return The sums in ps by corner ordinal, before the route scale (they may be negative), not to be modified;
+     *         null if the driver or the driven node has no class.
      */
-    float getInEdgeDelay(int cls, int corner, int driverCls, int dir, int drivenCls) {
+    float[] getInEdgeSums(int cls, int driverCls, int dir, int drivenCls) {
         if (driverCls < 0 || drivenCls < 0) {
-            return 0f;
+            return null;
         }
-        float[] sum = inEdgeSums.computeIfAbsent(inEdgeKey(cls, driverCls, dir, drivenCls), (k) -> {
+        Long key = inEdgeKey(cls, driverCls, dir, drivenCls);
+        float[] sum = inEdgeSums.get(key);
+        return sum != null ? sum : inEdgeSums.computeIfAbsent(key, (k) -> {
             float[] s = new float[NUM_CORNERS];
             Map<String, InEdgeLine> lines = inEdgeLines.get(cls);
             if (lines == null) {
@@ -480,7 +530,20 @@ final class ClockDelayParams {
             }
             return s;
         });
-        return sum[corner] * routeScale[corner];
+    }
+
+    /**
+     * Gets the delay a node of a class adds by its entering-edge term at a corner (see {@link #getInEdgeSums}).
+     * @param cls The class index of the node.
+     * @param corner The corner ordinal.
+     * @param driverCls The class index of the node driving it in the route, negative if it has none.
+     * @param dir The direction: {@link #IN_EDGE_LOC}, {@link #IN_EDGE_UP} or {@link #IN_EDGE_DN}.
+     * @param drivenCls The class index of the node it drives, negative if it has none.
+     * @return The delay in ps, scaled (it may be negative).
+     */
+    float getInEdgeDelay(int cls, int corner, int driverCls, int dir, int drivenCls) {
+        float[] sum = getInEdgeSums(cls, driverCls, dir, drivenCls);
+        return sum == null ? 0f : sum[corner] * routeScale[corner];
     }
 
     /**
@@ -538,23 +601,12 @@ final class ClockDelayParams {
 
     /** Whether the delay of a class depends on the span of its nodes at any corner. */
     boolean dependsOnSpan(int cls) {
-        for (int c = 0; c < NUM_CORNERS; c++) {
-            if (term(Term.LENGTH, c, cls) != 0 || term(Term.CR_COL, c, cls) != 0 || term(Term.CR_ROW, c, cls) != 0
-                    || term(Term.SLR, c, cls) != 0) {
-                return true;
-            }
-        }
-        return false;
+        return (getFeatures(cls) & HAS_SPAN) != 0;
     }
 
     /** Whether a class has a tap term at any corner. */
     boolean dependsOnLeave(int cls) {
-        for (int c = 0; c < NUM_CORNERS; c++) {
-            if (term(Term.TAP_X, c, cls) != 0 || term(Term.TAP_Y, c, cls) != 0) {
-                return true;
-            }
-        }
-        return false;
+        return (getFeatures(cls) & HAS_TAP) != 0;
     }
 
     // ------------------------------------------------------------------------------------------
