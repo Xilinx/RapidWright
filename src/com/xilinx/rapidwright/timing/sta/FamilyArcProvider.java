@@ -123,6 +123,8 @@ public class FamilyArcProvider implements StaArcProvider {
     /** The series of the device, for the default property values of cells */
     private final Series series;
     private final Set<String> unknownCellTypes = ConcurrentHashMap.newKeySet();
+    /** The pins that the constraints fix at a value and the constants that follow from them; null if none */
+    private volatile ConstantPins constants;
     private final AtomicLong numCellArcs = new AtomicLong();
     private final AtomicLong numMissingConfig = new AtomicLong();
 
@@ -782,6 +784,20 @@ public class FamilyArcProvider implements StaArcProvider {
         return lib.scale(d[idx], deviceName, speedGrade, cellType, arc, category, role, idx);
     }
 
+    /**
+     * Sets the pins that the constraints of the design fix at a logic value ({@code set_case_analysis}),
+     * before the graph is built: the cells then get no timing arc from, into or through a pin that never
+     * changes and a constant net no edge, as Vivado's timing analysis disables them. A value on an output
+     * pin of any placed cell makes its net a constant, and the constants propagate through the LUTs (see
+     * {@link ConstantPins}). An input that never changes, by its own value or on a constant net, has no
+     * edge from its net at any cell; the arcs from it are only left out for the cells of the slices.
+     * @param caseValues The values (0 or 1) of the pins, by pin name (the hierarchical name of the cell,
+     *                   '/' and the name of the port instance); null or empty for none.
+     */
+    public void setCaseAnalysis(Map<String, Integer> caseValues) {
+        constants = caseValues == null || caseValues.isEmpty() ? null : ConstantPins.of(design, caseValues);
+    }
+
     @Override
     public void addCellArcs(CellArcs ca) {
         Cell c = ca.getCell();
@@ -804,10 +820,14 @@ public class FamilyArcProvider implements StaArcProvider {
         }
         Map<String, String> attrs = getProperties(series, c, typeArcs.cfgKeys);
         String category = typeArcs.category;
+        // The pins of the cell that the constraints fix at a value, or that are constants because of them
+        ConstantPins constants = this.constants;
+        boolean constantPins = constants != null && constants.hasConstantPin(c);
         // A LUT's inputs that its function does not depend on have no arcs
         int lutSize = LutInputs.getSize(cellType);
         // (with the constant inputs fixed at their values, as Vivado's constant propagation does)
-        int lutInputs = lutSize > 0 ? LutInputs.getDependencies(design, c, ca.getCellInst(), lutSize, true) : -1;
+        int lutInputs = lutSize > 0 ? LutInputs.getDependencies(design, c, ca.getCellInst(), lutSize, true,
+                constantPins ? constants.getLutConstants(c) : 0) : -1;
         // The DSP multiplexer, adder and pre-adder inputs that constant control inputs (OPMODE, ALUMODE,
         // CARRYINSEL, INMODE) deselect have no arcs
         DspControl dsp = DspControl.isControlled(dspType(cellType)) ? DspControl.of(c) : null;
@@ -929,9 +949,13 @@ public class FamilyArcProvider implements StaArcProvider {
                     EDIFPortInst fp = ports.get(from);
                     if (!fp.isInput()) continue;
                     if (lutInputs >= 0 && !LutInputs.isUsed(fp.getName(), lutInputs)) continue;
+                    // (The inputs of a LUT that are constants are not in its dependencies; this is for the
+                    // other cells of the slices, e.g. the two LUTs of a carry LUT)
+                    if (constantPins && constants.isConstantInput(c, fp.getName())) continue;
                     for (int to : tos) {
                         EDIFPortInst tp = ports.get(to);
                         if (!tp.isOutput()) continue;
+                        if (constantPins && constants.isConstantOutput(c, tp.getName())) continue;
                         if (isLutCarryInput(cellType, fp.getName(), tp.getName())) continue;
                         FittedCellArcLibrary.Result r = lib.lookup(cellType, bel, site, role, key.getFrom(), -1,
                                 key.getTo(), -1, attrs, busBase(fp.getName()), busBase(tp.getName()));
@@ -945,6 +969,14 @@ public class FamilyArcProvider implements StaArcProvider {
             FittedCellArcLibrary.Result r = lib.lookup(cellType, bel, site, role, key.getFrom(), -1, key.getTo(), -1,
                     attrs, null, null);
             if (r.getArc() == null || r.getMismatch() >= FittedCellArcLibrary.REGISTER_MISMATCH) continue;
+            if (constantPins) {
+                // No arc into an output that never changes
+                List<Integer> changing = new ArrayList<>(tos.size());
+                for (int to : tos) {
+                    if (!constants.isConstantOutput(c, ports.get(to).getName())) changing.add(to);
+                }
+                tos = changing;
+            }
             addBusArcs(ca, r.getArc(), froms, tos, kind, cellType, category, role);
         }
     }
@@ -1104,6 +1136,12 @@ public class FamilyArcProvider implements StaArcProvider {
         Cell srcCell = arc.sourceCell;
         Cell dstCell = arc.sinkCell;
         if (srcCell == null || dstCell == null || srcCell.getSiteInst() == null || dstCell.getSiteInst() == null) {
+            return false;
+        }
+        // No edge from an output or into an input that never changes
+        ConstantPins constants = this.constants;
+        if (constants != null && (constants.isConstantOutput(srcCell, arc.sourcePin.getPortInst().getName())
+                || constants.isConstantInput(dstCell, arc.sinkPin.getPortInst().getName()))) {
             return false;
         }
         float[] d = new float[3];

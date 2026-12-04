@@ -109,6 +109,8 @@ public class TimingManager {
     private ClockNodeDelayModel clockNodeModel;
     /** The design's timing constraints, parsed once by the router's constructor (null otherwise) */
     private TimingConstraints designConstraints;
+    /** The constraints that {@link #build} read, for the {@link #createAnalysis()} that follows it; null otherwise */
+    private TimingConstraints buildConstraints;
     /** The provider of the timing graph's arcs */
     private FamilyArcProvider arcProvider;
     /**
@@ -220,6 +222,14 @@ public class TimingManager {
     private StaGraph build(Collection<Net> targetNets, boolean isPartialRouting) {
         if (routerTimer != null) routerTimer.createRuntimeTracker("build timing graph", "Initialization").start();
         arcProvider = createArcProvider();
+        // The pins that the constraints fix at a value time nothing, nor do the constants that follow from them
+        try {
+            buildConstraints = designConstraints != null ? designConstraints : TimingConstraints.fromDesign(design);
+        } catch (RuntimeException e) {
+            // (Constraints that cannot be read are reported by createAnalysis())
+            buildConstraints = null;
+        }
+        arcProvider.setCaseAnalysis(buildConstraints == null ? null : buildConstraints.getCaseValues());
         StaGraphBuilder builder = new StaGraphBuilder(design, arcProvider);
         builder.setTimedNets(targetNets, isPartialRouting);
         StaGraph g = builder.build();
@@ -259,7 +269,9 @@ public class TimingManager {
         TimingConstraints constraints = null;
         ClockNetwork cn = null;
         try {
-            constraints = designConstraints != null ? designConstraints : TimingConstraints.fromDesign(design);
+            constraints = designConstraints != null ? designConstraints
+                    : buildConstraints != null ? buildConstraints : TimingConstraints.fromDesign(design);
+            buildConstraints = null;
             cn = ClockNetwork.build(design, constraints);
         } catch (RuntimeException e) {
             System.out.println("WARNING: Unable to trace the clocks of the design (" + e
