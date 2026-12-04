@@ -148,6 +148,15 @@ interface StaArcProvider {
         default void forceEndpoint(int pin, String clockPort) {
             forceEndpoint(pin);
         }
+
+        /**
+         * Marks a pin of the cell as no timing startpoint, even if it has out-edges and no in-edge: e.g.
+         * an output whose timing arcs are left out because their source pins never change (see
+         * {@link StaGraphAssembler#forceNoStartpoint(int)}).
+         * @param pin Port index or pseudo pin handle; the pin is only created if it has edges.
+         */
+        default void forceNoStartpoint(int pin) {
+        }
     }
 
     /**

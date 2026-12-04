@@ -790,7 +790,9 @@ public class FamilyArcProvider implements StaArcProvider {
      * changes and a constant net no edge, as Vivado's timing analysis disables them. A value on an output
      * pin of any placed cell makes its net a constant, and the constants propagate through the LUTs (see
      * {@link ConstantPins}). An input that never changes, by its own value or on a constant net, has no
-     * edge from its net at any cell; the arcs from it are only left out for the cells of the slices.
+     * edge from its net and no arc from it, whatever its cell, so that no path starts at it; nor does
+     * one start at an output that an arc is left out of for the constants (e.g. the output of a
+     * register whose clock pin has a value).
      * @param caseValues The values (0 or 1) of the pins, by pin name (the hierarchical name of the cell,
      *                   '/' and the name of the port instance); null or empty for none.
      */
@@ -828,6 +830,9 @@ public class FamilyArcProvider implements StaArcProvider {
         // (with the constant inputs fixed at their values, as Vivado's constant propagation does)
         int lutInputs = lutSize > 0 ? LutInputs.getDependencies(design, c, ca.getCellInst(), lutSize, true,
                 constantPins ? constants.getLutConstants(c) : 0) : -1;
+        // (and without them, to tell the arcs that the constants leave out)
+        int lutInputsBase = constantPins && lutSize > 0
+                ? LutInputs.getDependencies(design, c, ca.getCellInst(), lutSize, true, 0) : lutInputs;
         // The DSP multiplexer, adder and pre-adder inputs that constant control inputs (OPMODE, ALUMODE,
         // CARRYINSEL, INMODE) deselect have no arcs
         DspControl dsp = DspControl.isControlled(dspType(cellType)) ? DspControl.of(c) : null;
@@ -948,10 +953,11 @@ public class FamilyArcProvider implements StaArcProvider {
                 for (int from : froms) {
                     EDIFPortInst fp = ports.get(from);
                     if (!fp.isInput()) continue;
-                    if (lutInputs >= 0 && !LutInputs.isUsed(fp.getName(), lutInputs)) continue;
-                    // (The inputs of a LUT that are constants are not in its dependencies; this is for the
-                    // other cells of the slices, e.g. the two LUTs of a carry LUT)
-                    if (constantPins && constants.isConstantInput(c, fp.getName())) continue;
+                    // The arcs that the constants leave out: from an input that never changes, and from an
+                    // input of a LUT that its function, with the constants fixed, does not use
+                    boolean cut = constantPins && (constants.isConstantInput(c, fp.getName())
+                            || (lutInputs >= 0 && !LutInputs.isUsed(fp.getName(), lutInputs)));
+                    if (lutInputs >= 0 && !LutInputs.isUsed(fp.getName(), cut ? lutInputsBase : lutInputs)) continue;
                     for (int to : tos) {
                         EDIFPortInst tp = ports.get(to);
                         if (!tp.isOutput()) continue;
@@ -960,6 +966,11 @@ public class FamilyArcProvider implements StaArcProvider {
                         FittedCellArcLibrary.Result r = lib.lookup(cellType, bel, site, role, key.getFrom(), -1,
                                 key.getTo(), -1, attrs, busBase(fp.getName()), busBase(tp.getName()));
                         if (r.getArc() == null || r.getMismatch() >= FittedCellArcLibrary.REGISTER_MISMATCH) continue;
+                        if (cut) {
+                            // (No path starts at the output that this arc is left out of)
+                            ca.forceNoStartpoint(to);
+                            continue;
+                        }
                         addArc(ca, from, to, kind, r.getDelays(), cellType, r.getArc(), category, role);
                         numCellArcs.incrementAndGet();
                     }
@@ -970,14 +981,32 @@ public class FamilyArcProvider implements StaArcProvider {
                     attrs, null, null);
             if (r.getArc() == null || r.getMismatch() >= FittedCellArcLibrary.REGISTER_MISMATCH) continue;
             if (constantPins) {
-                // No arc into an output that never changes
-                List<Integer> changing = new ArrayList<>(tos.size());
+                // No arc from an input nor into an output that never changes, and no path starts at an
+                // output that such an input would have driven
+                List<Integer> changing = new ArrayList<>(froms.size());
+                for (int from : froms) {
+                    if (!constants.isConstantInput(c, ports.get(from).getName())) changing.add(from);
+                }
+                if (changing.size() < froms.size()) {
+                    forceNoStartpoints(ca, ports, tos);
+                }
+                froms = changing;
+                changing = new ArrayList<>(tos.size());
                 for (int to : tos) {
                     if (!constants.isConstantOutput(c, ports.get(to).getName())) changing.add(to);
                 }
                 tos = changing;
             }
             addBusArcs(ca, r.getArc(), froms, tos, kind, cellType, category, role);
+        }
+    }
+
+    /** Marks the outputs among pins of a cell as no startpoints (an arc into them is left out for a constant). */
+    private static void forceNoStartpoints(CellArcs ca, List<EDIFPortInst> ports, List<Integer> pins) {
+        for (int pin : pins) {
+            if (ports.get(pin).isOutput()) {
+                ca.forceNoStartpoint(pin);
+            }
         }
     }
 

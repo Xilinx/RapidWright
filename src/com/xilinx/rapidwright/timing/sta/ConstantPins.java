@@ -24,6 +24,7 @@
 package com.xilinx.rapidwright.timing.sta;
 
 import java.util.ArrayDeque;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.IdentityHashMap;
@@ -49,8 +50,13 @@ import com.xilinx.rapidwright.edif.EDIFPortInst;
  * value) makes the net of the pin a constant: the cell has no arc into that pin (a register launches
  * no path from it) and the net has no edge to its loads. A value set on an input pin fixes that input
  * of its cell alone: it has no edge from its net. A value set on a pin of a macro (e.g. a LUT6_2) is
- * that of the pins of the macro's cells that the pin connects inside it. An input that never changes,
- * by its own value or on a constant net, has no arcs either if its cell is one of a slice.
+ * that of the pins of the macro's cells that the pin connects inside it, through the macros that a
+ * macro is made of (e.g. a LUT RAM). An input that never changes, by its own value or on a constant
+ * net, has no arcs either, whatever its cell.
+ * <p>
+ * A value that the constraints set has precedence over a tie-off of the pin and over what follows from
+ * the other values: all the set values apply before any constant is derived, so that the result does
+ * not depend on the order of the constraints.
  * <p>
  * The constants propagate through the LUTs: the output of a LUT1 to LUT6 (also the LUT5 and LUT6 of a
  * LUT6_2) is a constant when the function, with the constant inputs fixed at their values (those tied
@@ -74,6 +80,8 @@ final class ConstantPins {
     private final Map<Cell, Set<String>> constantOutputs = new IdentityHashMap<>();
     /** The constant nets whose loads are still to be visited */
     private final ArrayDeque<EDIFHierNet> work = new ArrayDeque<>();
+    /** The LUT inputs that the constraints set, until all the set values are known; null afterwards */
+    private List<EDIFHierPortInst> setLutInputs = new ArrayList<>();
 
     private ConstantPins(Design design) {
         this.design = design;
@@ -89,8 +97,15 @@ final class ConstantPins {
      */
     static ConstantPins of(Design design, Map<String, Integer> caseValues) {
         ConstantPins constants = new ConstantPins(design);
+        // All the set values first, then what follows from them: an output that the values of a part of
+        // the inputs of its LUT seem to fix could be another with the rest of them
         for (Map.Entry<String, Integer> e : caseValues.entrySet()) {
             constants.setCaseValue(e.getKey(), e.getValue() != 0);
+        }
+        List<EDIFHierPortInst> lutInputs = constants.setLutInputs;
+        constants.setLutInputs = null;
+        for (EDIFHierPortInst pin : lutInputs) {
+            constants.setConstantOutputs(design.getCell(pin.getFullHierarchicalInstName()), pin);
         }
         constants.propagate();
         return constants;
@@ -143,34 +158,35 @@ final class ConstantPins {
         return lutConstants.containsKey(cell) || constantInputs.containsKey(cell) || constantOutputs.containsKey(cell);
     }
 
-    /**
-     * Fixes a pin at the value that the constraints set on it: a pin of a placed leaf cell, or the pins
-     * of the placed cells of a macro that a pin of the macro connects inside it (its inputs for an input
-     * of the macro, its output for an output).
-     */
+    /** Fixes the pin of a name at the value that the constraints set on it. */
     private void setCaseValue(String pinName, boolean value) {
         EDIFHierPortInst pin = netlist.getHierPortInstFromName(pinName);
         if (pin == null || pin.getPortInst().isTopLevelPort() || pin.getPortInst().getCellInst() == null) {
             return;
         }
-        if (!pin.getCellType().isMacro()) {
-            setCaseValue(pin, value);
-            return;
-        }
-        // (Only the pins of the cells of the macro itself: the net goes on outside it)
-        EDIFHierNet internal = pin.getInternalNet();
-        if (internal == null) {
-            return;
-        }
-        for (EDIFPortInst inner : internal.getNet().getPortInsts()) {
-            if (inner.getCellInst() != null && inner.isOutput() == pin.isOutput()) {
-                setCaseValue(new EDIFHierPortInst(internal.getHierarchicalInst(), inner), value);
-            }
-        }
+        setCaseValue(pin, value);
     }
 
-    /** Fixes a pin of a leaf cell at a value, if the cell is placed. */
+    /**
+     * Fixes a pin at the value that the constraints set on it: a pin of a placed leaf cell, or the pins
+     * of the placed cells of a macro that a pin of the macro connects inside it (its inputs for an input
+     * of the macro, its output for an output), through the macros inside the macro if any (e.g. the
+     * cells of a LUT RAM, each a macro of one cell).
+     */
     private void setCaseValue(EDIFHierPortInst pin, boolean value) {
+        if (pin.getCellType().isMacro()) {
+            // (Only the pins of the cells of the macro itself: the net goes on outside it)
+            EDIFHierNet internal = pin.getInternalNet();
+            if (internal == null) {
+                return;
+            }
+            for (EDIFPortInst inner : internal.getNet().getPortInsts()) {
+                if (inner.getCellInst() != null && inner.isOutput() == pin.isOutput()) {
+                    setCaseValue(new EDIFHierPortInst(internal.getHierarchicalInst(), inner), value);
+                }
+            }
+            return;
+        }
         Cell c = design.getCell(pin.getFullHierarchicalInstName());
         if (c == null || c.getBEL() == null || c.getSiteInst() == null) {
             return;
@@ -200,7 +216,7 @@ final class ConstantPins {
 
     /**
      * Fixes an input of a cell, and makes the outputs of a LUT whose function is then a constant
-     * constants.
+     * constants (once all the values that the constraints set are known).
      */
     private void setConstantInput(Cell c, EDIFHierPortInst pin, boolean value) {
         EDIFPortInst portInst = pin.getPortInst();
@@ -216,11 +232,28 @@ final class ConstantPins {
         }
         constants |= (1 << i) | (value ? 1 << (LutInputs.VALUE_SHIFT + i) : 0);
         lutConstants.put(c, constants);
-        EDIFCellInst cellInst = portInst.getCellInst();
+        if (setLutInputs != null) {
+            setLutInputs.add(pin);
+        } else {
+            setConstantOutputs(c, pin);
+        }
+    }
+
+    /**
+     * Makes the outputs of a LUT constants if its function, with its constant inputs fixed at their
+     * values, is one.
+     * @param c The LUT cell.
+     * @param pin One of its pins.
+     */
+    private void setConstantOutputs(Cell c, EDIFHierPortInst pin) {
+        EDIFCellInst cellInst = pin.getPortInst().getCellInst();
+        int lutSize = LutInputs.getSize(pin.getCellType().getName());
+        int v = LutInputs.getConstantOutput(design, c, cellInst, lutSize, getLutConstants(c));
+        if (v < 0) {
+            return;
+        }
         for (EDIFPortInst out : cellInst.getPortInsts()) {
-            if (!out.isOutput() || out.getNet() == null) continue;
-            int v = LutInputs.getConstantOutput(design, c, cellInst, lutSize, constants);
-            if (v >= 0) {
+            if (out.isOutput() && out.getNet() != null) {
                 setConstantOutput(c, new EDIFHierPortInst(pin.getHierarchicalInst(), out), v == 1);
             }
         }

@@ -24,7 +24,9 @@
 package com.xilinx.rapidwright.timing.sta;
 
 import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
@@ -34,8 +36,10 @@ import org.junit.jupiter.params.provider.ValueSource;
 import com.xilinx.rapidwright.design.Cell;
 import com.xilinx.rapidwright.design.Design;
 import com.xilinx.rapidwright.edif.EDIFCell;
+import com.xilinx.rapidwright.edif.EDIFCellInst;
 import com.xilinx.rapidwright.edif.EDIFHierCellInst;
 import com.xilinx.rapidwright.edif.EDIFHierPortInst;
+import com.xilinx.rapidwright.edif.EDIFNet;
 import com.xilinx.rapidwright.edif.EDIFNetlist;
 import com.xilinx.rapidwright.edif.EDIFPortInst;
 import com.xilinx.rapidwright.support.RapidWrightDCP;
@@ -58,6 +62,16 @@ public class TestConstantPins {
         int constant;
         int other;
         int lutSize;
+    }
+
+    /** A LUT with an input tied to power or ground and two inputs on other nets */
+    private static final class TiedLut {
+        String name;
+        int size;
+        int tied;
+        boolean tiedValue;
+        int first;
+        int second;
     }
 
     private static boolean hasOutEdge(StaGraph g, String pinName, byte kind) {
@@ -136,6 +150,58 @@ public class TestConstantPins {
         t.lut.getEDIFHierCellInst().getInst().addProperty("INIT", (1 << t.lutSize) + "'h" + Long.toHexString(init));
     }
 
+    /**
+     * Finds a LUT (not one of a LUT6_2) with an input tied to power or ground, two inputs on other nets that the
+     * graph has edges into, and loads.
+     */
+    private static TiedLut findTiedLut(Design d, StaGraph g) {
+        for (Cell c : d.getCells()) {
+            int n = LutInputs.getSize(c.getType());
+            EDIFHierCellInst inst = c.getEDIFHierCellInst();
+            EDIFCell parent = c.getParentCell();
+            if (n < 3 || inst == null || c.getBEL() == null || c.isRoutethru()
+                    || (parent != null && parent.getName().equals("LUT6_2"))) continue;
+            TiedLut t = new TiedLut();
+            t.name = inst.getFullHierarchicalInstName();
+            t.size = n;
+            t.tied = -1;
+            t.first = -1;
+            t.second = -1;
+            if (outDegree(g, t.name + "/O") == 0) continue;
+            for (int i = 0; i < n; i++) {
+                EDIFPortInst p = inst.getInst().getPortInst("I" + i);
+                if (p == null || p.getNet() == null) continue;
+                if (p.getNet().isGND() || p.getNet().isVCC()) {
+                    t.tied = i;
+                    t.tiedValue = p.getNet().isVCC();
+                } else if (inDegree(g, t.name + "/I" + i) == 1) {
+                    if (t.first < 0) {
+                        t.first = i;
+                    } else if (t.second < 0) {
+                        t.second = i;
+                    }
+                }
+            }
+            if (t.tied >= 0 && t.second >= 0) {
+                return t;
+            }
+        }
+        return null;
+    }
+
+    /** Sets the function of a LUT: its first input with the tied input as it is tied, else its second input. */
+    private static void setFunction(Design d, TiedLut t) {
+        long init = 0;
+        for (int row = 0; row < (1 << t.size); row++) {
+            boolean selected = (((row >> t.tied) & 1) != 0) == t.tiedValue;
+            if (((row >> (selected ? t.first : t.second)) & 1) != 0) {
+                init |= 1L << row;
+            }
+        }
+        EDIFCellInst inst = d.getCell(t.name).getEDIFHierCellInst().getInst();
+        inst.addProperty("INIT", (1 << t.size) + "'h" + Long.toHexString(init));
+    }
+
     /** The number of edges into a pin of a graph, 0 if the graph does not have the pin */
     private static int inDegree(StaGraph g, String pinName) {
         int p = g.getPin(pinName);
@@ -146,6 +212,31 @@ public class TestConstantPins {
     private static int outDegree(StaGraph g, String pinName) {
         int p = g.getPin(pinName);
         return p < 0 ? 0 : g.getOutDegree(p);
+    }
+
+    /** Whether a graph starts paths at a pin */
+    private static boolean isStart(StaGraph g, String pinName) {
+        int p = g.getPin(pinName);
+        return p >= 0 && g.isPinKind(p, StaGraph.PIN_START);
+    }
+
+    /** The name of a pin, as the constraints name it */
+    private static String getName(EDIFHierPortInst pin) {
+        return pin.getFullHierarchicalInstName() + "/" + pin.getPortInst().getName();
+    }
+
+    /** The pin of the instance of a cell that a pin of a cell inside it connects to, null if none */
+    private static EDIFHierPortInst getPinOfParent(EDIFHierPortInst pin) {
+        EDIFNet net = pin == null ? null : pin.getPortInst().getNet();
+        if (net == null) {
+            return null;
+        }
+        for (EDIFPortInst p : net.getPortInsts()) {
+            if (p.isTopLevelPort()) {
+                return new EDIFHierPortInst(pin.getHierarchicalInst(), p).getPortInParent();
+            }
+        }
+        return null;
     }
 
     /**
@@ -255,6 +346,65 @@ public class TestConstantPins {
     }
 
     /**
+     * A value that the constraints set on the clock pin of a flip-flop leaves it without a clock-to-output arc:
+     * its output keeps the edges to its loads, but no path starts there.
+     */
+    @ParameterizedTest
+    @ValueSource(strings = {"picoblaze_2022.2.dcp", "picoblaze_ooc_X10Y235_2022_1.dcp"})
+    public void testCaseAnalysisOfClockPin(String dcp) {
+        Design d = RapidWrightDCP.loadDCP(dcp);
+        FamilyArcProvider provider = new FamilyArcProvider(d, Corner.SLOW_MAX);
+        StaGraph g = build(d, provider);
+        Target t = findTarget(d, g);
+        Assertions.assertNotNull(t);
+        String ffName = t.ff.getEDIFHierCellInst().getFullHierarchicalInstName();
+        int loads = outDegree(g, ffName + "/Q");
+        Assertions.assertTrue(loads > 0);
+        Assertions.assertTrue(isStart(g, ffName + "/C"));
+        provider.setCaseAnalysis(Collections.singletonMap(ffName + "/C", 0));
+        g = build(d, provider);
+        Assertions.assertFalse(hasOutEdge(g, ffName + "/C", StaGraph.CLK_TO_Q));
+        Assertions.assertEquals(0, inDegree(g, ffName + "/Q"));
+        Assertions.assertEquals(loads, outDegree(g, ffName + "/Q"));
+        Assertions.assertFalse(isStart(g, ffName + "/Q"));
+        Assertions.assertFalse(isStart(g, ffName + "/C"));
+    }
+
+    /**
+     * A value on an input that a LUT does not use leaves out no arc: the output of the LUT, here a startpoint
+     * since the one input that its function uses is not connected, stays one.
+     */
+    @Test
+    public void testCaseAnalysisOfUnusedInput() {
+        Design d = RapidWrightDCP.loadDCP("picoblaze_2022.2.dcp");
+        FamilyArcProvider provider = new FamilyArcProvider(d, Corner.SLOW_MAX);
+        Target t = findTarget(d, build(d, provider));
+        Assertions.assertNotNull(t);
+        String lutName = t.lut.getEDIFHierCellInst().getFullHierarchicalInstName();
+        // The same LUT in a new copy of the design: its function is its input "other", which is disconnected
+        d = RapidWrightDCP.loadDCP("picoblaze_2022.2.dcp");
+        provider = new FamilyArcProvider(d, Corner.SLOW_MAX);
+        EDIFCellInst inst = d.getCell(lutName).getEDIFHierCellInst().getInst();
+        EDIFPortInst other = inst.getPortInst("I" + t.other);
+        other.getNet().removePortInst(other);
+        inst.removePortInst(other);
+        long init = 0;
+        for (int row = 0; row < (1 << t.lutSize); row++) {
+            if (((row >> t.other) & 1) != 0) {
+                init |= 1L << row;
+            }
+        }
+        inst.addProperty("INIT", (1 << t.lutSize) + "'h" + Long.toHexString(init));
+        StaGraph g = build(d, provider);
+        Assertions.assertEquals(0, inDegree(g, lutName + "/O"));
+        Assertions.assertTrue(isStart(g, lutName + "/O"));
+        provider.setCaseAnalysis(Collections.singletonMap(lutName + "/I" + t.constant, 0));
+        g = build(d, provider);
+        Assertions.assertEquals(0, inDegree(g, lutName + "/I" + t.constant));
+        Assertions.assertTrue(isStart(g, lutName + "/O"));
+    }
+
+    /**
      * A value on a pin of a LUT6_2 is that of the pins of its two LUTs that the pin connects: an input fixes
      * that input of both, an output only the LUT that drives it.
      */
@@ -304,6 +454,165 @@ public class TestConstantPins {
         Assertions.assertEquals(0, inDegree(g, macro + "/LUT6/O"));
         Assertions.assertEquals(0, outDegree(g, macro + "/LUT6/O"));
         Assertions.assertTrue(hasOutEdge(g, macro + "/LUT5/I" + input, StaGraph.CELL_COMB));
+    }
+
+    /**
+     * A value on a pin of a macro made of macros (the LUT RAMs of a Versal device) is that of the pins of the
+     * cells inside them.
+     */
+    @Test
+    public void testCaseAnalysisOfNestedMacroPins() {
+        Design d = RapidWrightDCP.loadDCP("picoblaze_2022.2.dcp");
+        FamilyArcProvider provider = new FamilyArcProvider(d, Corner.SLOW_MAX);
+        StaGraph g = build(d, provider);
+        // A cell of a macro inside a macro, with an output and an input that the graph times
+        EDIFHierPortInst output = null;
+        EDIFHierPortInst input = null;
+        for (Cell c : d.getCells()) {
+            EDIFHierCellInst inst = c.getEDIFHierCellInst();
+            if (inst == null || c.getBEL() == null || c.isRoutethru()) continue;
+            EDIFHierCellInst inner = inst.getParent();
+            if (inner == null || inner.isTopLevelInst() || !inner.getCellType().isMacro()) continue;
+            EDIFHierCellInst outer = inner.getParent();
+            if (outer == null || outer.isTopLevelInst() || !outer.getCellType().isMacro()) continue;
+            String name = inst.getFullHierarchicalInstName();
+            EDIFPortInst o = inst.getInst().getPortInst("O");
+            if (o == null || inDegree(g, name + "/O") == 0 || outDegree(g, name + "/O") == 0) continue;
+            for (EDIFPortInst p : inst.getInst().getPortInsts()) {
+                if (p.isInput() && hasOutEdge(g, name + "/" + p.getName(), StaGraph.CELL_COMB)
+                        && inDegree(g, name + "/" + p.getName()) == 1) {
+                    input = new EDIFHierPortInst(inner, p);
+                    break;
+                }
+            }
+            if (input != null) {
+                output = new EDIFHierPortInst(inner, o);
+                break;
+            }
+        }
+        Assertions.assertNotNull(output, "no cell of a macro inside a macro with a timed input and output");
+
+        // An output of the outer macro: the cell has no arc into its output, which has no edge to its loads
+        EDIFHierPortInst macroPin = getPinOfParent(getPinOfParent(output));
+        Assertions.assertNotNull(macroPin);
+        provider.setCaseAnalysis(Collections.singletonMap(getName(macroPin), 1));
+        g = build(d, provider);
+        Assertions.assertEquals(0, inDegree(g, getName(output)));
+        Assertions.assertEquals(0, outDegree(g, getName(output)));
+
+        // An input of the outer macro: the cell has no edge into its input and no arc from it
+        macroPin = getPinOfParent(getPinOfParent(input));
+        Assertions.assertNotNull(macroPin);
+        provider.setCaseAnalysis(Collections.singletonMap(getName(macroPin), 0));
+        g = build(d, provider);
+        Assertions.assertEquals(0, inDegree(g, getName(input)));
+        Assertions.assertEquals(0, outDegree(g, getName(input)));
+        Assertions.assertTrue(inDegree(g, getName(output)) > 0);
+    }
+
+    /**
+     * A value that the constraints set on a tied input of a LUT has precedence over the tie-off, whatever the
+     * order of the values: what another value makes of the output with the tie-off does not stay.
+     */
+    @ParameterizedTest
+    @ValueSource(strings = {"picoblaze_2022.2.dcp", "picoblaze_ooc_X10Y235_2022_1.dcp"})
+    public void testCaseAnalysisOrder(String dcp) {
+        Design d = RapidWrightDCP.loadDCP(dcp);
+        FamilyArcProvider provider = new FamilyArcProvider(d, Corner.SLOW_MAX);
+        StaGraph g = build(d, provider);
+        TiedLut t = findTiedLut(d, g);
+        Assertions.assertNotNull(t, "no LUT with a tied input and two inputs on other nets");
+        String lutName = t.name;
+        int size = t.size;
+        int tied = t.tied;
+        int first = t.first;
+        int second = t.second;
+        boolean tiedValue = t.tiedValue;
+
+        // The LUT: its first input with the tied input as it is tied, else its second input
+        setFunction(d, t);
+        g = build(d, provider);
+        Assertions.assertTrue(hasOutEdge(g, lutName + "/I" + first, StaGraph.CELL_COMB));
+        Assertions.assertFalse(hasOutEdge(g, lutName + "/I" + second, StaGraph.CELL_COMB));
+
+        // The first input at 1 and the tied input at the opposite of its tie-off: the LUT is its second input,
+        // and not the 1 that the first input makes of it with the tie-off
+        String[] pins = {lutName + "/I" + first, lutName + "/I" + tied};
+        int[] values = {1, tiedValue ? 0 : 1};
+        for (int order = 0; order < 2; order++) {
+            Map<String, Integer> caseValues = new LinkedHashMap<>();
+            caseValues.put(pins[order], values[order]);
+            caseValues.put(pins[1 - order], values[1 - order]);
+            provider.setCaseAnalysis(caseValues);
+            g = build(d, provider);
+            Assertions.assertTrue(outDegree(g, lutName + "/O") > 0, "order " + order);
+            for (int i = 0; i < size; i++) {
+                Assertions.assertEquals(i == second, hasOutEdge(g, lutName + "/I" + i, StaGraph.CELL_COMB),
+                        "order " + order + " I" + i);
+            }
+        }
+    }
+
+    /**
+     * A value that leaves a LUT without the last arc into its output, by an input that it then no longer uses
+     * (here a value on a tied input that makes the function an input that is not connected): the output keeps
+     * the edges to its loads, but no path starts there.
+     */
+    @Test
+    public void testCaseAnalysisOfLastArc() {
+        Design d = RapidWrightDCP.loadDCP("picoblaze_2022.2.dcp");
+        FamilyArcProvider provider = new FamilyArcProvider(d, Corner.SLOW_MAX);
+        TiedLut t = findTiedLut(d, build(d, provider));
+        Assertions.assertNotNull(t);
+        // The same LUT in a new copy of the design, with its second input disconnected
+        d = RapidWrightDCP.loadDCP("picoblaze_2022.2.dcp");
+        provider = new FamilyArcProvider(d, Corner.SLOW_MAX);
+        EDIFCellInst inst = d.getCell(t.name).getEDIFHierCellInst().getInst();
+        EDIFPortInst second = inst.getPortInst("I" + t.second);
+        second.getNet().removePortInst(second);
+        inst.removePortInst(second);
+        setFunction(d, t);
+        StaGraph g = build(d, provider);
+        int loads = outDegree(g, t.name + "/O");
+        Assertions.assertTrue(loads > 0);
+        Assertions.assertTrue(hasOutEdge(g, t.name + "/I" + t.first, StaGraph.CELL_COMB));
+        Assertions.assertFalse(isStart(g, t.name + "/O"));
+        provider.setCaseAnalysis(Collections.singletonMap(t.name + "/I" + t.tied, t.tiedValue ? 0 : 1));
+        g = build(d, provider);
+        Assertions.assertEquals(0, inDegree(g, t.name + "/O"));
+        Assertions.assertEquals(loads, outDegree(g, t.name + "/O"));
+        Assertions.assertFalse(isStart(g, t.name + "/O"));
+    }
+
+    /**
+     * An input that never changes of a cell that is not one of a slice (an output buffer) has no edge from its
+     * net and no arc either, so that no path starts at it: with a value of its own, and on a constant net.
+     */
+    @Test
+    public void testCaseAnalysisOfOtherCellInputs() {
+        Design d = RapidWrightDCP.loadDCP("picoblaze_2022.2.dcp");
+        FamilyArcProvider provider = new FamilyArcProvider(d, Corner.SLOW_MAX);
+        StaGraph g = build(d, provider);
+        String pin = null;
+        String driver = null;
+        for (Cell c : d.getCells()) {
+            if (!c.getType().equals("OBUF") || c.getEDIFHierCellInst() == null) continue;
+            String name = c.getEDIFHierCellInst().getFullHierarchicalInstName() + "/I";
+            if (!hasOutEdge(g, name, StaGraph.CELL_COMB) || inDegree(g, name) != 1) continue;
+            String from = g.getPinName(g.getEdgeFrom(g.getInEdgeStart(g.getPin(name))));
+            if (d.getNetlist().getHierPortInstFromName(from) == null) continue;
+            pin = name;
+            driver = from;
+            break;
+        }
+        Assertions.assertNotNull(pin, "no output buffer with a timed input");
+        for (String fixed : new String[] {pin, driver}) {
+            provider.setCaseAnalysis(Collections.singletonMap(fixed, 1));
+            g = build(d, provider);
+            Assertions.assertEquals(0, inDegree(g, pin), fixed);
+            Assertions.assertEquals(0, outDegree(g, pin), fixed);
+            Assertions.assertFalse(isStart(g, pin), fixed);
+        }
     }
 
     /** The timing analysis of a design takes the constants from its set_case_analysis constraints. */
