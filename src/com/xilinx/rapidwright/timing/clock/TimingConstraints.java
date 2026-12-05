@@ -62,7 +62,8 @@ import com.xilinx.rapidwright.edif.EDIFNetlist;
  * the insertion delays of the clock (and of the clocks generated from it), a network latency makes
  * the clock ideal (its latency replacing the insertion delays); -min/-early sets the min corners'
  * value, -max/-late the max corners', neither both;</li>
- * <li>{@code set_case_analysis 0|1} on pins, only to derive clocks (see {@link #getCaseValue(String)});</li>
+ * <li>{@code set_case_analysis 0|1} on pins: to derive clocks (see {@link #getCaseValue(String)}), and as
+ * constants of the data paths, which the timing graph propagates through LUTs (see {@link #getCaseValues()});</li>
  * <li>object queries {@code get_clocks [-of_objects] [-include_generated_clocks]},
  * {@code get_cells [-hier]}, {@code get_pins}, {@code get_ports}, {@code get_nets},
  * {@code all_clocks}, {@code all_fanin -flat -startpoints_only [-only_cells]}, {@code -of_objects}
@@ -420,15 +421,24 @@ public final class TimingConstraints {
     }
 
     /**
-     * Gets the constant value of a pin set by {@code set_case_analysis}. It is only used to derive
-     * clocks (e.g. the PLL and divider selections of GT channels and BUFG_GT), not to propagate
-     * constants through the data paths.
+     * Gets the constant value of a pin set by {@code set_case_analysis}. The values select the clocks
+     * that are derived (e.g. the PLL and divider selections of GT channels and BUFG_GT); the timing
+     * graph propagates those of {@link #getCaseValues()} through the LUTs of the data paths.
      * @param pinName Full name of the pin (cell name '/' port instance name).
      * @return 0 or 1, or -1 if not set.
      */
     public int getCaseValue(String pinName) {
         Integer v = caseValues.get(pinName);
         return v == null ? -1 : v;
+    }
+
+    /**
+     * Gets the constant values of the pins set by {@code set_case_analysis}.
+     * @return The values (0 or 1) by full name of the pin (cell name '/' port instance name), not to be
+     * modified.
+     */
+    public Map<String, Integer> getCaseValues() {
+        return Collections.unmodifiableMap(caseValues);
     }
 
     /**
@@ -1076,7 +1086,9 @@ public final class TimingConstraints {
                 n++;
             }
         }
-        warn(n > 0 ? "set_case_analysis (used to derive clocks only)" : "set_case_analysis on no pin (ignored)");
+        if (n == 0) {
+            warn("set_case_analysis on no pin (ignored)");
+        }
     }
 
     private void setProperty(List<Object> args) {

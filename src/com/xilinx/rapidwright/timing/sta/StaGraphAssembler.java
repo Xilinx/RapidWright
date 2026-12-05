@@ -57,6 +57,8 @@ class StaGraphAssembler {
     private static final byte CAND_END_IF_NO_FANOUT = 2;
     /** Build flag: an endpoint unless it is a startpoint */
     private static final byte FORCE_END = 4;
+    /** Build flag: no startpoint, even with out-edges and no in-edge */
+    private static final byte NO_START = 8;
 
     private int numPins;
     private long[] pinKey = new long[1024];
@@ -156,6 +158,14 @@ class StaGraphAssembler {
     /** Marks a pin as an endpoint whatever its out-edges, unless it is a startpoint. */
     void forceEndpoint(int pin) {
         buildFlags[pin] |= FORCE_END;
+    }
+
+    /**
+     * Marks a pin as no startpoint, even if it has out-edges and no in-edge: no path starts at it (e.g. an
+     * output that nothing drives any more because the pins it depends on never change).
+     */
+    void forceNoStartpoint(int pin) {
+        buildFlags[pin] |= NO_START;
     }
 
     /**
@@ -446,7 +456,9 @@ class StaGraphAssembler {
         for (int p = 0; p < n; p++) {
             byte f = buildFlags[p];
             if (inDeg[p] == 0 && outDeg[p] > 0) {
-                pinKind[p] |= StaGraph.PIN_START;
+                if ((f & NO_START) == 0) {
+                    pinKind[p] |= StaGraph.PIN_START;
+                }
             } else if (((f & CAND_END) != 0 && outDeg[p] == 0 && inDeg[p] > 0) || (f & FORCE_END) != 0) {
                 pinKind[p] |= StaGraph.PIN_END;
             }

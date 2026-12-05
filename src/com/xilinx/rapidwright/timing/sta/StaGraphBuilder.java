@@ -361,13 +361,15 @@ public class StaGraphBuilder {
         long t2 = System.nanoTime();
         netPassNanos = t2 - t1;
 
-        // Endpoint marks of the cells, on the pins that have edges
+        // Endpoint and startpoint marks of the cells, on the pins that have edges
         Map<Integer, String> checkClocks = new HashMap<>();
         for (int[] m : marks) {
             int pin = existingPin(m[0], m[1]);
             if (pin < 0) continue;
             if (m[2] == ArcBuffer.MARK_IF_NO_FANOUT) {
                 asm.markEndpointIfNoFanout(pin);
+            } else if (m[2] == ArcBuffer.MARK_NO_START) {
+                asm.forceNoStartpoint(pin);
             } else {
                 asm.forceEndpoint(pin);
                 if (m[3] >= 0) {
@@ -586,6 +588,7 @@ public class StaGraphBuilder {
     private static final class ArcBuffer {
         static final byte MARK_IF_NO_FANOUT = 0;
         static final byte MARK_FORCE = 1;
+        static final byte MARK_NO_START = 2;
 
         int numArcs;
         int[] cell = new int[256];
@@ -760,6 +763,14 @@ public class StaGraphBuilder {
         @Override
         public void forceEndpoint(int pin, String clockPort) {
             buffer.addMark(cellIdx, pin, ArcBuffer.MARK_FORCE, clockPort);
+        }
+
+        @Override
+        public void forceNoStartpoint(int pin) {
+            // (A cell whose arcs a partial graph leaves out keeps its startpoints)
+            if (arcsKept) {
+                buffer.addMark(cellIdx, pin, ArcBuffer.MARK_NO_START);
+            }
         }
     }
 

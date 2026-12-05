@@ -884,26 +884,57 @@ public class TestEDIFNetlistOptimizer {
                 base.get().nl));
     }
 
+    /**
+     * Builds a netlist of the given number of LUTs, each feeding a flip-flop (observed cut cells),
+     * in the given number of groups: the LUTs of a group share their two inputs, one of them the
+     * output of a LUT, and its flip-flops their clock, enable and reset inputs.
+     */
+    private static EDIFNetlist loadsOfLuts(int loads, int groups) {
+        OptProbes.B b = new OptProbes.B("sim_fanout");
+        b.in("a");
+        for (int i = 0; i < groups; i++) {
+            b.in("clk" + i, "c" + i, "e" + i, "r" + i);
+            b.lut("G" + i, "6", "n" + i, "a", "c" + i);
+        }
+        for (int i = 0; i < loads; i++) {
+            int g = i % groups;
+            b.lut("L" + i, "8", "d" + i, "n" + g, "c" + g);
+            b.inst(Unisim.FDRE, "F" + i, "C=clk" + g, "D=d" + i, "CE=e" + g, "R=r" + g,
+                    "@INIT=1'b0");
+        }
+        return b.nl;
+    }
+
+    /** @return The time taken to find two netlists equivalent, in nanoseconds. */
+    private static long checkEquivalent(EDIFNetlist a, EDIFNetlist b) {
+        long t = System.nanoTime();
+        Assertions.assertEquals(0, new EDIFRandomSimEquivalence().check(a, b, 1));
+        return System.nanoTime() - t;
+    }
+
     @Test
     public void testRandomSimEquivalenceIsLinearInFanout() {
-        // A LUT drives many LUTs, each feeding a flip-flop (observed cut cells)
-        Supplier<EDIFNetlist> s = () -> {
-            OptProbes.B b = new OptProbes.B("sim_fanout");
-            b.in("clk", "a", "c");
-            b.lut("G", "6", "n", "a", "c");
-            for (int i = 0; i < 150000; i++) {
-                b.lut("L" + i, "8", "d" + i, "n", "c");
-                b.fdre("F" + i, "d" + i, "1", "0", "", "0");
-            }
-            return b.nl;
-        };
-        EDIFNetlist a = s.get();
-        EDIFNetlist b = s.get();
-        long t = System.nanoTime();
-        EDIFRandomSimEquivalence eq = new EDIFRandomSimEquivalence();
-        Assertions.assertEquals(0, eq.check(a, b, 1));
-        // Looking up the driver of the shared net once per load takes about 40s here
-        Assertions.assertTrue(System.nanoTime() - t < 10_000_000_000L);
+        // The same check, with the loads in 1 group (5 nets of that many loads) or spread over
+        // 1000 groups: looking up the driver of a net once per load is quadratic in its fanout,
+        // and makes the first more than 10 times slower than the second (about as fast
+        // otherwise). Comparing the two rather than checking a time keeps the test independent
+        // of the machine's speed, and the wide margin on both sides of its differences between
+        // large and small nets. The fastest of 3 runs of the second leaves out pauses of the
+        // machine (and the warm-up of the first run); the first is run again, up to 3 times,
+        // only if it is too slow
+        int loads = 150000;
+        EDIFNetlist[] oneGroup = {loadsOfLuts(loads, 1), loadsOfLuts(loads, 1)};
+        EDIFNetlist[] manyGroups = {loadsOfLuts(loads, 1000), loadsOfLuts(loads, 1000)};
+        long many = Long.MAX_VALUE;
+        for (int i = 0; i < 3; i++) {
+            many = Math.min(many, checkEquivalent(manyGroups[0], manyGroups[1]));
+        }
+        long one = Long.MAX_VALUE;
+        for (int i = 0; i < 3 && one >= 4 * many; i++) {
+            one = Math.min(one, checkEquivalent(oneGroup[0], oneGroup[1]));
+        }
+        Assertions.assertTrue(one < 4 * many,
+                "1 group: " + one + " ns, 1000 groups: " + many + " ns");
     }
 
     /**
@@ -1253,20 +1284,25 @@ public class TestEDIFNetlistOptimizer {
 
     @Test
     public void testOrphanNetRemovalIsLinearInFanout() {
-        // The same sweep, with the loads on 2 nets or spread over 2000 nets: disconnecting the
-        // pins of a net one at a time is quadratic in its fanout, and makes the first several
-        // times slower than the second (about as fast otherwise). Comparing the two rather than
-        // checking a time keeps the test independent of the machine's speed, and the fastest of
-        // 3 runs of each leaves out pauses of the machine
+        // A sweep of loads spread over 2000 nets, and one of twice as many loads on 2 nets:
+        // disconnecting the pins of a net one at a time is quadratic in its fanout, and makes
+        // the second take about 8 times as long per load as the first (about as long
+        // otherwise, or up to twice on a machine that is slower on large nets). Comparing the
+        // two rather than checking a time keeps the test independent of the machine's speed,
+        // and the wide margin on both sides of its differences between large and small nets.
+        // The fastest of 3 runs of the first leaves out pauses of the machine (and the warm-up
+        // of the first run); the second is run again, up to 3 times, only if it is too slow
         int loads = 300000;
-        long fewNets = Long.MAX_VALUE;
         long manyNets = Long.MAX_VALUE;
         for (int i = 0; i < 3; i++) {
             manyNets = Math.min(manyNets, sweepLoadsOfPreservedFlops(loads, 1000));
-            fewNets = Math.min(fewNets, sweepLoadsOfPreservedFlops(loads, 1));
         }
-        Assertions.assertTrue(fewNets < 2 * manyNets,
-                "2 nets: " + fewNets + " ns, 2000 nets: " + manyNets + " ns");
+        long fewNets = Long.MAX_VALUE;
+        for (int i = 0; i < 3 && fewNets >= 2 * 4 * manyNets; i++) {
+            fewNets = Math.min(fewNets, sweepLoadsOfPreservedFlops(2 * loads, 1));
+        }
+        Assertions.assertTrue(fewNets < 2 * 4 * manyNets, "2 nets, " + 2 * loads + " loads: "
+                + fewNets + " ns, 2000 nets, " + loads + " loads: " + manyNets + " ns");
     }
 
     /** Two tri-state buffers drive output o; without A, only B does. */
