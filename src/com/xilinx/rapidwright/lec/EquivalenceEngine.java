@@ -102,6 +102,8 @@ public class EquivalenceEngine {
 
     private final SatMiter sat;
 
+    private final AigSweeper sweeper;
+
     private final LecConfig config;
 
     private final LecLog log;
@@ -121,6 +123,7 @@ public class EquivalenceEngine {
         this.support = new AigSupport(aig);
         this.simulator = new AigSimulator(aig);
         this.sat = new SatMiter(aig, support);
+        this.sweeper = config.isSweep() ? new AigSweeper(aig, support) : null;
     }
 
     /**
@@ -215,6 +218,7 @@ public class EquivalenceEngine {
      */
     private void resolveWithSolver(Map<Long, List<Task>> groups) {
         boolean solverUsable = groups.isEmpty() || SatMiter.isAvailable();
+        List<LargeCone> normalCones = new ArrayList<>();
         List<LargeCone> largeCones = new ArrayList<>();
         for (Map.Entry<Long, List<Task>> entry : groups.entrySet()) {
             Task task = entry.getValue().get(0);
@@ -230,16 +234,23 @@ public class EquivalenceEngine {
                 largeCones.add(new LargeCone(entry.getKey(), task, union.length, coneSize));
                 continue;
             }
+            normalCones.add(new LargeCone(entry.getKey(), task, union.length, coneSize));
+        }
+        Comparator<LargeCone> smallestFirst = Comparator.comparingInt((LargeCone c) -> c.inputs)
+                .thenComparingInt(c -> c.nodes);
+        if (sweeper != null) {
+            normalCones.sort(smallestFirst);
+        }
+        for (LargeCone cone : normalCones) {
             if (satSecondsUsed >= config.getSatBudgetSec()) {
-                cache.put(entry.getKey(), inconclusive(task,
+                cache.put(cone.key, inconclusive(cone.task,
                         "the overall solver budget of " + config.getSatBudgetSec()
                                 + " seconds was exhausted; consider raising --sat-budget"));
                 continue;
             }
-            cache.put(entry.getKey(), solveOne(task));
+            cache.put(cone.key, solveOne(cone.task));
         }
-        largeCones.sort(Comparator.comparingInt((LargeCone c) -> c.inputs)
-                .thenComparingInt(c -> c.nodes));
+        largeCones.sort(smallestFirst);
         for (LargeCone cone : largeCones) {
             if (satSecondsUsed >= config.getSatBudgetSec()) {
                 skippedTooLarge++;
@@ -273,14 +284,20 @@ public class EquivalenceEngine {
     }
 
     private ConeVerdict solveOne(Task task) {
-        double before = sat.getSolveSeconds();
+        double before = getSatSeconds();
+        double limit = Math.min(config.getSatTimeoutSec(),
+                Math.max(0.05, config.getSatBudgetSec() - satSecondsUsed));
         SatMiter.Result result;
         try {
-            result = sat.solve(task.refLit, task.impLit, config.getSatTimeoutSec());
+            if (sweeper != null) {
+                result = sweeper.solve(task.refLit, task.impLit, limit);
+            } else {
+                result = sat.solve(task.refLit, task.impLit, limit);
+            }
         } catch (LecException e) {
             return inconclusive(task, e.getMessage());
         } finally {
-            satSecondsUsed += sat.getSolveSeconds() - before;
+            satSecondsUsed += getSatSeconds() - before;
         }
         switch (result.getOutcome()) {
         case EQUIVALENT:
@@ -434,11 +451,19 @@ public class EquivalenceEngine {
     }
 
     public double getSatSeconds() {
-        return sat.getSolveSeconds();
+        return sat.getSolveSeconds() + (sweeper == null ? 0.0 : sweeper.getSolveSeconds());
     }
 
     public long getSatCalls() {
-        return sat.getSolveCount();
+        return sat.getSolveCount() + (sweeper == null ? 0L : sweeper.getSolveCount());
+    }
+
+    public int getSweptCutPoints() {
+        return sweeper == null ? 0 : sweeper.getSweptCutPoints();
+    }
+
+    public int getSweptCones() {
+        return sweeper == null ? 0 : sweeper.getSweptCones();
     }
 
     public LecLog getLog() {

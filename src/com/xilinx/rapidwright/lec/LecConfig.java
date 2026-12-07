@@ -148,8 +148,8 @@ public class LecConfig {
         parser.accepts("sat-max-nodes", "Defer SAT for cones larger than this many AIG nodes "
                 + "until smaller cones are done")
                 .withRequiredArg().ofType(Integer.class).describedAs("n").defaultsTo(200000);
-        parser.accepts("sweep", "NOT IMPLEMENTED: merge internal equivalences before comparison; "
-                + "this option parses but is rejected");
+        parser.accepts("sweep", "Merge structurally and functionally equivalent internal "
+                + "cut-points with CEGAR refinement before SAT comparison");
         parser.accepts("allow-inconclusive", "Report inconclusive cones as a warning, not a failure");
         parser.accepts("allow-preexisting-loops", "Treat combinational loops present in BOTH "
                 + "netlists as a warning; loops introduced by the transform still fail");
@@ -273,13 +273,6 @@ public class LecConfig {
         if (!distributedRamTerminal) {
             throw new LecException("Distributed RAM mode 'combinational' is not supported in "
                     + "this release; only 'terminal' is available.");
-        }
-        if (sweep) {
-            throw new LecException("--sweep is not implemented in this release. It would merge "
-                    + "internal equivalences before comparison, which only pays off when a large "
-                    + "share of cones reach the solver; in typical use few "
-                    + "do. Cones the solver cannot settle are reported inconclusive rather "
-                    + "than passed, so correctness does not depend on it.");
         }
         if (maxReportedDiffs < 0) {
             throw new LecException("--max-diffs must not be negative");
@@ -426,6 +419,18 @@ public class LecConfig {
 
     void setSatMaxSupport(int satMaxSupport) {
         this.satMaxSupport = satMaxSupport;
+    }
+
+    void setSimRounds(int simRounds) {
+        this.simRounds = simRounds;
+    }
+
+    void setSatTimeoutSec(double satTimeoutSec) {
+        this.satTimeoutSec = satTimeoutSec;
+    }
+
+    public void setSweep(boolean sweep) {
+        this.sweep = sweep;
     }
 
     void setClassifyOnly(boolean classifyOnly) {

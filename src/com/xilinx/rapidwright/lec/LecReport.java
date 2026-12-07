@@ -266,6 +266,10 @@ public class LecReport {
             out.println("  solver calls / seconds   : " + engine.getSatCalls() + " / "
                     + String.format("%.2f", engine.getSatSeconds()));
         }
+        if (engine.getSweptCones() > 0 || engine.getSweptCutPoints() > 0) {
+            out.println("  swept cones / cut-points : " + engine.getSweptCones() + " / "
+                    + engine.getSweptCutPoints());
+        }
     }
 
     private void printDifferences(PrintStream out) {
