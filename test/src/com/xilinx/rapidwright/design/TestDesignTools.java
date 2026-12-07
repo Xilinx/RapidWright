@@ -23,6 +23,7 @@
 
 package com.xilinx.rapidwright.design;
 
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
@@ -38,6 +39,7 @@ import java.util.stream.Collectors;
 
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -186,6 +188,170 @@ public class TestDesignTools {
         }};
 
         testCopyImplementationHelper(keepStaticRouting, numPIPs);
+    }
+
+    /**
+     * Creates a design whose top cell has the ports I and O connected to an instance "sub" of a
+     * new, empty cell that has the same two ports.
+     */
+    private static Design createDesignWithSubInst(String part, String subCellName) {
+        Design design = new Design("top", part);
+        EDIFCell top = design.getTopEDIFCell();
+        EDIFCell subCell = new EDIFCell(design.getNetlist().getWorkLibrary(), subCellName);
+        EDIFPort subIn = subCell.createPort("I", EDIFDirection.INPUT, 1);
+        EDIFPort subOut = subCell.createPort("O", EDIFDirection.OUTPUT, 1);
+        EDIFCellInst subInst = top.createChildCellInst("sub", subCell);
+        EDIFNet topIn = top.createNet("I");
+        topIn.createPortInst(top.createPort("I", EDIFDirection.INPUT, 1));
+        topIn.createPortInst(subIn, subInst);
+        EDIFNet topOut = top.createNet("O");
+        topOut.createPortInst(top.createPort("O", EDIFDirection.OUTPUT, 1));
+        topOut.createPortInst(subOut, subInst);
+        return design;
+    }
+
+    /**
+     * Creates a source design for copyImplementation() where "sub" holds two chained LUT1s placed
+     * on the A6LUT and B6LUT of the given site, so that the net between them ("sub/mid") leaves
+     * the site through A_O.
+     */
+    private static Design createCopyImplementationSrc(String part, String siteName) {
+        Design src = createDesignWithSubInst(part, "sub_mod");
+        EDIFCell subCell = src.getTopEDIFCell().getCellInst("sub").getCellType();
+        EDIFCell lut1 = src.getNetlist().getHDIPrimitive(Unisim.LUT1);
+        EDIFCellInst lut0Inst = subCell.createChildCellInst("lut0", lut1);
+        EDIFCellInst lut1Inst = subCell.createChildCellInst("lut1", lut1);
+        EDIFNet subInNet = subCell.createNet("I");
+        subInNet.createPortInst(subCell.getPort("I"));
+        subInNet.createPortInst("I0", lut0Inst);
+        EDIFNet subMidNet = subCell.createNet("mid");
+        subMidNet.createPortInst("O", lut0Inst);
+        subMidNet.createPortInst("I0", lut1Inst);
+        EDIFNet subOutNet = subCell.createNet("O");
+        subOutNet.createPortInst("O", lut1Inst);
+        subOutNet.createPortInst(subCell.getPort("O"));
+
+        Site site = src.getDevice().getSite(siteName);
+        src.placeCell(src.createCell("sub/lut0", lut0Inst), site, site.getBEL("A6LUT"));
+        src.placeCell(src.createCell("sub/lut1", lut1Inst), site, site.getBEL("B6LUT"));
+        src.routeSites();
+        return src;
+    }
+
+    /**
+     * Adds a routed GND output pin on an empty site. Reading the design back from a DCP turns it
+     * into a STATIC_SOURCE SiteInst.
+     */
+    private static void addRoutedGndSourcePin(Design design, String siteName, String pinName) {
+        Site site = design.getDevice().getSite(siteName);
+        SiteInst siteInst = new SiteInst(SiteInst.STATIC_SOURCE + "_" + siteName, site.getSiteTypeEnum());
+        siteInst.place(site);
+        SitePinInst pin = design.getGndNet().createPin(pinName, siteInst);
+        design.getGndNet().addPIP(pin.getConnectedNode().getAllDownhillPIPs().get(0));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {
+            // Not a pin of the copied implementation. Without eviction, the copied cells are
+            // placed on the STATIC_SOURCE and silently missing from a written checkpoint.
+            "H_O",
+            // Also the source pin of the copied net "sub/mid". Without eviction, creating that
+            // pin fails as the STATIC_SOURCE already has one of the same name.
+            "A_O"
+    })
+    public void testCopyImplementationEvictsStaticSource(String staticSourcePin, @TempDir Path tempDir) {
+        final String part = "xcvu3p";
+        final String contestedSiteName = "SLICE_X0Y0";
+        final String unrelatedSiteName = "SLICE_X2Y0";
+        final String copiedNetName = "sub/mid";
+        final String copiedNetSrcPin = "A_O";
+
+        // Source design with a hierarchical instance "sub" placing two cells on contestedSiteName
+        Design src = createCopyImplementationSrc(part, contestedSiteName);
+        SitePinInst srcPin = src.getSiteInstFromSiteName(contestedSiteName).getSitePinInst(copiedNetSrcPin);
+        Assertions.assertNotNull(srcPin);
+        Assertions.assertEquals(copiedNetName, srcPin.getNet().getName());
+
+        // Destination design with a matching hierarchical instance "sub" and a DCP-loaded
+        // STATIC_SOURCE SiteInst occupying contestedSiteName (plus an unrelated STATIC_SOURCE)
+        Design dstInit = createDesignWithSubInst(part, "sub_mod_old");
+        addRoutedGndSourcePin(dstInit, contestedSiteName, staticSourcePin);
+        addRoutedGndSourcePin(dstInit, unrelatedSiteName, "A_O");
+
+        Path dstInDcp = tempDir.resolve("dst_in.dcp");
+        dstInit.writeCheckpoint(dstInDcp);
+        Design dst = Design.readCheckpoint(dstInDcp, CodePerfTracker.SILENT);
+
+        SiteInst evicted = dst.getSiteInstFromSiteName(contestedSiteName);
+        Assertions.assertNotNull(evicted);
+        Assertions.assertTrue(evicted.getName().startsWith(SiteInst.STATIC_SOURCE));
+        Assertions.assertFalse(dst.getSiteInsts().contains(evicted));
+        SitePinInst evictedPin = evicted.getSitePinInst(staticSourcePin);
+        Assertions.assertNotNull(evictedPin);
+
+        SiteInst unrelated = dst.getSiteInstFromSiteName(unrelatedSiteName);
+        Assertions.assertNotNull(unrelated);
+        Assertions.assertTrue(unrelated.getName().startsWith(SiteInst.STATIC_SOURCE));
+
+        DesignTools.copyImplementation(src, dst, "sub");
+
+        // Evicted STATIC_SOURCE must be removed and replaced by a real SiteInst in dst.getSiteInsts()
+        SiteInst replaced = dst.getSiteInstFromSiteName(contestedSiteName);
+        Assertions.assertNotNull(replaced);
+        Assertions.assertNotSame(evicted, replaced);
+        Assertions.assertEquals(contestedSiteName, replaced.getName());
+        Assertions.assertTrue(dst.getSiteInsts().contains(replaced));
+        Assertions.assertNull(evicted.getDesign());
+        Assertions.assertNull(evictedPin.getNet());
+        Assertions.assertFalse(dst.getGndNet().getPins().contains(evictedPin));
+
+        // The copied net gets its source pin on the real SiteInst, whether or not the evicted
+        // STATIC_SOURCE had a pin of the same name
+        SitePinInst copiedPin = replaced.getSitePinInst(copiedNetSrcPin);
+        Assertions.assertNotNull(copiedPin);
+        Assertions.assertNotSame(evictedPin, copiedPin);
+        Assertions.assertSame(dst.getNet(copiedNetName), copiedPin.getNet());
+
+        // A STATIC_SOURCE on a site that no copied cell uses is not evicted and keeps its pin.
+        // The static nets themselves are unrouted when "sub" is made a black box for the copy.
+        Assertions.assertSame(unrelated, dst.getSiteInstFromSiteName(unrelatedSiteName));
+        Assertions.assertTrue(dst.getGndNet().getPins().contains(unrelated.getSitePinInst("A_O")));
+        Assertions.assertFalse(dst.getGndNet().hasPIPs());
+
+        // Both copied cells must be placed and survive checkpoint round-trip
+        Assertions.assertSame(replaced, dst.getCell("sub/lut0").getSiteInst());
+        Assertions.assertSame(replaced, dst.getCell("sub/lut1").getSiteInst());
+
+        Path dstOutDcp = tempDir.resolve("dst_out.dcp");
+        dst.writeCheckpoint(dstOutDcp);
+        Design reloaded = Design.readCheckpoint(dstOutDcp, CodePerfTracker.SILENT);
+        Cell reloadedLut0 = reloaded.getCell("sub/lut0");
+        Cell reloadedLut1 = reloaded.getCell("sub/lut1");
+        Assertions.assertNotNull(reloadedLut0);
+        Assertions.assertNotNull(reloadedLut1);
+        Assertions.assertTrue(reloadedLut0.isPlaced());
+        Assertions.assertTrue(reloadedLut1.isPlaced());
+        Assertions.assertEquals(contestedSiteName, reloadedLut0.getSiteName());
+        Assertions.assertEquals(contestedSiteName, reloadedLut1.getSiteName());
+    }
+
+    @Test
+    public void testCopyImplementationSiteInstNameCollision() {
+        final String part = "xcvu3p";
+        final String siteName = "SLICE_X0Y0";
+        final String otherSiteName = "SLICE_X1Y0";
+
+        Design src = createCopyImplementationSrc(part, siteName);
+        Design dst = createDesignWithSubInst(part, "sub_mod_old");
+        // The name of the SiteInst the cells are copied from is already used on another site
+        Site otherSite = dst.getDevice().getSite(otherSiteName);
+        Assertions.assertNotNull(dst.createSiteInst(siteName, otherSite.getSiteTypeEnum(), otherSite));
+
+        RuntimeException e = Assertions.assertThrows(RuntimeException.class,
+                () -> DesignTools.copyImplementation(src, dst, "sub"));
+        Assertions.assertNotNull(e.getMessage());
+        Assertions.assertTrue(e.getMessage().contains("already has a SiteInst with that name on site "
+                + otherSiteName), e.getMessage());
     }
 
     @ParameterizedTest

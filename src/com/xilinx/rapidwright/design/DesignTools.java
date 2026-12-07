@@ -3716,6 +3716,7 @@ public class DesignTools {
 
         // Identify cells to copy placement
         Set<SiteInst> siteInstsOfCells = new HashSet<>();
+        Map<Net, Set<SitePinInst>> deferredRemovals = new HashMap<>();
         for (Cell cell : src.getCells()) {
             String cellName = cell.getName();
 
@@ -3724,9 +3725,33 @@ public class DesignTools {
                 SiteInst dstSiteInst = dest.getSiteInstFromSite(cell.getSite());
                 SiteInst srcSiteInst = cell.getSiteInst();
                 siteInstsOfCells.add(srcSiteInst);
+                if (dstSiteInst != null && dstSiteInst.getName().startsWith(SiteInst.STATIC_SOURCE)
+                        && dstSiteInst.getCells().isEmpty()) {
+                    // Evict placeholder STATIC_SOURCE SiteInsts so copied cells are placed on a
+                    // real SiteInst tracked by dest.getSiteInsts(). makeBlackBox() above has
+                    // already unrouted the static nets, so only the placeholder's static output
+                    // pins remain to be removed, which is done in one batch below.
+                    for (SitePinInst spi : dstSiteInst.getSitePinInsts()) {
+                        assert (spi.isOutPin());
+                        assert (spi.getNet() == null || spi.getNet().isStaticNet());
+                    }
+                    boolean keepSitePinRouting = false;
+                    if (dest.removeSiteInst(dstSiteInst, keepSitePinRouting, deferredRemovals)) {
+                        dstSiteInst = null;
+                    }
+                }
                 if (dstSiteInst == null) {
                     dstSiteInst = dest.createSiteInst(srcSiteInst.getName(),
                                     srcSiteInst.getSiteTypeEnum(), srcSiteInst.getSite());
+                    if (dstSiteInst == null) {
+                        // The site is free at this point, so it is the name that collides
+                        SiteInst existing = dest.getSiteInst(srcSiteInst.getName());
+                        throw new RuntimeException("ERROR: Unable to create SiteInst '"
+                                + srcSiteInst.getName() + "' on site " + srcSiteInst.getSiteName()
+                                + " to copy cell '" + cellName + "', the destination design"
+                                + " already has a SiteInst with that name"
+                                + (existing != null ? " on site " + existing.getSite() : "") + ".");
+                    }
                 }
                 String newCellName = getNewHierName(cellName, srcToDestInstNames, prefixes, prefixMatch);
                 Cell copy = cell.copyCell(newCellName, cell.getEDIFHierCellInst(), dstSiteInst);
@@ -3737,6 +3762,13 @@ public class DesignTools {
                 // Preserve site routing from cell pins to site pins
                 copySiteRouting(copy, cell, srcToDestInstNames, prefixes);
             }
+        }
+
+        if (!deferredRemovals.isEmpty()) {
+            // Detach the pins of the evicted SiteInsts from their static nets. The static nets
+            // have no routing at this point, preserveOtherRoutes is only set as a safeguard.
+            boolean preserveOtherRoutes = true;
+            DesignTools.batchRemoveSitePins(deferredRemovals, preserveOtherRoutes);
         }
 
         List<Net> staticNets = new ArrayList<Net>();
