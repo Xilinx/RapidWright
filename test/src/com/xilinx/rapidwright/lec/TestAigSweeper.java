@@ -252,6 +252,40 @@ public class TestAigSweeper {
                         + engine.getSatCalls());
     }
 
+    /**
+     * Regression test: a real primary input whose name matches {@code $cut_<id>}
+     * (or {@code $cut_<id>_1}) must never alias with the cut-variable created for
+     * shared node {@code <id>}.
+     */
+    @Test
+    public void testCutNameCollisionWithPrimaryInputDoesNotAlias() {
+        Aig aig = new Aig();
+        int a = aig.newInput("a", true);
+        int b = aig.newInput("b", true);
+        int collidingPi = aig.newInput("$cut_4", true);
+        int s = aig.and(a, b);
+        Assertions.assertEquals(4, Aig.nodeOf(s), "Expected shared node s to have ID 4");
+        // Also occupy the first fallback suffix to exercise suffix disambiguation.
+        aig.newInput("$cut_4_1", true);
+
+        int refOut = aig.and(s, collidingPi);
+        int impOut = s;
+
+        LecConfig cfg = new LecConfig();
+        cfg.setSweep(true);
+        cfg.setSimRounds(0);
+        EquivalenceEngine engine = new EquivalenceEngine(aig, cfg, new LecLog(false, System.out));
+        EquivalenceEngine.Task task = new EquivalenceEngine.Task("cut_collision_out", refOut, impOut);
+        engine.run(Collections.singletonList(task));
+
+        Assertions.assertEquals(ConeVerdict.Kind.DIFFERENT, task.getVerdict().getKind(),
+                "Real primary input named $cut_4 must not alias with cut-variable for node 4");
+        Map<String, Boolean> cex = task.getVerdict().getCounterExample();
+        Assertions.assertEquals(Boolean.TRUE, cex.get("a"));
+        Assertions.assertEquals(Boolean.TRUE, cex.get("b"));
+        Assertions.assertEquals(Boolean.FALSE, cex.get("$cut_4"));
+    }
+
     /** End-to-end EDIF netlist comparison with {@code --sweep} enabled. */
     @Test
     public void testEndToEndNetlistComparisonWithSweep() {

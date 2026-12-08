@@ -225,7 +225,7 @@ class AigSweeper {
         List<Integer> sortedCuts = new ArrayList<>(activeCuts);
         Collections.sort(sortedCuts);
         for (int cutNode : sortedCuts) {
-            int localLit = lg.addPi(CUT_PREFIX + cutNode, cutNode, true);
+            int localLit = lg.addPi(freshCutName(lg, cutNode), cutNode, true);
             lg.origToLocal.put(cutNode, localLit);
         }
 
@@ -280,14 +280,12 @@ class AigSweeper {
             if (doFraig && localSatCalls < MAX_SWEEP_SAT_CALLS_PER_ROUND) {
                 double remSec = (deadlineNs - System.nanoTime()) / 1e9;
                 if (remSec > 0.05) {
-                    int merged = tryMergeWithBucket(lg, buckets, n, newLit, remSec);
+                    int remainingCalls = MAX_SWEEP_SAT_CALLS_PER_ROUND - localSatCalls;
+                    int merged = tryMergeWithBucket(lg, buckets, n, newLit, deadlineNs, remainingCalls);
+                    localSatCalls += lg.lastAttemptedCount;
                     if (merged >= 0) {
                         lg.origToLocal.put(n, merged);
-                        localSatCalls++;
                         continue;
-                    }
-                    if (lg.lastAttemptedSat) {
-                        localSatCalls += lg.lastAttemptedCount;
                     }
                 }
             }
@@ -352,12 +350,30 @@ class AigSweeper {
     }
 
     /**
+     * Generates a fresh cut-variable name that does not collide with any
+     * primary input in either the local or original AIG.
+     */
+    private String freshCutName(LocalSweepGraph lg, int cutNode) {
+        String base = CUT_PREFIX + cutNode;
+        if (lg.localAig.findInput(base) == null && aig.findInput(base) == null) {
+            return base;
+        }
+        int suffix = 1;
+        while (true) {
+            String candidate = base + "_" + suffix;
+            if (lg.localAig.findInput(candidate) == null && aig.findInput(candidate) == null) {
+                return candidate;
+            }
+            suffix++;
+        }
+    }
+
+    /**
      * Attempts to prove {@code newLit} equivalent to a candidate in its 256-bit
      * simulation bucket. Returns the merged local literal on UNSAT proof, or -1.
      */
     private int tryMergeWithBucket(LocalSweepGraph lg, Map<SigKey, List<Integer>> buckets,
-            int origImpNode, int newLit, double remSec) {
-        lg.lastAttemptedSat = false;
+            int origImpNode, int newLit, long deadlineNs, int remainingSatCalls) {
         lg.lastAttemptedCount = 0;
 
         int canonNew = lg.canonicalize(newLit);
@@ -369,8 +385,9 @@ class AigSweeper {
 
         long newCexSig = lg.cexSigOf(canonNew);
         AigSupport localSupport = new AigSupport(lg.localAig);
+        int maxTries = Math.min(MAX_CANDS_PER_BUCKET, remainingSatCalls);
         int tried = 0;
-        for (int i = 0; i < cands.size() && tried < MAX_CANDS_PER_BUCKET; i++) {
+        for (int i = 0; i < cands.size() && tried < maxTries; i++) {
             int candLit = cands.get(i);
             if (Aig.nodeOf(candLit) == Aig.nodeOf(canonNew)) {
                 continue;
@@ -382,6 +399,7 @@ class AigSweeper {
             if (combinedNodes > MAX_CAND_CONE_NODES) {
                 continue;
             }
+            double remSec = (deadlineNs - System.nanoTime()) / 1e9;
             double t = Math.min(PER_CUTPOINT_TIMEOUT_SEC, remSec);
             if (t <= 0.02) {
                 break;
@@ -390,7 +408,6 @@ class AigSweeper {
             SatMiter.Result res = miter.solve(canonNew, candLit, t);
             solveCount += miter.getSolveCount();
             solveSeconds += miter.getSolveSeconds();
-            lg.lastAttemptedSat = true;
             lg.lastAttemptedCount++;
             tried++;
 
@@ -724,7 +741,6 @@ class AigSweeper {
         long[] cexSig;
         int cexCount;
 
-        boolean lastAttemptedSat;
         int lastAttemptedCount;
 
         LocalSweepGraph(int expectedNodes) {
