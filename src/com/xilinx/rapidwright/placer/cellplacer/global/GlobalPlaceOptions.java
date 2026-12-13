@@ -43,6 +43,9 @@ public final class GlobalPlaceOptions {
     /** Bins along each axis of the density grid, 0 to size it from the design */
     public int binsPerAxis = 0;
 
+    /** The log has every this many iterations, besides the first and the last */
+    public int reportEvery = 5;
+
     /** Seed of the random starting positions */
     public long seed = 20240607L;
 

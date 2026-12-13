@@ -29,6 +29,7 @@ import java.util.Random;
 
 import com.xilinx.rapidwright.placer.cellplacer.global.GlobalPlaceData.Box;
 import com.xilinx.rapidwright.placer.cellplacer.global.GlobalPlaceData.CellGroup;
+import com.xilinx.rapidwright.placer.cellplacer.report.LogTable;
 import com.xilinx.rapidwright.placer.cellplacer.report.PlacementListener;
 import com.xilinx.rapidwright.placer.cellplacer.report.PlacementListener.Stage;
 import com.xilinx.rapidwright.placer.cellplacer.util.ParallelLoops;
@@ -57,6 +58,9 @@ public final class GlobalPlaceFlowMgr {
     private double availableArea;
 
     private int globalIterations;
+
+    /** Of the linear solve that gave the current lower bound */
+    private LinearSystemSolver.Convergence convergence;
 
     public GlobalPlaceFlowMgr(GlobalPlaceData design, GlobalPlaceOptions options,
             PlacementListener listener) {
@@ -144,7 +148,7 @@ public final class GlobalPlaceFlowMgr {
     }
 
     private void solve(double[] x, double[] y) {
-        LinearSystemSolver.solve(systems.x, x, systems.y, y, options.cgTolerance,
+        convergence = LinearSystemSolver.solve(systems.x, x, systems.y, y, options.cgTolerance,
                 options.cgMaxIterations);
     }
 
@@ -166,6 +170,8 @@ public final class GlobalPlaceFlowMgr {
         if (options.initialNetModel != GlobalPlaceOptions.InitialNetModel.STAR) {
             rounds.run(false);
         }
+        listener.log(String.format("initial quadratic placement: %d rounds, HPWL %.6e",
+                rounds.count, rounds.bestHPWL));
         return rounds.best;
     }
 
@@ -240,6 +246,11 @@ public final class GlobalPlaceFlowMgr {
         double gapReference = 0.0;
         double bestUpper = Double.MAX_VALUE;
         int stalled = 0;
+        boolean converged = false;
+        listener.log("convergence");
+        LogTable table = new LogTable("iteration", "lower bound", "upper bound", "gap",
+                "overflow", "CG steps", "residual").minWidth(12);
+        listener.log(table.header());
         for (int it = 0; it < options.maxIterations; it++) {
             globalIterations = it + 1;
             upper = legalize(lower);
@@ -253,20 +264,43 @@ public final class GlobalPlaceFlowMgr {
             }
             stalled = upperHPWL < bestUpper ? 0 : stalled + 1;
             bestUpper = Math.min(bestUpper, upperHPWL);
-            boolean converged = globalIterations > options.gapReferenceIteration
+            converged = globalIterations > options.gapReferenceIteration
                     && gapReference > 0.0
                     && (gap < options.gapTightFraction * gapReference
                             || (gap <= options.gapRelaxedFraction * gapReference
                                     && stalled >= options.stallIterations));
+            if (converged || globalIterations == 1 || globalIterations % options.reportEvery == 0
+                    || globalIterations == options.maxIterations) {
+                logIteration(table, lower, upperHPWL, gap);
+            }
             if (converged) {
                 break;
             }
             anchoredSolve(lower, upper, it);
         }
+        listener.log(table.rule());
+        listener.log(String.format("stopped after %d iterations: %s", globalIterations,
+                converged ? "the bounds converged" : "reached the iteration limit"));
         if (upper != null && options.refineIterations > 0) {
             upper = refine(lower, upper);
         }
         return upper != null ? upper : lower;
+    }
+
+    private static String scientific(double value) {
+        return String.format("%.6e", value);
+    }
+
+    /**
+     * The overflow is that of the lower bound, as the upper bound has next to
+     * none. The first lower bound is the initial placement, so it has no solve.
+     */
+    private void logIteration(LogTable table, double[][] lower, double upperHPWL, double gap) {
+        boolean solved = globalIterations > 1;
+        listener.log(table.row(globalIterations, scientific(upperHPWL - gap),
+                scientific(upperHPWL), String.format("%.0f%%", 100 * gap / upperHPWL),
+                String.format("%.4f", getOverflow(lower)), solved ? convergence.steps : "",
+                solved ? String.format("%.1e", convergence.residual) : ""));
     }
 
     /** Further iterations on a finer density grid. */

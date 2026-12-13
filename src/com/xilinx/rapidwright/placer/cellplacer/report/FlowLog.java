@@ -1,0 +1,213 @@
+/*
+ *
+ * Copyright (c) 2026, Advanced Micro Devices, Inc.
+ * All rights reserved.
+ *
+ * Author: Coherent Ho
+ *
+ * This file is part of RapidWright.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ *
+ */
+
+package com.xilinx.rapidwright.placer.cellplacer.report;
+
+import java.lang.management.ManagementFactory;
+import java.lang.management.MemoryPoolMXBean;
+import java.lang.reflect.Field;
+import java.lang.reflect.Modifier;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.stream.Collectors;
+import java.util.stream.IntStream;
+
+import com.xilinx.rapidwright.placer.cellplacer.db.CellPositions;
+import com.xilinx.rapidwright.placer.cellplacer.db.PlacementDatabase;
+import com.xilinx.rapidwright.placer.cellplacer.db.PlacementNetlist;
+import com.xilinx.rapidwright.placer.cellplacer.db.ResourceType;
+import com.sun.management.OperatingSystemMXBean;
+
+/**
+ * Writes what the placement flow did to the listener: the design, the options,
+ * how far each stage moved the cells and, at the end, the wirelength and time of
+ * every step.
+ */
+public final class FlowLog {
+
+    /** A finished step of the flow */
+    private static final class Step {
+
+        private final String name;
+
+        private final double hpwl;
+
+        private final double wall;
+
+        private final double cpu;
+
+        Step(String name, double hpwl, double wall, double cpu) {
+            this.name = name;
+            this.hpwl = hpwl;
+            this.wall = wall;
+            this.cpu = cpu;
+        }
+    }
+
+    private static final int OPTIONS_LINE = 90;
+
+    private final PlacementListener listener;
+
+    private final List<Step> steps = new ArrayList<>();
+
+    private long wallStart;
+
+    private long cpuStart;
+
+    public FlowLog(PlacementListener listener) {
+        this.listener = listener;
+    }
+
+    private static long cpuTime() {
+        return ((OperatingSystemMXBean) ManagementFactory.getOperatingSystemMXBean())
+                .getProcessCpuTime();
+    }
+
+    public void begin(String step) {
+        listener.beginStep(step);
+        wallStart = System.nanoTime();
+        cpuStart = cpuTime();
+    }
+
+    /** @param hpwl Wirelength the step ends with, or NaN if it places nothing */
+    public void end(String name, double hpwl) {
+        Step step = new Step(name, hpwl, (System.nanoTime() - wallStart) / 1e9,
+                (cpuTime() - cpuStart) / 1e9);
+        steps.add(step);
+        listener.log(String.format("finished in %.3fs wall, %.3fs cpu", step.wall, step.cpu));
+    }
+
+    /** @return The machine the placer runs on */
+    public static String machine() {
+        Runtime runtime = Runtime.getRuntime();
+        return String.format("%s, Java %s, %d threads, %.1f GiB maximum heap",
+                System.getProperty("os.name"), System.getProperty("java.version"),
+                runtime.availableProcessors(), runtime.maxMemory() / 0x1p30);
+    }
+
+    /** Lists the public fields of an options object, a few to a line. */
+    public void options(Object options) {
+        StringBuilder line = new StringBuilder("options:");
+        for (Field field : options.getClass().getFields()) {
+            if (Modifier.isStatic(field.getModifiers())) {
+                continue;
+            }
+            String option;
+            try {
+                option = " " + field.getName() + "=" + field.get(options);
+            } catch (IllegalAccessException e) {
+                throw new IllegalStateException(e);
+            }
+            if (line.length() + option.length() > OPTIONS_LINE) {
+                listener.log(line.toString());
+                line = new StringBuilder("        ");
+            }
+            line.append(option);
+        }
+        listener.log(line.toString());
+    }
+
+    /** Describes what there is to place, and how full the slices will be. */
+    public void design(PlacementDatabase database) {
+        PlacementNetlist netlist = database.getNetlist();
+        int movable = netlist.getNumMovable();
+        int[] flipFlops = IntStream.range(0, movable)
+                .filter(cell -> netlist.getType(cell) == ResourceType.FF)
+                .toArray();
+        int[] sizes = IntStream.of(flipFlops)
+                .map(database.getRules()::getControlSet)
+                .boxed()
+                .collect(Collectors.toMap(set -> set, set -> 1, Integer::sum))
+                .values().stream().mapToInt(Integer::intValue).toArray();
+        int luts = movable - flipFlops.length;
+        long pins = 0;
+        int largest = 0;
+        for (int net = 0; net < netlist.getNumNets(); net++) {
+            pins += netlist.getNet(net).length;
+            largest = Math.max(largest, netlist.getNet(net).length);
+        }
+        int slices = database.getFabric().getSites().size();
+        double bels = (double) slices * ResourceType.BELS_PER_SLICE;
+        int perSlice = ResourceType.BELS_PER_SLICE;
+        int controlSetSlices = IntStream.of(sizes).map(n -> (n + perSlice - 1) / perSlice).sum();
+
+        listener.log(new LogTable("measure", "value")
+                .add("cells to place", movable)
+                .add("LUTs / flip-flops", luts + " / " + flipFlops.length)
+                .add("control sets", sizes.length)
+                .add("fixed cells", netlist.getNumVertices() - movable)
+                .add("nets / pins", netlist.getNumNets() + " / " + pins)
+                .add("pins per net (mean / max)", String.format("%.2f / %d",
+                        (double) pins / Math.max(1, netlist.getNumNets()), largest))
+                .add("free slices", slices)
+                .add("LUT BELs used", percent(luts / bels))
+                .add("flip-flop BELs used", percent(flipFlops.length / bels))
+                .add("slices needed by control sets", percent((double) controlSetSlices / slices))
+                .toString());
+    }
+
+    private static String percent(double fraction) {
+        return String.format("%.1f%%", 100 * fraction);
+    }
+
+    /** How far a stage moved the cells from where the one before had them */
+    public void movement(PlacementNetlist netlist, CellPositions from, CellPositions to) {
+        double total = 0;
+        double largest = 0;
+        for (int cell = 0; cell < netlist.getNumMovable(); cell++) {
+            double distance = Math.abs(to.getX(cell) - from.getX(cell))
+                    + Math.abs(to.getY(cell) - from.getY(cell));
+            total += distance;
+            largest = Math.max(largest, distance);
+        }
+        listener.log(String.format("cells moved %.2f tiles on average, %.0f at most; HPWL %.6e",
+                total / Math.max(1, netlist.getNumMovable()), largest, netlist.getHPWL(to)));
+    }
+
+    private static String change(double before, double after) {
+        return String.format("%+.2f%%", 100 * (after - before) / before);
+    }
+
+    /** The time of every step, and the wirelength after those that place. */
+    public void summary() {
+        listener.beginStep("summary");
+        LogTable table = new LogTable("stage", "HPWL", "change", "wall", "cpu");
+        double wall = 0;
+        double cpu = 0;
+        double previous = Double.NaN;
+        for (Step step : steps) {
+            boolean places = !Double.isNaN(step.hpwl);
+            table.add(step.name, places ? String.format("%.6e", step.hpwl) : "",
+                    places && !Double.isNaN(previous) ? change(previous, step.hpwl) : "",
+                    String.format("%.3fs", step.wall), String.format("%.3fs", step.cpu));
+            previous = places ? step.hpwl : previous;
+            wall += step.wall;
+            cpu += step.cpu;
+        }
+        listener.log(table.toString());
+        long peak = ManagementFactory.getMemoryPoolMXBeans().stream()
+                .map(MemoryPoolMXBean::getPeakUsage).mapToLong(usage -> usage.getUsed()).sum();
+        listener.log(String.format("Placement completed successfully! %.3fs wall, %.3fs cpu, "
+                + "peak memory %.0f MiB", wall, cpu, peak / 0x1p20));
+    }
+}

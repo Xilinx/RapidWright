@@ -24,6 +24,8 @@
 package com.xilinx.rapidwright.placer.cellplacer;
 
 import java.nio.file.Paths;
+import java.time.ZonedDateTime;
+import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
@@ -41,9 +43,11 @@ import com.xilinx.rapidwright.placer.cellplacer.global.GlobalPlacer;
 import com.xilinx.rapidwright.placer.cellplacer.io.DesignAdapter;
 import com.xilinx.rapidwright.placer.cellplacer.legalize.LegalizeOptions;
 import com.xilinx.rapidwright.placer.cellplacer.legalize.Legalizer;
+import com.xilinx.rapidwright.placer.cellplacer.report.ConsoleProgress;
+import com.xilinx.rapidwright.placer.cellplacer.report.FlowLog;
 import com.xilinx.rapidwright.placer.cellplacer.report.PlacementAnimation;
-import com.xilinx.rapidwright.placer.cellplacer.report.PlacementListener;
 import com.xilinx.rapidwright.placer.cellplacer.report.PlacementListener.Stage;
+import com.xilinx.rapidwright.placer.cellplacer.report.PlacementListener;
 import com.xilinx.rapidwright.placer.cellplacer.report.PlacementReport;
 
 /**
@@ -86,19 +90,43 @@ public final class CellPlacer {
 
     /** Re-places the design in place. All of its routing is removed. */
     public PlacementReport place(Design design) {
+        FlowLog log = new FlowLog(listener);
+        log.begin("load");
         DesignAdapter adapter = new DesignAdapter(design);
         PlacementDatabase database = adapter.read();
         PlacementNetlist netlist = database.getNetlist();
+        double input = netlist.getHPWL(netlist.getInitialPositions());
         listener.begin(netlist);
+        log.design(database);
+        listener.log(String.format("HPWL of the input placement %.6e", input));
+        log.end("load", input);
+
+        log.begin("global");
+        log.options(globalOptions);
         double global = run(new GlobalPlacer(globalOptions, listener), database);
+        log.end("global placement", global);
+
+        log.begin("legalize");
+        log.options(legalizeOptions);
         double legal = run(new Legalizer(legalizeOptions), database);
         report(Stage.LEGALIZED, legal, database);
-        double detail = run(new DetailedPlacer(detailOptions), database);
+        log.movement(netlist, database.getGlobalPositions(), database.getPlacedPositions());
+        log.end("legalization", legal);
+
+        log.begin("detail");
+        log.options(detailOptions);
+        CellPositions legalized = database.getPlacedPositions();
+        double detail = run(new DetailedPlacer(detailOptions, listener::log), database);
         report(Stage.DETAILED, detail, database);
-        PlacementReport report = new PlacementReport(netlist.getNumMovable(),
-                netlist.getHPWL(netlist.getInitialPositions()), global, legal, detail);
+        log.movement(netlist, legalized, database.getPlacedPositions());
+        log.end("detailed placement", detail);
+
+        log.begin("write");
         adapter.write(database);
-        return report;
+        listener.log("Wrote the placement into the design");
+        log.end("write", Double.NaN);
+        log.summary();
+        return new PlacementReport(netlist.getNumMovable(), input, global, legal, detail);
     }
 
     /** @return The wirelength once the stage is done */
@@ -106,7 +134,7 @@ public final class CellPlacer {
         return database.getNetlist().getHPWL(stage.run(database));
     }
 
-    /** Tells the listener about a stage that does not report its own iterations. */
+    /** Tells the listener where a stage without iterations of its own put the cells. */
     private void report(Stage stage, double hpwl, PlacementDatabase database) {
         CellPositions positions = database.getPlacedPositions();
         int movable = database.getNetlist().getNumMovable();
@@ -121,16 +149,21 @@ public final class CellPlacer {
             System.out.println("USAGE: <placed input.dcp> <output.dcp> [--gif <file>]");
             return;
         }
-        PlacementListener progress = (stage, step, hpwl, overflow, x, y) -> System.out.printf(
-                "%-11s %3d: HPWL %.4e, overflow %.3f%n", stage, step, hpwl, overflow);
+        PlacementListener progress = new ConsoleProgress();
         PlacementAnimation animation = gif == null ? null : new PlacementAnimation();
+        PlacementListener listener =
+                animation == null ? progress : animation.andThen(progress);
+        listener.beginStep("setup");
+        listener.log("RapidWright cell placer, started " + ZonedDateTime.now()
+                .format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss z")));
+        listener.log(FlowLog.machine());
+        listener.log("input " + options.get(0));
+        listener.log("output " + options.get(1)
+                + (gif == null ? "" : ", animation " + gif));
         Design design = Design.readCheckpoint(Paths.get(options.get(0)));
-        long start = System.currentTimeMillis();
-        PlacementReport report = new CellPlacer(
-                animation == null ? progress : animation.andThen(progress)).place(design);
-        System.out.println(report);
-        System.out.printf("Placement took %.1f s%n", (System.currentTimeMillis() - start) / 1000.0);
+        new CellPlacer(listener).place(design);
         design.writeCheckpoint(options.get(1));
+        listener.log("Wrote " + options.get(1));
         if (animation != null) {
             animation.write(Paths.get(gif));
         }

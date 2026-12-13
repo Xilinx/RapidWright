@@ -59,13 +59,27 @@ final class LinearSystemSolver {
         });
     }
 
-    static void solve(LinearSystemSolver systemX, double[] x, LinearSystemSolver systemY,
-            double[] y,
-            double tolerance, int maxIterations) {
+    /** How far a solve got */
+    static final class Convergence {
+
+        /** Conjugate gradient steps of the axis that needed more */
+        final int steps;
+
+        /** Relative residual of the axis that ended farther from the solution */
+        final double residual;
+
+        Convergence(int steps, double residual) {
+            this.steps = steps;
+            this.residual = residual;
+        }
+    }
+
+    static Convergence solve(LinearSystemSolver systemX, double[] x, LinearSystemSolver systemY,
+            double[] y, double tolerance, int maxIterations) {
         Axis ax = new Axis(systemX, x);
         Axis ay = new Axis(systemY, y);
-        for (int it = 0; it < maxIterations && (ax.isLive(tolerance) || ay.isLive(tolerance));
-                it++) {
+        int it = 0;
+        for (; it < maxIterations && (ax.isLive(tolerance) || ay.isLive(tolerance)); it++) {
             boolean stepX = ax.isLive(tolerance);
             boolean stepY = ay.isLive(tolerance);
             ParallelismTools.invokeAll(() -> {
@@ -78,6 +92,7 @@ final class LinearSystemSolver {
                 }
             });
         }
+        return new Convergence(it, Math.max(ax.residual, ay.residual));
     }
 
     private static final class Axis {

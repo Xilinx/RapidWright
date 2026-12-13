@@ -49,6 +49,14 @@ public interface PlacementListener {
     public default void begin(PlacementNetlist netlist) {
     }
 
+    /** The following lines belong to this step of the run */
+    public default void beginStep(String name) {
+    }
+
+    /** A line of text, or a whole table, about the run */
+    public default void log(String line) {
+    }
+
     /** @return A listener that tells this one and then the next */
     public default PlacementListener andThen(PlacementListener next) {
         PlacementListener first = this;
@@ -57,6 +65,18 @@ public interface PlacementListener {
             public void begin(PlacementNetlist netlist) {
                 first.begin(netlist);
                 next.begin(netlist);
+            }
+
+            @Override
+            public void beginStep(String name) {
+                first.beginStep(name);
+                next.beginStep(name);
+            }
+
+            @Override
+            public void log(String line) {
+                first.log(line);
+                next.log(line);
             }
 
             @Override
