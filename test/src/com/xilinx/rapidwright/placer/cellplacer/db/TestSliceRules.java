@@ -3,6 +3,8 @@
  * Copyright (c) 2026, Advanced Micro Devices, Inc.
  * All rights reserved.
  *
+ * Author: Coherent Ho
+ *
  * This file is part of RapidWright.
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
@@ -27,6 +29,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Random;
 
+import com.xilinx.rapidwright.placer.cellplacer.db.BelPlacement.Slot;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
 

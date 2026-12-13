@@ -3,6 +3,8 @@
  * Copyright (c) 2026, Advanced Micro Devices, Inc.
  * All rights reserved.
  *
+ * Author: Coherent Ho
+ *
  * This file is part of RapidWright.
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
@@ -28,13 +30,16 @@ import java.util.List;
 import java.util.Objects;
 
 import com.xilinx.rapidwright.design.Design;
+import com.xilinx.rapidwright.placer.cellplacer.db.CellPositions;
 import com.xilinx.rapidwright.placer.cellplacer.db.PlacementDatabase;
 import com.xilinx.rapidwright.placer.cellplacer.db.PlacementNetlist;
 import com.xilinx.rapidwright.placer.cellplacer.db.PlacementStage;
-import com.xilinx.rapidwright.placer.cellplacer.db.Positions;
+import com.xilinx.rapidwright.placer.cellplacer.detail.DetailedPlaceOptions;
 import com.xilinx.rapidwright.placer.cellplacer.detail.DetailedPlacer;
+import com.xilinx.rapidwright.placer.cellplacer.global.GlobalPlaceOptions;
 import com.xilinx.rapidwright.placer.cellplacer.global.GlobalPlacer;
 import com.xilinx.rapidwright.placer.cellplacer.io.DesignAdapter;
+import com.xilinx.rapidwright.placer.cellplacer.legalize.LegalizeOptions;
 import com.xilinx.rapidwright.placer.cellplacer.legalize.Legalizer;
 import com.xilinx.rapidwright.placer.cellplacer.report.PlacementAnimation;
 import com.xilinx.rapidwright.placer.cellplacer.report.PlacementListener;
@@ -53,6 +58,12 @@ import com.xilinx.rapidwright.placer.cellplacer.report.PlacementReport;
  */
 public final class CellPlacer {
 
+    private final GlobalPlaceOptions globalOptions;
+
+    private final LegalizeOptions legalizeOptions;
+
+    private final DetailedPlaceOptions detailOptions;
+
     private final PlacementListener listener;
 
     public CellPlacer() {
@@ -61,6 +72,14 @@ public final class CellPlacer {
 
     /** @param listener Told of every global placement iteration and later stage */
     public CellPlacer(PlacementListener listener) {
+        this(new GlobalPlaceOptions(), new LegalizeOptions(), new DetailedPlaceOptions(), listener);
+    }
+
+    public CellPlacer(GlobalPlaceOptions globalOptions, LegalizeOptions legalizeOptions,
+            DetailedPlaceOptions detailOptions, PlacementListener listener) {
+        this.globalOptions = Objects.requireNonNull(globalOptions);
+        this.legalizeOptions = Objects.requireNonNull(legalizeOptions);
+        this.detailOptions = Objects.requireNonNull(detailOptions);
         this.listener = Objects.requireNonNull(listener);
     }
 
@@ -70,9 +89,9 @@ public final class CellPlacer {
         PlacementDatabase database = adapter.read();
         PlacementNetlist netlist = database.getNetlist();
         listener.begin(netlist, database.getFabric());
-        double global = run(new GlobalPlacer(GlobalPlacer.defaultOptions(), listener), database);
-        double legal = run(new Legalizer(), database);
-        double detail = run(new DetailedPlacer(), database);
+        double global = run(new GlobalPlacer(globalOptions, listener), database);
+        double legal = run(new Legalizer(legalizeOptions), database);
+        double detail = run(new DetailedPlacer(detailOptions), database);
         PlacementReport report = new PlacementReport(netlist.getNumMovable(),
                 netlist.getHPWL(netlist.getInitialPositions()), global, legal, detail);
         adapter.write(database);
@@ -81,7 +100,7 @@ public final class CellPlacer {
 
     /** @return The wirelength once the stage is done */
     private double run(PlacementStage stage, PlacementDatabase database) {
-        Positions positions = stage.run(database);
+        CellPositions positions = stage.run(database);
         double wirelength = database.getNetlist().getHPWL(positions);
         if (!stage.reportsOwnProgress()) {
             listener.placed(stage.getName(), positions, wirelength);

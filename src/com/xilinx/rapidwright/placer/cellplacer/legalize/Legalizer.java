@@ -3,6 +3,8 @@
  * Copyright (c) 2026, Advanced Micro Devices, Inc.
  * All rights reserved.
  *
+ * Author: Coherent Ho
+ *
  * This file is part of RapidWright.
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
@@ -27,20 +29,20 @@ import java.util.Comparator;
 import java.util.List;
 import java.util.stream.IntStream;
 
-import com.xilinx.rapidwright.placer.cellplacer.db.Fabric;
+import com.xilinx.rapidwright.placer.cellplacer.db.BelPlacement.Slot;
+import com.xilinx.rapidwright.placer.cellplacer.db.CellPositions;
 import com.xilinx.rapidwright.placer.cellplacer.db.IncrementalWirelength;
 import com.xilinx.rapidwright.placer.cellplacer.db.PlacementDatabase;
 import com.xilinx.rapidwright.placer.cellplacer.db.PlacementNetlist;
 import com.xilinx.rapidwright.placer.cellplacer.db.PlacementStage;
-import com.xilinx.rapidwright.placer.cellplacer.db.Positions;
 import com.xilinx.rapidwright.placer.cellplacer.db.ResourceType;
+import com.xilinx.rapidwright.placer.cellplacer.db.SliceFabric;
 import com.xilinx.rapidwright.placer.cellplacer.db.SliceOccupancy;
 import com.xilinx.rapidwright.placer.cellplacer.db.SliceRules;
-import com.xilinx.rapidwright.placer.cellplacer.db.Slot;
 
 /**
  * Snaps the global placement onto BELs, one cell at a time from left to right.
- * Of the {@value #CANDIDATES} nearest slices that the slice rules allow, a cell
+ * Of the nearest slices that the slice rules allow, a cell
  * takes the one that adds the least wirelength, and is not moved again.
  * <p>
  * A slice has one control set, so flip-flops of many control sets can use up the
@@ -49,10 +51,11 @@ import com.xilinx.rapidwright.placer.cellplacer.db.Slot;
  */
 public final class Legalizer implements PlacementStage {
 
-    private static final int CANDIDATES = 32;
+    private final LegalizeOptions options;
 
-    /** Extra cost, in tiles of wirelength, of the first flip-flop of a slice */
-    private static final double OPEN_SLICE_COST = 8;
+    public Legalizer(LegalizeOptions options) {
+        this.options = options;
+    }
 
     @Override
     public String getName() {
@@ -60,13 +63,13 @@ public final class Legalizer implements PlacementStage {
     }
 
     @Override
-    public Positions run(PlacementDatabase database) {
+    public CellPositions run(PlacementDatabase database) {
         database.setSlots(legalize(database.getNetlist(), database.getFabric(),
                 database.getGlobalPositions(), database.getRules()));
         return database.getPlacedPositions();
     }
 
-    private static List<Slot> legalize(PlacementNetlist netlist, Fabric fabric, Positions target,
+    private List<Slot> legalize(PlacementNetlist netlist, SliceFabric fabric, CellPositions target,
             SliceRules rules) {
         SliceOccupancy slices = new SliceOccupancy(fabric, rules);
         // Cells still to be legalized count where global placement put them
@@ -83,12 +86,13 @@ public final class Legalizer implements PlacementStage {
             ResourceType type = netlist.getType(cell);
             Candidate best = null;
             double bestCost = Double.MAX_VALUE;
-            for (Candidate candidate : new Search(fabric, slices, type, cell, target).run()) {
+            Search search = new Search(fabric, slices, type, cell, target, options.candidateSlices);
+            for (Candidate candidate : search.run()) {
                 Slot slot = candidate.slot;
                 double cost = wirelength.moveDelta(cell, slot.getSite().getColumn(),
                         slot.getSite().getRow());
                 if (type == ResourceType.FF && slices.isEmpty(candidate.slice, type)) {
-                    cost += OPEN_SLICE_COST;
+                    cost += options.openSliceCost;
                 }
                 if (cost < bestCost) {
                     best = candidate;
@@ -138,13 +142,16 @@ public final class Legalizer implements PlacementStage {
         private final int lanes;
 
         /** The nearest candidates so far, nearest first */
-        private final List<Candidate> nearest = new ArrayList<>(CANDIDATES + 1);
+        private final List<Candidate> nearest = new ArrayList<>();
+
+        private final int count;
 
         /** A slice must be nearer than this to become a candidate */
         private double limit = Double.MAX_VALUE;
 
-        Search(Fabric fabric, SliceOccupancy slices, ResourceType type, int cell,
-                Positions target) {
+        Search(SliceFabric fabric, SliceOccupancy slices, ResourceType type, int cell,
+                CellPositions target, int count) {
+            this.count = count;
             this.slices = slices;
             this.type = type;
             this.cell = cell;
@@ -199,11 +206,11 @@ public final class Legalizer implements PlacementStage {
             }
             Slot slot = new Slot(slices.getSite(slice), bel);
             nearest.add(index, new Candidate(slice, slot, distance));
-            if (nearest.size() > CANDIDATES) {
-                nearest.remove(CANDIDATES);
+            if (nearest.size() > count) {
+                nearest.remove(count);
             }
-            if (nearest.size() == CANDIDATES) {
-                limit = nearest.get(CANDIDATES - 1).distance;
+            if (nearest.size() == count) {
+                limit = nearest.get(count - 1).distance;
             }
         }
 

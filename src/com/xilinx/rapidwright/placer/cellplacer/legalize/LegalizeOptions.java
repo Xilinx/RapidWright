@@ -3,6 +3,8 @@
  * Copyright (c) 2026, Advanced Micro Devices, Inc.
  * All rights reserved.
  *
+ * Author: Coherent Ho
+ *
  * This file is part of RapidWright.
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
@@ -19,37 +21,17 @@
  *
  */
 
-package com.xilinx.rapidwright.placer.cellplacer.db;
+package com.xilinx.rapidwright.placer.cellplacer.legalize;
 
-/** A free slice available to the placer. */
-public final class SliceSite {
+/**
+ * Settings of legalization. The defaults are those the placer was tuned with for
+ * UltraScale+ and Versal.
+ */
+public final class LegalizeOptions {
 
-    private final int column;
+    /** Nearest legal slices a cell chooses from */
+    public int candidateSlices = 32;
 
-    private final int row;
-
-    private final int lane;
-
-    /**
-     * @param column Tile column
-     * @param row    Tile row
-     * @param lane   Index of the slice among those of its tile
-     */
-    public SliceSite(int column, int row, int lane) {
-        this.column = column;
-        this.row = row;
-        this.lane = lane;
-    }
-
-    public int getColumn() {
-        return column;
-    }
-
-    public int getRow() {
-        return row;
-    }
-
-    public int getLane() {
-        return lane;
-    }
+    /** Extra cost, in tiles of wirelength, of the first flip-flop of a slice */
+    public double openSliceCost = 8;
 }

@@ -3,6 +3,8 @@
  * Copyright (c) 2026, Advanced Micro Devices, Inc.
  * All rights reserved.
  *
+ * Author: Coherent Ho
+ *
  * This file is part of RapidWright.
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
@@ -22,9 +24,9 @@
 package com.xilinx.rapidwright.placer.cellplacer.detail;
 
 import com.xilinx.rapidwright.placer.cellplacer.db.BelPlacement;
+import com.xilinx.rapidwright.placer.cellplacer.db.CellPositions;
 import com.xilinx.rapidwright.placer.cellplacer.db.PlacementDatabase;
 import com.xilinx.rapidwright.placer.cellplacer.db.PlacementStage;
-import com.xilinx.rapidwright.placer.cellplacer.db.Positions;
 
 /**
  * Detailed placement of LUTs and flip-flops on slices: {@link GlobalSwap} and
@@ -35,9 +37,11 @@ import com.xilinx.rapidwright.placer.cellplacer.db.Positions;
  */
 public final class DetailedPlacer implements PlacementStage {
 
-    private static final int MAX_PASSES = 40;
+    private final DetailedPlaceOptions options;
 
-    private static final double MIN_IMPROVEMENT = 5e-4;
+    public DetailedPlacer(DetailedPlaceOptions options) {
+        this.options = options;
+    }
 
     @Override
     public String getName() {
@@ -45,16 +49,16 @@ public final class DetailedPlacer implements PlacementStage {
     }
 
     @Override
-    public Positions run(PlacementDatabase database) {
+    public CellPositions run(PlacementDatabase database) {
         BelPlacement placement = database.getPlacement();
-        GlobalSwap swap = new GlobalSwap(placement);
-        IndependentSetMatching matching = new IndependentSetMatching(placement);
+        GlobalSwap swap = new GlobalSwap(placement, options);
+        IndependentSetMatching matching = new IndependentSetMatching(placement, options);
         double previous = placement.getHPWL();
-        for (int pass = 0; pass < MAX_PASSES; pass++) {
+        for (int pass = 0; pass < options.maxPasses; pass++) {
             swap.run();
             matching.run();
             double current = placement.getHPWL();
-            if (previous - current < MIN_IMPROVEMENT * previous) {
+            if (previous - current < options.minImprovement * previous) {
                 break;
             }
             previous = current;

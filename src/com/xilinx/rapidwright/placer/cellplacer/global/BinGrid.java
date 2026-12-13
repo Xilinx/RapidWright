@@ -3,6 +3,8 @@
  * Copyright (c) 2026, Advanced Micro Devices, Inc.
  * All rights reserved.
  *
+ * Author: Coherent Ho
+ *
  * This file is part of RapidWright.
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
@@ -20,6 +22,8 @@
  */
 
 package com.xilinx.rapidwright.placer.cellplacer.global;
+
+import com.xilinx.rapidwright.placer.cellplacer.global.GlobalPlaceData.Box;
 
 /** The density grid over the die, with the placeable area of every bin. */
 final class BinGrid {
@@ -80,11 +84,11 @@ final class BinGrid {
         return originY + t * dy;
     }
 
-    Box getBox(BinRect r) {
+    Box getBox(BinRegion r) {
         return new Box(columnEdge(r.x0), rowEdge(r.y0), columnEdge(r.x1 + 1), rowEdge(r.y1 + 1));
     }
 
-    double sum(double[] field, BinRect r) {
+    double sum(double[] field, BinRegion r) {
         double total = 0.0;
         for (int iy = r.y0; iy <= r.y1; iy++) {
             for (int ix = r.x0; ix <= r.x1; ix++) {
@@ -107,6 +111,33 @@ final class BinGrid {
                     available[at(ix, iy)] += ox * oy;
                 }
             }
+        }
+    }
+
+    /** An inclusive rectangle of bins. */
+    static final class BinRegion {
+
+        final int x0;
+
+        final int x1;
+
+        final int y0;
+
+        final int y1;
+
+        BinRegion(int x0, int x1, int y0, int y1) {
+            this.x0 = x0;
+            this.x1 = x1;
+            this.y0 = y0;
+            this.y1 = y1;
+        }
+
+        int getNumBins() {
+            return (x1 - x0 + 1) * (y1 - y0 + 1);
+        }
+
+        boolean touches(BinRegion other) {
+            return x0 <= other.x1 && other.x0 <= x1 && y0 <= other.y1 && other.y0 <= y1;
         }
     }
 }

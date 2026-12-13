@@ -3,6 +3,8 @@
  * Copyright (c) 2026, Advanced Micro Devices, Inc.
  * All rights reserved.
  *
+ * Author: Coherent Ho
+ *
  * This file is part of RapidWright.
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
@@ -21,19 +23,43 @@
 
 package com.xilinx.rapidwright.placer.cellplacer.global;
 
-import com.xilinx.rapidwright.placer.cellplacer.util.Ranges;
+import com.xilinx.rapidwright.placer.cellplacer.util.ParallelLoops;
 import com.xilinx.rapidwright.util.ParallelismTools;
 
 /**
- * Jacobi preconditioned conjugate gradient, warm started, stepping both axes
- * together until each reaches the relative residual tolerance.
+ * A symmetric system, a diagonal plus off-diagonals in compressed rows, and its
+ * solver: Jacobi preconditioned conjugate gradient, warm started, stepping both
+ * axes together until each reaches the relative residual tolerance.
  */
-final class ConjugateGradient {
+final class LinearSystemSolver {
 
-    private ConjugateGradient() {
+    static final int GRAIN = 4096;
+
+    int[] rowStart;
+
+    int[] column;
+
+    double[] value;
+
+    double[] diagonal;
+
+    double[] rhs;
+
+    int size() {
+        return diagonal.length;
     }
 
-    static void solve(SparseSystem systemX, double[] x, SparseSystem systemY,
+    void multiply(double[] in, double[] out) {
+        ParallelLoops.forRange(diagonal.length, GRAIN, i -> {
+            double sum = diagonal[i] * in[i];
+            for (int e = rowStart[i]; e < rowStart[i + 1]; e++) {
+                sum += value[e] * in[column[e]];
+            }
+            out[i] = sum;
+        });
+    }
+
+    static void solve(LinearSystemSolver systemX, double[] x, LinearSystemSolver systemY,
             double[] y,
             double tolerance, int maxIterations) {
         Axis ax = new Axis(systemX, x);
@@ -56,7 +82,7 @@ final class ConjugateGradient {
 
     private static final class Axis {
 
-        private final SparseSystem system;
+        private final LinearSystemSolver system;
 
         private final double[] solution;
 
@@ -76,7 +102,7 @@ final class ConjugateGradient {
 
         private boolean active;
 
-        Axis(SparseSystem system, double[] solution) {
+        Axis(LinearSystemSolver system, double[] solution) {
             this.system = system;
             this.solution = solution;
             int n = system.size();
@@ -88,13 +114,13 @@ final class ConjugateGradient {
                 r[i] = system.rhs[i] - ap[i];
                 z[i] = r[i] / system.diagonal[i];
             }
-            bNorm = Math.sqrt(Sums.dot(system.rhs, system.rhs));
+            bNorm = Math.sqrt(ParallelLoops.dot(system.rhs, system.rhs));
             if (!(bNorm > 0.0)) {
                 return;
             }
             p = z.clone();
-            rho = Sums.dot(r, z);
-            residual = Math.sqrt(Sums.dot(r, r)) / bNorm;
+            rho = ParallelLoops.dot(r, z);
+            residual = Math.sqrt(ParallelLoops.dot(r, r)) / bNorm;
             active = true;
         }
 
@@ -104,25 +130,25 @@ final class ConjugateGradient {
 
         void step() {
             system.multiply(p, ap);
-            double pap = Sums.dot(p, ap);
+            double pap = ParallelLoops.dot(p, ap);
             if (!(pap > 0.0)) {
                 active = false;
                 return;
             }
             double a = rho / pap;
-            Ranges.forRange(r.length, SparseSystem.GRAIN, i -> {
+            ParallelLoops.forRange(r.length, LinearSystemSolver.GRAIN, i -> {
                 solution[i] += a * p[i];
                 r[i] -= a * ap[i];
                 z[i] = r[i] / system.diagonal[i];
             });
-            residual = Math.sqrt(Sums.dot(r, r)) / bNorm;
-            double next = Sums.dot(r, z);
+            residual = Math.sqrt(ParallelLoops.dot(r, r)) / bNorm;
+            double next = ParallelLoops.dot(r, z);
             if (!(next > 0.0)) {
                 active = false;
                 return;
             }
             double beta = next / rho;
-            Ranges.forRange(r.length, SparseSystem.GRAIN, i -> p[i] = z[i] + beta * p[i]);
+            ParallelLoops.forRange(r.length, GRAIN, i -> p[i] = z[i] + beta * p[i]);
             rho = next;
         }
     }

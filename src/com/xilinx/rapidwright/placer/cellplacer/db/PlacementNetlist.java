@@ -3,6 +3,8 @@
  * Copyright (c) 2026, Advanced Micro Devices, Inc.
  * All rights reserved.
  *
+ * Author: Coherent Ho
+ *
  * This file is part of RapidWright.
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
@@ -35,11 +37,11 @@ public final class PlacementNetlist {
 
     private final List<ResourceType> types;
 
-    private final Positions initial;
+    private final CellPositions initial;
 
     private final int[][] nets;
 
-    private PlacementNetlist(List<ResourceType> types, Positions initial, int[][] nets) {
+    private PlacementNetlist(List<ResourceType> types, CellPositions initial, int[][] nets) {
         this.types = types;
         this.initial = initial;
         this.nets = nets;
@@ -65,7 +67,7 @@ public final class PlacementNetlist {
         return types.get(movableVertex);
     }
 
-    public Positions getInitialPositions() {
+    public CellPositions getInitialPositions() {
         return initial;
     }
 
@@ -79,7 +81,7 @@ public final class PlacementNetlist {
     }
 
     /** Half-perimeter wirelength of all nets. */
-    public double getHPWL(Positions positions) {
+    public double getHPWL(CellPositions positions) {
         double total = 0;
         for (int[] net : nets) {
             double minX = positions.getX(net[0]);
@@ -133,7 +135,7 @@ public final class PlacementNetlist {
         }
 
         public PlacementNetlist build() {
-            Positions initial = new Positions(
+            CellPositions initial = new CellPositions(
                     locations.stream().mapToDouble(p -> p[0]).toArray(),
                     locations.stream().mapToDouble(p -> p[1]).toArray());
             int[][] nets = pins.values().stream()

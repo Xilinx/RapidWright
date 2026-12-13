@@ -3,6 +3,8 @@
  * Copyright (c) 2026, Advanced Micro Devices, Inc.
  * All rights reserved.
  *
+ * Author: Coherent Ho
+ *
  * This file is part of RapidWright.
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
@@ -24,7 +26,7 @@ package com.xilinx.rapidwright.placer.cellplacer.global;
 import java.util.Arrays;
 
 /** Cumulative placeable area along one axis of a box, piecewise linear. */
-final class AxisProfile {
+final class CumulativeArea {
 
     private double[] edges = new double[16];
 
@@ -32,7 +34,7 @@ final class AxisProfile {
 
     private int size;
 
-    AxisProfile(double start) {
+    CumulativeArea(double start) {
         edges[0] = start;
         size = 1;
     }

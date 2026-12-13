@@ -3,6 +3,8 @@
  * Copyright (c) 2026, Advanced Micro Devices, Inc.
  * All rights reserved.
  *
+ * Author: Coherent Ho
+ *
  * This file is part of RapidWright.
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
@@ -28,7 +30,7 @@ import java.util.List;
  * Cells and nets as the engine sees them. A vertex is any cell; positions are lower
  * left corners and pins are offsets from them.
  */
-public final class EngineNetlist {
+public final class GlobalPlaceNetlist {
 
     static final int NO_VARIABLE = -1;
 
@@ -51,7 +53,7 @@ public final class EngineNetlist {
 
     final int[] pinIndex;
 
-    private EngineNetlist(Builder builder) {
+    private GlobalPlaceNetlist(Builder builder) {
         int n = builder.vertices.size();
         fixedX = new double[n];
         fixedY = new double[n];
@@ -140,8 +142,8 @@ public final class EngineNetlist {
             return this;
         }
 
-        public EngineNetlist build() {
-            return new EngineNetlist(this);
+        public GlobalPlaceNetlist build() {
+            return new GlobalPlaceNetlist(this);
         }
     }
 }

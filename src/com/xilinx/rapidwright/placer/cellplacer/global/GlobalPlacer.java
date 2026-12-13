@@ -3,6 +3,8 @@
  * Copyright (c) 2026, Advanced Micro Devices, Inc.
  * All rights reserved.
  *
+ * Author: Coherent Ho
+ *
  * This file is part of RapidWright.
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
@@ -27,47 +29,40 @@ import java.util.Collections;
 import java.util.List;
 import java.util.stream.IntStream;
 
-import com.xilinx.rapidwright.placer.cellplacer.db.Fabric;
+import com.xilinx.rapidwright.placer.cellplacer.db.CellPositions;
 import com.xilinx.rapidwright.placer.cellplacer.db.PlacementDatabase;
 import com.xilinx.rapidwright.placer.cellplacer.db.PlacementNetlist;
 import com.xilinx.rapidwright.placer.cellplacer.db.PlacementStage;
-import com.xilinx.rapidwright.placer.cellplacer.db.Positions;
 import com.xilinx.rapidwright.placer.cellplacer.db.ResourceType;
+import com.xilinx.rapidwright.placer.cellplacer.db.SliceFabric;
+import com.xilinx.rapidwright.placer.cellplacer.global.GlobalPlaceData.Box;
+import com.xilinx.rapidwright.placer.cellplacer.global.GlobalPlaceData.CellGroup;
+import com.xilinx.rapidwright.placer.cellplacer.global.GlobalPlaceData.Row;
+import com.xilinx.rapidwright.placer.cellplacer.global.GlobalPlaceFlowMgr.Observer;
 
 /**
- * Adapts {@link GlobalPlacementEngine} to an FPGA fabric. Each tile row with free slices is a
- * placement row whose sites are those slices (one row per lane), a cell is one
- * slice wide and occupies one BEL, and each resource type
- * is a cell group of its own.
+ * Global placement. {@link GlobalPlaceFlowMgr} alternates two steps: a lower
+ * bound that minimizes wirelength ({@link LinearSystemBuilder} solved by
+ * {@link LinearSystemSolver}), and an upper bound that removes overfilled
+ * areas ({@link LookAheadLegalizer}, look-ahead legalization).
+ * <p>
+ * This class adapts the loop to an FPGA fabric. Each tile row with free slices is
+ * a placement row whose sites are those slices (one row per lane), a cell is one
+ * slice wide and occupies one BEL, and each resource type is a cell group of its
+ * own.
  */
 public final class GlobalPlacer implements PlacementStage {
 
     /** Cells and slices are one tile wide and high, so pins sit at the center */
     private static final double PIN_OFFSET = 0.5;
 
-    /**
-     * Width of a density bin in tile columns. A design fills a small part of the
-     * device, so sizing bins from the cell count would make them far too coarse.
-     */
-    private static final int COLUMNS_PER_BIN = 10;
+    private final GlobalPlaceOptions options;
 
-    private final GlobalPlacerOptions options;
+    private final Observer observer;
 
-    private final GlobalPlacerObserver observer;
-
-    public GlobalPlacer(GlobalPlacerOptions options, GlobalPlacerObserver observer) {
+    public GlobalPlacer(GlobalPlaceOptions options, Observer observer) {
         this.options = options;
         this.observer = observer;
-    }
-
-    /**
-     * Fills at most 70% of the BELs, which routed shorter than denser settings on
-     * the test designs. The engine's final refinement on a finer grid is off: bins
-     * narrower than the spacing of slice columns have no capacity, so it threw
-     * cells out of them and across the device.
-     */
-    public static GlobalPlacerOptions defaultOptions() {
-        return new GlobalPlacerOptions().densityLimit(0.7).refinement(0, 1);
     }
 
     @Override
@@ -81,14 +76,14 @@ public final class GlobalPlacer implements PlacementStage {
     }
 
     @Override
-    public Positions run(PlacementDatabase database) {
+    public CellPositions run(PlacementDatabase database) {
         database.setGlobalPositions(place(database.getNetlist(), database.getFabric()));
         return database.getGlobalPositions();
     }
 
-    private Positions place(PlacementNetlist problem, Fabric fabric) {
-        Positions initial = problem.getInitialPositions();
-        EngineNetlist.Builder netlist = EngineNetlist.builder();
+    private CellPositions place(PlacementNetlist problem, SliceFabric fabric) {
+        CellPositions initial = problem.getInitialPositions();
+        GlobalPlaceNetlist.Builder netlist = GlobalPlaceNetlist.builder();
         double height = 1.0 / fabric.getLanes();
         for (int v = 0; v < problem.getNumVertices(); v++) {
             netlist.addVertex(initial.getX(v), initial.getY(v), problem.isMovable(v));
@@ -111,20 +106,20 @@ public final class GlobalPlacer implements PlacementStage {
         for (int v = 0; v < n; v++) {
             area[v] = height / ResourceType.BELS_PER_SLICE;
         }
-        EngineDesign design = new EngineDesign(netlist.build(), widths, heights, area,
+        GlobalPlaceData design = new GlobalPlaceData(netlist.build(), widths, heights, area,
                 new Box(0, 0, fabric.getColumns(), fabric.getRows()),
                 createGroups(problem, fabric),
-                Math.max(16, Math.min(fabric.getColumns() / COLUMNS_PER_BIN, 256)));
-        double[][] result = new GlobalPlacementEngine(design, options, observer).place();
+                Math.max(16, Math.min(fabric.getColumns() / options.columnsPerBin, 256)));
+        double[][] result = new GlobalPlaceFlowMgr(design, options, observer).place();
 
         double[] x = initial.copyX();
         double[] y = initial.copyY();
         System.arraycopy(result[0], 0, x, 0, n);
         System.arraycopy(result[1], 0, y, 0, n);
-        return new Positions(x, y);
+        return new CellPositions(x, y);
     }
 
-    private List<CellGroup> createGroups(PlacementNetlist problem, Fabric fabric) {
+    private List<CellGroup> createGroups(PlacementNetlist problem, SliceFabric fabric) {
         List<Row> rows = createRows(fabric);
         List<CellGroup> groups = new ArrayList<>();
         for (ResourceType type : ResourceType.values()) {
@@ -138,7 +133,7 @@ public final class GlobalPlacer implements PlacementStage {
     }
 
     /** Merges horizontally adjacent slice columns of each row into spans. */
-    private static List<Row> createRows(Fabric fabric) {
+    private static List<Row> createRows(SliceFabric fabric) {
         int lanes = fabric.getLanes();
         int[][] siteAt = fabric.createSiteGrid();
         List<Row> rows = new ArrayList<>();

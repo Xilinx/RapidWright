@@ -3,6 +3,8 @@
  * Copyright (c) 2026, Advanced Micro Devices, Inc.
  * All rights reserved.
  *
+ * Author: Coherent Ho
+ *
  * This file is part of RapidWright.
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
@@ -27,16 +29,17 @@ import java.util.List;
 import java.util.Random;
 import java.util.Set;
 
-import com.xilinx.rapidwright.placer.cellplacer.db.Fabric;
+import com.xilinx.rapidwright.placer.cellplacer.db.BelPlacement.Slot;
+import com.xilinx.rapidwright.placer.cellplacer.db.CellPositions;
 import com.xilinx.rapidwright.placer.cellplacer.db.IncrementalWirelength;
 import com.xilinx.rapidwright.placer.cellplacer.db.PlacementDatabase;
 import com.xilinx.rapidwright.placer.cellplacer.db.PlacementNetlist;
-import com.xilinx.rapidwright.placer.cellplacer.db.Positions;
 import com.xilinx.rapidwright.placer.cellplacer.db.ResourceType;
+import com.xilinx.rapidwright.placer.cellplacer.db.SliceFabric;
+import com.xilinx.rapidwright.placer.cellplacer.db.SliceFabric.SliceSite;
 import com.xilinx.rapidwright.placer.cellplacer.db.SliceRules;
-import com.xilinx.rapidwright.placer.cellplacer.db.SliceSite;
-import com.xilinx.rapidwright.placer.cellplacer.db.Slot;
 import com.xilinx.rapidwright.placer.cellplacer.db.TestSliceRules;
+import com.xilinx.rapidwright.placer.cellplacer.legalize.LegalizeOptions;
 import com.xilinx.rapidwright.placer.cellplacer.legalize.Legalizer;
 import com.xilinx.rapidwright.util.ParallelismTools;
 import org.junit.jupiter.api.Assertions;
@@ -71,7 +74,7 @@ public class TestDetailedPlacer {
                     row[j] = random.nextInt(41) - 20;
                 }
             }
-            int[] columns = HungarianSolver.solve(cost);
+            int[] columns = AssignmentSolver.solve(cost);
             double total = 0;
             Set<Integer> distinct = new HashSet<>();
             for (int i = 0; i < rows; i++) {
@@ -109,20 +112,20 @@ public class TestDetailedPlacer {
         for (int trial = 0; trial < 2000; trial++) {
             int a = random.nextInt(40);
             int b = random.nextInt(40);
-            double before = problem.getHPWL(new Positions(x, y));
+            double before = problem.getHPWL(new CellPositions(x, y));
             if (trial % 2 == 0) {
                 double px = random.nextInt(6);
                 double py = random.nextInt(6);
                 double delta = wirelength.moveDelta(a, px, py);
                 wirelength.move(a, px, py);
-                Assertions.assertEquals(problem.getHPWL(new Positions(x, y)), before + delta);
+                Assertions.assertEquals(problem.getHPWL(new CellPositions(x, y)), before + delta);
             } else if (a != b) {
                 double delta = wirelength.swapDelta(a, b);
                 double ax = x[a];
                 double ay = y[a];
                 wirelength.move(a, x[b], y[b]);
                 wirelength.move(b, ax, ay);
-                Assertions.assertEquals(problem.getHPWL(new Positions(x, y)), before + delta);
+                Assertions.assertEquals(problem.getHPWL(new CellPositions(x, y)), before + delta);
             }
         }
     }
@@ -136,7 +139,7 @@ public class TestDetailedPlacer {
                 sites.add(new SliceSite(column, row, 0));
             }
         }
-        Fabric fabric = new Fabric(size, size, 1, sites);
+        SliceFabric fabric = new SliceFabric(size, size, 1, sites);
         int movable = 600;
         PlacementNetlist problem = randomProblem(new Random(3), movable, size);
         SliceRules rules = TestSliceRules.random(problem, new Random(4));
@@ -163,13 +166,13 @@ public class TestDetailedPlacer {
     }
 
     /** Legalizes, then optionally runs the detailed placer. */
-    private static List<Slot> place(PlacementNetlist problem, Fabric fabric, SliceRules rules,
+    private static List<Slot> place(PlacementNetlist problem, SliceFabric fabric, SliceRules rules,
             boolean detail) {
         PlacementDatabase database = new PlacementDatabase(problem, fabric, rules);
         database.setGlobalPositions(problem.getInitialPositions());
-        new Legalizer().run(database);
+        new Legalizer(new LegalizeOptions()).run(database);
         if (detail) {
-            new DetailedPlacer().run(database);
+            new DetailedPlacer(new DetailedPlaceOptions()).run(database);
         }
         return database.getPlacement().getSlots();
     }
@@ -181,6 +184,6 @@ public class TestDetailedPlacer {
             x[v] = slots.get(v).getSite().getColumn();
             y[v] = slots.get(v).getSite().getRow();
         }
-        return problem.getHPWL(new Positions(x, y));
+        return problem.getHPWL(new CellPositions(x, y));
     }
 }

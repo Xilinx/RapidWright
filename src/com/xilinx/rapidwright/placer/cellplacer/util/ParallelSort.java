@@ -3,6 +3,8 @@
  * Copyright (c) 2026, Advanced Micro Devices, Inc.
  * All rights reserved.
  *
+ * Author: Coherent Ho
+ *
  * This file is part of RapidWright.
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
@@ -19,23 +21,23 @@
  *
  */
 
-package com.xilinx.rapidwright.placer.cellplacer.global;
+package com.xilinx.rapidwright.placer.cellplacer.util;
 
 import com.xilinx.rapidwright.util.ParallelismTools;
 
 /** Primitive sorts for the hot loops of look-ahead legalization. */
-final class Sorting {
+public final class ParallelSort {
 
-    /** Ranges shorter than this are not worth sorting across threads */
+    /** Arrays shorter than this are not worth sorting across threads */
     private static final int PARALLEL_LENGTH = 2048;
 
     private static final int INSERTION_LENGTH = 16;
 
-    private Sorting() {
+    private ParallelSort() {
     }
 
     /** Sorts ids by key, ties by id, with keys[i] belonging to ids[i]. */
-    static void byKey(int[] ids, double[] keys) {
+    public static void byKey(int[] ids, double[] keys) {
         mergeSort(ids, keys, new int[ids.length], new double[ids.length], 0,
                 ids.length);
     }
@@ -94,7 +96,7 @@ final class Sorting {
      * Sorts pairs (first[i], second[i]) over [begin, end). Three way quicksort, as
      * very many pairs are equal.
      */
-    static void pairs(double[] first, double[] second, int begin, int end) {
+    public static void pairs(double[] first, double[] second, int begin, int end) {
         while (end - begin > 1) {
             int middle = (begin + end) >>> 1;
             double a = first[middle];

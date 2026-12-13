@@ -3,6 +3,8 @@
  * Copyright (c) 2026, Advanced Micro Devices, Inc.
  * All rights reserved.
  *
+ * Author: Coherent Ho
+ *
  * This file is part of RapidWright.
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
@@ -28,10 +30,10 @@ import java.util.List;
 import com.xilinx.rapidwright.placer.cellplacer.db.BelPlacement;
 import com.xilinx.rapidwright.placer.cellplacer.db.BelPlacement.Location;
 import com.xilinx.rapidwright.placer.cellplacer.db.ResourceType;
+import com.xilinx.rapidwright.placer.cellplacer.db.SliceFabric.SliceSite;
 import com.xilinx.rapidwright.placer.cellplacer.db.SliceOccupancy;
 import com.xilinx.rapidwright.placer.cellplacer.db.SliceRules;
-import com.xilinx.rapidwright.placer.cellplacer.db.SliceSite;
-import com.xilinx.rapidwright.placer.cellplacer.util.Ranges;
+import com.xilinx.rapidwright.placer.cellplacer.util.ParallelLoops;
 
 /**
  * Reshuffles small groups of nearby cells at once, which single swaps cannot.
@@ -45,17 +47,10 @@ import com.xilinx.rapidwright.placer.cellplacer.util.Ranges;
  */
 final class IndependentSetMatching {
 
+    private final DetailedPlaceOptions options;
+
     /** Cost of a BEL a cell may not use, larger than any wirelength change */
     private static final double FORBIDDEN = 1e12;
-
-    private static final int MAX_CELLS = 48;
-
-    private static final int MAX_FREE_BELS = 24;
-
-    /** How far from the first cell others are collected, in grid steps */
-    private static final int RADIUS = 8;
-
-    private static final int BATCH_SIZE = 64;
 
     private final BelPlacement placement;
 
@@ -70,7 +65,8 @@ final class IndependentSetMatching {
 
     private int batchNumber;
 
-    IndependentSetMatching(BelPlacement placement) {
+    IndependentSetMatching(BelPlacement placement, DetailedPlaceOptions options) {
+        this.options = options;
         this.placement = placement;
         int slices = placement.getOccupancy().getNumSites();
         batchOfNet = new int[placement.getNetlist().getNumNets()];
@@ -117,7 +113,7 @@ final class IndependentSetMatching {
                 continue;
             }
             batch.add(group);
-            if (batch.size() == BATCH_SIZE) {
+            if (batch.size() == options.matchingBatchSize) {
                 reassign(batch);
                 batchNumber++;
             }
@@ -128,7 +124,7 @@ final class IndependentSetMatching {
 
     /** Solves the groups of a batch together and applies what gains. */
     private void reassign(List<Group> batch) {
-        Ranges.forRange(batch.size(), 1, i -> solve(batch.get(i)));
+        ParallelLoops.forRange(batch.size(), 1, i -> solve(batch.get(i)));
         batch.forEach(this::apply);
         batch.clear();
     }
@@ -153,7 +149,8 @@ final class IndependentSetMatching {
         int column = site.getColumn();
         int row = site.getRow() * lanes + site.getLane();
         // Rings of growing distance around the first cell
-        for (int distance = 0; distance <= RADIUS && group.cells.size() < MAX_CELLS; distance++) {
+        for (int distance = 0; distance <= options.matchingRadius
+                && group.cells.size() < options.matchingMaxCells; distance++) {
             for (int dx = -distance; dx <= distance; dx++) {
                 int dy = distance - Math.abs(dx);
                 collect(group, freeBELs, column + dx, row - dy);
@@ -191,12 +188,12 @@ final class IndependentSetMatching {
         for (int bel = 0; bel < ResourceType.BELS_PER_SLICE; bel++) {
             int cell = slices.get(slice, type, bel);
             if (cell < 0) {
-                if (!tookFreeBEL && freeBELs.size() < MAX_FREE_BELS
+                if (!tookFreeBEL && freeBELs.size() < options.matchingMaxFreeBELs
                         && placement.isLegal(first, slice, bel, -1)) {
                     freeBELs.add(new Location(slice, bel));
                     tookFreeBEL = true;
                 }
-            } else if (group.cells.size() < MAX_CELLS && !grouped[cell]
+            } else if (group.cells.size() < options.matchingMaxCells && !grouped[cell]
                     && canTrade(cell, first) && claimNets(cell)) {
                 add(group, cell);
             }
@@ -235,7 +232,7 @@ final class IndependentSetMatching {
                         ? placement.moveChange(cell, bel.slice) : FORBIDDEN;
             }
         }
-        group.chosenBEL = HungarianSolver.solve(group.cost);
+        group.chosenBEL = AssignmentSolver.solve(group.cost);
     }
 
     private void apply(Group group) {

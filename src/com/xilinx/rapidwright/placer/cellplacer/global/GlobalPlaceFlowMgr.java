@@ -3,6 +3,8 @@
  * Copyright (c) 2026, Advanced Micro Devices, Inc.
  * All rights reserved.
  *
+ * Author: Coherent Ho
+ *
  * This file is part of RapidWright.
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
@@ -23,25 +25,28 @@ package com.xilinx.rapidwright.placer.cellplacer.global;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Random;
 
-import com.xilinx.rapidwright.placer.cellplacer.util.Ranges;
+import com.xilinx.rapidwright.placer.cellplacer.global.GlobalPlaceData.Box;
+import com.xilinx.rapidwright.placer.cellplacer.global.GlobalPlaceData.CellGroup;
+import com.xilinx.rapidwright.placer.cellplacer.util.ParallelLoops;
 
 /**
  * The global placement loop: quadratic solves give a lower bound, look-ahead
  * legalization an upper bound, and anchors with growing weight pull the two
  * together. Ported from KTPlace, after SimPL (Kim, Lee and Markov, ICCAD 2010).
  */
-public final class GlobalPlacementEngine {
+public final class GlobalPlaceFlowMgr {
 
-    private final EngineDesign design;
+    private final GlobalPlaceData design;
 
-    private final EngineNetlist netlist;
+    private final GlobalPlaceNetlist netlist;
 
-    private LinearSystems systems;
+    private LinearSystemBuilder systems;
 
-    private final GlobalPlacerOptions options;
+    private final GlobalPlaceOptions options;
 
-    private final GlobalPlacerObserver observer;
+    private final Observer observer;
 
     private final double densityLimit;
 
@@ -51,8 +56,8 @@ public final class GlobalPlacementEngine {
 
     private int globalIterations;
 
-    public GlobalPlacementEngine(EngineDesign design, GlobalPlacerOptions options,
-            GlobalPlacerObserver observer) {
+    public GlobalPlaceFlowMgr(GlobalPlaceData design, GlobalPlaceOptions options,
+            Observer observer) {
         this.design = design;
         this.netlist = design.netlist;
         this.options = options;
@@ -88,15 +93,15 @@ public final class GlobalPlacementEngine {
         for (CellGroup group : design.groups) {
             legalizers.add(new LookAheadLegalizer(design, group, options, densityLimit));
         }
-        systems = new LinearSystems(netlist, mean(design.width), mean(design.height));
+        systems = new LinearSystemBuilder(netlist, mean(design.width), mean(design.height));
         updateAvailableArea();
         double[][] lower = initialPlacement();
         double[][] upper = globalPlacement(lower);
-        report(GlobalPlacerObserver.Stage.RESULT, globalIterations, upper);
+        report(Observer.Stage.RESULT, globalIterations, upper);
         return upper;
     }
 
-    private void report(GlobalPlacerObserver.Stage stage, int step, double[][] p) {
+    private void report(Observer.Stage stage, int step, double[][] p) {
         observer.accept(stage, step, getHPWL(p[0], p[1]), getOverflow(p), p[0], p[1]);
     }
 
@@ -115,8 +120,8 @@ public final class GlobalPlacementEngine {
             px[netlist.movableVertex[i]] = x[i];
             py[netlist.movableVertex[i]] = y[i];
         }
-        return Sums.sum(netlist.nets.length, n -> {
-            EngineNetlist.Net net = netlist.nets[n];
+        return ParallelLoops.sum(netlist.nets.length, n -> {
+            GlobalPlaceNetlist.Net net = netlist.nets[n];
             if (net.cells.length < 2) {
                 return 0.0;
             }
@@ -137,26 +142,26 @@ public final class GlobalPlacementEngine {
     }
 
     private void solve(double[] x, double[] y) {
-        ConjugateGradient.solve(systems.x, x, systems.y, y, options.cgTolerance,
+        LinearSystemSolver.solve(systems.x, x, systems.y, y, options.cgTolerance,
                 options.cgMaxIterations);
     }
 
     private double[][] initialPlacement() {
         double[][] lower = new double[2][netlist.numMovable];
-        Mt19937 random = new Mt19937(options.seed);
+        Random random = new Random(options.seed);
         Box die = design.die;
         for (int i = 0; i < netlist.numMovable; i++) {
             lower[0][i] = die.xl
-                    + random.nextUnit() * Math.max(die.xh - die.xl - design.width[i], 0.0);
+                    + random.nextDouble() * Math.max(die.xh - die.xl - design.width[i], 0.0);
             lower[1][i] = die.yl
-                    + random.nextUnit() * Math.max(die.yh - die.yl - design.height[i], 0.0);
+                    + random.nextDouble() * Math.max(die.yh - die.yl - design.height[i], 0.0);
         }
-        report(GlobalPlacerObserver.Stage.SEED, 0, lower);
+        report(Observer.Stage.SEED, 0, lower);
         Rounds rounds = new Rounds(lower, getHPWL(lower[0], lower[1]));
-        if (options.initialNetModel != GlobalPlacerOptions.InitialNetModel.B2B) {
+        if (options.initialNetModel != GlobalPlaceOptions.InitialNetModel.B2B) {
             rounds.run(true);
         }
-        if (options.initialNetModel != GlobalPlacerOptions.InitialNetModel.STAR) {
+        if (options.initialNetModel != GlobalPlaceOptions.InitialNetModel.STAR) {
             rounds.run(false);
         }
         return rounds.best;
@@ -209,7 +214,7 @@ public final class GlobalPlacementEngine {
                 }
                 best = next;
                 bestHPWL = hpwl;
-                report(GlobalPlacerObserver.Stage.INITIAL, count, best);
+                report(Observer.Stage.INITIAL, count, best);
             }
         }
     }
@@ -217,7 +222,7 @@ public final class GlobalPlacementEngine {
     private double[][] legalize(double[][] lower) {
         double[][] upper = {lower[0].clone(), lower[1].clone()};
         // Groups hold disjoint cells and do not see each other
-        Ranges.forRange(legalizers.size(), 1,
+        ParallelLoops.forRange(legalizers.size(), 1,
                 g -> legalizers.get(g).legalize(upper[0], upper[1]));
         return upper;
     }
@@ -238,8 +243,8 @@ public final class GlobalPlacementEngine {
             upper = legalize(lower);
             double upperHPWL = getHPWL(upper[0], upper[1]);
             double gap = upperHPWL - getHPWL(lower[0], lower[1]);
-            report(GlobalPlacerObserver.Stage.LOWER_BOUND, it, lower);
-            report(GlobalPlacerObserver.Stage.UPPER_BOUND, it, upper);
+            report(Observer.Stage.LOWER_BOUND, it, lower);
+            report(Observer.Stage.UPPER_BOUND, it, upper);
 
             if (globalIterations == options.gapReferenceIteration) {
                 gapReference = gap;
@@ -273,5 +278,31 @@ public final class GlobalPlacementEngine {
             upper = legalize(lower);
         }
         return upper;
+    }
+
+    /** Observes the placement as global placement progresses. */
+    @FunctionalInterface
+    public interface Observer {
+
+        /** The stage a snapshot was taken at */
+        public enum Stage {
+            /** Random starting positions */
+            SEED,
+            /** After an accepted initial quadratic round */
+            INITIAL,
+            /** Linear system solution, the lower bound */
+            LOWER_BOUND,
+            /** Look-ahead legalization, the upper bound */
+            UPPER_BOUND,
+            /** The returned placement */
+            RESULT
+        }
+
+        /**
+         * @param x Columns of the movable cells; must not be modified or kept
+         * @param y Rows of the movable cells; must not be modified or kept
+         */
+        public void accept(Stage stage, int step, double hpwl, double overflow,
+                double[] x, double[] y);
     }
 }

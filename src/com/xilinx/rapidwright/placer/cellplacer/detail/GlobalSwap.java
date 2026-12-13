@@ -3,6 +3,8 @@
  * Copyright (c) 2026, Advanced Micro Devices, Inc.
  * All rights reserved.
  *
+ * Author: Coherent Ho
+ *
  * This file is part of RapidWright.
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
@@ -29,7 +31,7 @@ import com.xilinx.rapidwright.placer.cellplacer.db.BelPlacement.Location;
 import com.xilinx.rapidwright.placer.cellplacer.db.IncrementalWirelength;
 import com.xilinx.rapidwright.placer.cellplacer.db.ResourceType;
 import com.xilinx.rapidwright.placer.cellplacer.db.SliceOccupancy;
-import com.xilinx.rapidwright.placer.cellplacer.util.Ranges;
+import com.xilinx.rapidwright.placer.cellplacer.util.ParallelLoops;
 
 /**
  * Moves one cell at a time towards where its nets want it (after FastDP).
@@ -45,10 +47,7 @@ import com.xilinx.rapidwright.placer.cellplacer.util.Ranges;
  */
 final class GlobalSwap {
 
-    /** How many tiles around the median are searched, in each direction */
-    private static final int SEARCH_RADIUS = 5;
-
-    private static final int BATCH_SIZE = 256;
+    private final DetailedPlaceOptions options;
 
     /** Changes smaller than this are not worth making */
     private static final double MIN_GAIN = 1e-9;
@@ -57,7 +56,8 @@ final class GlobalSwap {
 
     private final BelPlacement placement;
 
-    GlobalSwap(BelPlacement placement) {
+    GlobalSwap(BelPlacement placement, DetailedPlaceOptions options) {
+        this.options = options;
         this.placement = placement;
     }
 
@@ -77,8 +77,9 @@ final class GlobalSwap {
 
     void run() {
         int cells = placement.getNumCells();
-        for (int first = 0; first < cells; first += BATCH_SIZE) {
-            improve(IntStream.range(first, Math.min(first + BATCH_SIZE, cells)).toArray());
+        for (int first = 0; first < cells; first += options.swapBatchSize) {
+            int end = Math.min(first + options.swapBatchSize, cells);
+            improve(IntStream.range(first, end).toArray());
         }
     }
 
@@ -94,7 +95,7 @@ final class GlobalSwap {
     /** Searches for all cells at once. Changes nothing. */
     private Move[] findMoves(int[] cells) {
         Move[] moves = new Move[cells.length];
-        Ranges.forRange(cells.length, 4, i -> moves[i] = findBestMove(cells[i]));
+        ParallelLoops.forRange(cells.length, 4, i -> moves[i] = findBestMove(cells[i]));
         return moves;
     }
 
@@ -161,12 +162,13 @@ final class GlobalSwap {
         // The slice grid has one row for each slice of a tile
         int lanes = placement.getFabric().getLanes();
         int gridRow = row * lanes;
-        int lastColumn = Math.min(slices.getColumns() - 1, column + SEARCH_RADIUS);
-        int lastRow = Math.min(slices.getRows() - 1, gridRow + (SEARCH_RADIUS + 1) * lanes - 1);
+        int lastColumn = Math.min(slices.getColumns() - 1, column + options.swapRadius);
+        int lastRow = Math.min(slices.getRows() - 1,
+                gridRow + (options.swapRadius + 1) * lanes - 1);
         Move best = null;
         double bestChange = -MIN_GAIN;
-        for (int c = Math.max(0, column - SEARCH_RADIUS); c <= lastColumn; c++) {
-            for (int r = Math.max(0, gridRow - SEARCH_RADIUS * lanes); r <= lastRow; r++) {
+        for (int c = Math.max(0, column - options.swapRadius); c <= lastColumn; c++) {
+            for (int r = Math.max(0, gridRow - options.swapRadius * lanes); r <= lastRow; r++) {
                 int slice = slices.siteAt(c, r);
                 if (slice < 0 || slice == placement.sliceOf(cell)) {
                     continue;

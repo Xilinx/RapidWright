@@ -3,6 +3,8 @@
  * Copyright (c) 2026, Advanced Micro Devices, Inc.
  * All rights reserved.
  *
+ * Author: Coherent Ho
+ *
  * This file is part of RapidWright.
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
@@ -24,32 +26,33 @@ package com.xilinx.rapidwright.placer.cellplacer.legalize;
 import java.util.ArrayList;
 import java.util.List;
 
-import com.xilinx.rapidwright.placer.cellplacer.db.Fabric;
+import com.xilinx.rapidwright.placer.cellplacer.db.BelPlacement.Slot;
 import com.xilinx.rapidwright.placer.cellplacer.db.PlacementDatabase;
 import com.xilinx.rapidwright.placer.cellplacer.db.PlacementNetlist;
 import com.xilinx.rapidwright.placer.cellplacer.db.ResourceType;
+import com.xilinx.rapidwright.placer.cellplacer.db.SliceFabric;
+import com.xilinx.rapidwright.placer.cellplacer.db.SliceFabric.SliceSite;
 import com.xilinx.rapidwright.placer.cellplacer.db.SliceRules;
-import com.xilinx.rapidwright.placer.cellplacer.db.SliceSite;
-import com.xilinx.rapidwright.placer.cellplacer.db.Slot;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
 
 public class TestLegalizer {
 
     /** One slice per tile of a single row */
-    private static Fabric row(int columns) {
+    private static SliceFabric row(int columns) {
         List<SliceSite> sites = new ArrayList<>();
         for (int column = 0; column < columns; column++) {
             sites.add(new SliceSite(column, 0, 0));
         }
-        return new Fabric(columns, 1, 1, sites);
+        return new SliceFabric(columns, 1, 1, sites);
     }
 
-    private static List<Slot> legalize(PlacementNetlist netlist, Fabric fabric, int[] controlSets) {
+    private static List<Slot> legalize(PlacementNetlist netlist, SliceFabric fabric,
+            int[] controlSets) {
         PlacementDatabase database =
                 new PlacementDatabase(netlist, fabric, new SliceRules(controlSets));
         database.setGlobalPositions(netlist.getInitialPositions());
-        new Legalizer().run(database);
+        new Legalizer(new LegalizeOptions()).run(database);
         return database.getPlacement().getSlots();
     }
 

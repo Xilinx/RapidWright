@@ -3,6 +3,8 @@
  * Copyright (c) 2026, Advanced Micro Devices, Inc.
  * All rights reserved.
  *
+ * Author: Coherent Ho
+ *
  * This file is part of RapidWright.
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
@@ -22,13 +24,13 @@
 package com.xilinx.rapidwright.placer.cellplacer.db;
 
 /** Coordinates of every vertex of a problem, in tile column and row units. */
-public final class Positions {
+public final class CellPositions {
 
     private final double[] x;
 
     private final double[] y;
 
-    public Positions(double[] x, double[] y) {
+    public CellPositions(double[] x, double[] y) {
         this.x = x;
         this.y = y;
     }

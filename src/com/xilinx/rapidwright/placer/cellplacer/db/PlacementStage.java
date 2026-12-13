@@ -3,6 +3,8 @@
  * Copyright (c) 2026, Advanced Micro Devices, Inc.
  * All rights reserved.
  *
+ * Author: Coherent Ho
+ *
  * This file is part of RapidWright.
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
@@ -27,7 +29,7 @@ public interface PlacementStage {
     String getName();
 
     /** @return Where every vertex is once the stage is done */
-    Positions run(PlacementDatabase database);
+    CellPositions run(PlacementDatabase database);
 
     /** Whether the stage tells the listener of its progress itself */
     default boolean reportsOwnProgress() {

@@ -3,6 +3,8 @@
  * Copyright (c) 2026, Advanced Micro Devices, Inc.
  * All rights reserved.
  *
+ * Author: Coherent Ho
+ *
  * This file is part of RapidWright.
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
@@ -25,8 +27,12 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 
+import com.xilinx.rapidwright.placer.cellplacer.global.GlobalPlaceData.Box;
+import com.xilinx.rapidwright.placer.cellplacer.global.GlobalPlaceData.Row;
+import com.xilinx.rapidwright.placer.cellplacer.util.ParallelSort;
+
 /** The rows of a cell group with the obstacles cut out of them. */
-final class FreeSpace {
+final class PlacementRows {
 
     private static final Comparator<double[]> BY_PAIR = (a, b) -> {
         if (a[0] != b[0]) {
@@ -37,7 +43,7 @@ final class FreeSpace {
 
     final List<Row> rows = new ArrayList<>();
 
-    FreeSpace(List<Row> raw, List<Box> obstacles) {
+    PlacementRows(List<Row> raw, List<Box> obstacles) {
         List<Row> sorted = new ArrayList<>(raw);
         sorted.sort(Comparator.comparingDouble(r -> r.y));
         for (Row row : sorted) {
@@ -102,11 +108,11 @@ final class FreeSpace {
     /**
      * @param vertical True for the profile along x (cut lines are vertical)
      */
-    AxisProfile getProfile(Box b, boolean vertical) {
+    CumulativeArea getProfile(Box b, boolean vertical) {
         int first = firstRowAbove(b.yl);
         double lo = vertical ? b.xl : b.yl;
         double hi = vertical ? b.xh : b.yh;
-        AxisProfile out = new AxisProfile(lo);
+        CumulativeArea out = new CumulativeArea(lo);
         if (vertical) {
             int count = 0;
             for (int i = first; i < rows.size() && rows.get(i).y < b.yh; i++) {
@@ -134,7 +140,7 @@ final class FreeSpace {
                     }
                 }
             }
-            Sorting.pairs(at, change, 0, n);
+            ParallelSort.pairs(at, change, 0, n);
             double height = 0.0;
             for (int i = 0; i < n; i++) {
                 out.extend(at[i], height * (at[i] - out.lastEdge()));

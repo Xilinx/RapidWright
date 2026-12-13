@@ -3,6 +3,8 @@
  * Copyright (c) 2026, Advanced Micro Devices, Inc.
  * All rights reserved.
  *
+ * Author: Coherent Ho
+ *
  * This file is part of RapidWright.
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
@@ -33,10 +35,10 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 
-import com.xilinx.rapidwright.placer.cellplacer.db.Fabric;
+import com.xilinx.rapidwright.placer.cellplacer.db.CellPositions;
 import com.xilinx.rapidwright.placer.cellplacer.db.PlacementNetlist;
-import com.xilinx.rapidwright.placer.cellplacer.db.Positions;
 import com.xilinx.rapidwright.placer.cellplacer.db.ResourceType;
+import com.xilinx.rapidwright.placer.cellplacer.db.SliceFabric;
 
 /**
  * Records a placement run and renders it as an animated GIF: one view of the
@@ -88,7 +90,7 @@ public final class PlacementAnimation implements PlacementListener {
     private double lowerWirelength;
 
     @Override
-    public void begin(PlacementNetlist placementNetlist, Fabric fabric) {
+    public void begin(PlacementNetlist placementNetlist, SliceFabric fabric) {
         netlist = placementNetlist;
         frames.clear();
         bounds.clear();
@@ -120,7 +122,7 @@ public final class PlacementAnimation implements PlacementListener {
     }
 
     @Override
-    public void placed(String stage, Positions positions, double hpwl) {
+    public void placed(String stage, CellPositions positions, double hpwl) {
         double[] x = new double[netlist.getNumMovable()];
         double[] y = new double[netlist.getNumMovable()];
         for (int v = 0; v < x.length; v++) {
@@ -153,7 +155,7 @@ public final class PlacementAnimation implements PlacementListener {
 
     /** The part of the device that the cells end up using: {xl, yl, xh, yh}. */
     private double[] view() {
-        Positions initial = netlist.getInitialPositions();
+        CellPositions initial = netlist.getInitialPositions();
         double[] view = {Double.MAX_VALUE, Double.MAX_VALUE, -Double.MAX_VALUE,
                 -Double.MAX_VALUE};
         for (int v = 0; v < netlist.getNumVertices(); v++) {
@@ -219,7 +221,7 @@ public final class PlacementAnimation implements PlacementListener {
         double sx = (VIEW - 4) / (view[2] - view[0]);
         double sy = (VIEW - 4) / (view[3] - view[1]);
         g.setColor(FIXED);
-        Positions initial = netlist.getInitialPositions();
+        CellPositions initial = netlist.getInitialPositions();
         for (int v = netlist.getNumMovable(); v < netlist.getNumVertices(); v++) {
             dot(g, initial.getX(v), initial.getY(v), view, sx, sy);
         }

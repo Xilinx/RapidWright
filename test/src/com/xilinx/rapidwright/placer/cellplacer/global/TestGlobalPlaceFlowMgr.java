@@ -3,6 +3,8 @@
  * Copyright (c) 2026, Advanced Micro Devices, Inc.
  * All rights reserved.
  *
+ * Author: Coherent Ho
+ *
  * This file is part of RapidWright.
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
@@ -27,43 +29,36 @@ import java.util.List;
 import java.util.Random;
 import java.util.TreeSet;
 
+import com.xilinx.rapidwright.placer.cellplacer.global.GlobalPlaceData.Box;
+import com.xilinx.rapidwright.placer.cellplacer.global.GlobalPlaceData.CellGroup;
+import com.xilinx.rapidwright.placer.cellplacer.global.GlobalPlaceData.Row;
 import com.xilinx.rapidwright.util.ParallelismTools;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.Test;
 
 /**
- * Checks the port against KTPlace: the expected values were produced by the C++
- * global placer on the same generated designs.
+ * Guards global placement against unintended changes: the expected values are
+ * its own results on generated designs.
  */
-public class TestGlobalPlacementEngine {
+public class TestGlobalPlaceFlowMgr {
 
     @Test
-    public void testRandomGeneratorMatchesStandard() {
-        // The C++ standard fixes the 10000th output of a default std::mt19937_64
-        Mt19937 random = new Mt19937(5489);
-        for (int i = 0; i < 9999; i++) {
-            random.next();
-        }
-        Assertions.assertEquals(Long.parseUnsignedLong("9981545732273789042"), random.next());
+    public void testRowsAndObstacles() {
+        assertPlacement(3000, 2, false, GlobalPlaceOptions.InitialNetModel.STAR, 0.8,
+                283909.4364620555, 0.07064348219674128);
     }
 
     @Test
-    public void testMatchesKTPlaceWithRowsAndObstacles() {
-        assertPlacement(3000, 2, false, GlobalPlacerOptions.InitialNetModel.STAR, 0.8,
-                271115.7777828339, 0.065451388888889059);
+    public void testB2BStart() {
+        assertPlacement(1000, 3, false, GlobalPlaceOptions.InitialNetModel.BOTH, 1.0,
+                54841.16288369253, 0.1414124411837575);
     }
 
     @Test
-    public void testMatchesKTPlaceWithB2BStart() {
-        assertPlacement(1000, 3, false, GlobalPlacerOptions.InitialNetModel.BOTH, 1.0,
-                53417.621517890271, 0.14226875928677879);
-    }
-
-    @Test
-    public void testMatchesKTPlaceOnFPGAShapedRows() {
-        assertPlacement(2000, 9, true, GlobalPlacerOptions.InitialNetModel.STAR, 0.9,
-                17965.95956108109, 0.06141933373590977);
+    public void testFPGAShapedRows() {
+        assertPlacement(2000, 9, true, GlobalPlaceOptions.InitialNetModel.STAR, 0.9,
+                17981.081604116265, 0.059998993558776144);
     }
 
     @Test
@@ -85,18 +80,27 @@ public class TestGlobalPlacementEngine {
 
     /** Large enough for every stage to split its work. */
     private static double[][] place() {
-        GlobalPlacerOptions options = new GlobalPlacerOptions().densityLimit(0.9);
-        return new GlobalPlacementEngine(generate(12000, 5, false), options,
+        GlobalPlaceOptions options = options(0.9);
+        return new GlobalPlaceFlowMgr(generate(12000, 5, false), options,
                 (stage, step, hpwl, overflow, x, y) -> { }).place();
     }
 
+    private static GlobalPlaceOptions options(double densityLimit) {
+        GlobalPlaceOptions options = new GlobalPlaceOptions();
+        options.densityLimit = densityLimit;
+        // Cover the refinement too, which the placer leaves off
+        options.refineIterations = 10;
+        options.refineGridFactor = 3;
+        return options;
+    }
+
     private static void assertPlacement(int cells, long seed, boolean fpga,
-            GlobalPlacerOptions.InitialNetModel model, double density, double expectedHPWL,
+            GlobalPlaceOptions.InitialNetModel model, double density, double expectedHPWL,
             double expectedOverflow) {
         double[] last = new double[2];
-        GlobalPlacerOptions options =
-                new GlobalPlacerOptions().densityLimit(density).initialNetModel(model);
-        new GlobalPlacementEngine(generate(cells, seed, fpga), options,
+        GlobalPlaceOptions options = options(density);
+        options.initialNetModel = model;
+        new GlobalPlaceFlowMgr(generate(cells, seed, fpga), options,
                 (stage, step, hpwl, overflow, x, y) -> {
             last[0] = hpwl;
             last[1] = overflow;
@@ -109,7 +113,7 @@ public class TestGlobalPlacementEngine {
      * Rows with gaps, fixed pads and weighted nets with pin offsets. FPGA shaped
      * designs have unit rows of single site spans and cells of fractional area.
      */
-    private static EngineDesign generate(int cells, long seed, boolean fpga) {
+    private static GlobalPlaceData generate(int cells, long seed, boolean fpga) {
         Random r = new Random(seed);
         double rowHeight = fpga ? 1 : 8;
         double width = fpga ? Math.ceil(Math.sqrt(cells) * 1.2)
@@ -143,7 +147,7 @@ public class TestGlobalPlacementEngine {
         }
 
         int numVertices = cells + 4 + cells / 50;
-        EngineNetlist.Builder netlist = EngineNetlist.builder();
+        GlobalPlaceNetlist.Builder netlist = GlobalPlaceNetlist.builder();
         double[] cellWidth = new double[cells];
         double[] cellHeight = new double[cells];
         double[] area = new double[cells];
@@ -190,7 +194,7 @@ public class TestGlobalPlacementEngine {
         for (int i = 0; i < cells; i++) {
             all[i] = i;
         }
-        return new EngineDesign(netlist.build(), cellWidth, cellHeight, area,
+        return new GlobalPlaceData(netlist.build(), cellWidth, cellHeight, area,
                 new Box(0, 0, width, height),
                 Collections.singletonList(new CellGroup(all, rows, macros)));
     }

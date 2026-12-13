@@ -3,6 +3,8 @@
  * Copyright (c) 2026, Advanced Micro Devices, Inc.
  * All rights reserved.
  *
+ * Author: Coherent Ho
+ *
  * This file is part of RapidWright.
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
@@ -26,10 +28,12 @@ import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
 
+import com.xilinx.rapidwright.placer.cellplacer.db.SliceFabric.SliceSite;
+
 /** Which cell is on each BEL of each free slice of a fabric. */
 public final class SliceOccupancy {
 
-    private final Fabric fabric;
+    private final SliceFabric fabric;
 
     private final SliceRules rules;
 
@@ -40,7 +44,7 @@ public final class SliceOccupancy {
     /** Vertex on each BEL, indexed by site, type and BEL, or -1 */
     private final int[][][] occupant;
 
-    public SliceOccupancy(Fabric fabric, SliceRules rules) {
+    public SliceOccupancy(SliceFabric fabric, SliceRules rules) {
         this.fabric = fabric;
         this.rules = rules;
         siteAt = fabric.createSiteGrid();

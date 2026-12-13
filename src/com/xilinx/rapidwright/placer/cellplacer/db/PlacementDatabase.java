@@ -3,6 +3,8 @@
  * Copyright (c) 2026, Advanced Micro Devices, Inc.
  * All rights reserved.
  *
+ * Author: Coherent Ho
+ *
  * This file is part of RapidWright.
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
@@ -23,6 +25,8 @@ package com.xilinx.rapidwright.placer.cellplacer.db;
 
 import java.util.List;
 
+import com.xilinx.rapidwright.placer.cellplacer.db.BelPlacement.Slot;
+
 /**
  * The one database all stages of the cell placer share. It holds the problem (the
  * netlist, the free slices and the slice rules) and the current placement, which
@@ -33,15 +37,15 @@ public final class PlacementDatabase {
 
     private final PlacementNetlist netlist;
 
-    private final Fabric fabric;
+    private final SliceFabric fabric;
 
     private final SliceRules rules;
 
-    private Positions globalPositions;
+    private CellPositions globalPositions;
 
     private BelPlacement placement;
 
-    public PlacementDatabase(PlacementNetlist netlist, Fabric fabric, SliceRules rules) {
+    public PlacementDatabase(PlacementNetlist netlist, SliceFabric fabric, SliceRules rules) {
         this.netlist = netlist;
         this.fabric = fabric;
         this.rules = rules;
@@ -51,7 +55,7 @@ public final class PlacementDatabase {
         return netlist;
     }
 
-    public Fabric getFabric() {
+    public SliceFabric getFabric() {
         return fabric;
     }
 
@@ -60,11 +64,11 @@ public final class PlacementDatabase {
     }
 
     /** Where global placement wants each cell */
-    public Positions getGlobalPositions() {
+    public CellPositions getGlobalPositions() {
         return require(globalPositions, "global placement");
     }
 
-    public void setGlobalPositions(Positions positions) {
+    public void setGlobalPositions(CellPositions positions) {
         globalPositions = positions;
     }
 
@@ -79,8 +83,8 @@ public final class PlacementDatabase {
     }
 
     /** @return Where every vertex is in the legal placement */
-    public Positions getPlacedPositions() {
-        Positions initial = netlist.getInitialPositions();
+    public CellPositions getPlacedPositions() {
+        CellPositions initial = netlist.getInitialPositions();
         double[] x = initial.copyX();
         double[] y = initial.copyY();
         List<Slot> slots = getPlacement().getSlots();
@@ -88,7 +92,7 @@ public final class PlacementDatabase {
             x[v] = slots.get(v).getSite().getColumn();
             y[v] = slots.get(v).getSite().getRow();
         }
-        return new Positions(x, y);
+        return new CellPositions(x, y);
     }
 
     private static <T> T require(T value, String stage) {

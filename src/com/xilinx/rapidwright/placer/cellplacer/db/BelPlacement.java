@@ -3,6 +3,8 @@
  * Copyright (c) 2026, Advanced Micro Devices, Inc.
  * All rights reserved.
  *
+ * Author: Coherent Ho
+ *
  * This file is part of RapidWright.
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
@@ -23,6 +25,8 @@ package com.xilinx.rapidwright.placer.cellplacer.db;
 
 import java.util.ArrayList;
 import java.util.List;
+
+import com.xilinx.rapidwright.placer.cellplacer.db.SliceFabric.SliceSite;
 
 /**
  * The placement being improved by the detailed placer: which BEL every movable
@@ -46,7 +50,7 @@ public final class BelPlacement {
 
     private final PlacementNetlist netlist;
 
-    private final Fabric fabric;
+    private final SliceFabric fabric;
 
     private final SliceRules rules;
 
@@ -58,7 +62,7 @@ public final class BelPlacement {
 
     private final int[] belOfCell;
 
-    public BelPlacement(PlacementNetlist netlist, Fabric fabric, SliceRules rules,
+    public BelPlacement(PlacementNetlist netlist, SliceFabric fabric, SliceRules rules,
             List<Slot> slots) {
         this.netlist = netlist;
         this.fabric = fabric;
@@ -83,7 +87,7 @@ public final class BelPlacement {
         return netlist;
     }
 
-    public Fabric getFabric() {
+    public SliceFabric getFabric() {
         return fabric;
     }
 
@@ -163,7 +167,7 @@ public final class BelPlacement {
             x[vertex] = wirelength.getX(vertex);
             y[vertex] = wirelength.getY(vertex);
         }
-        return netlist.getHPWL(new Positions(x, y));
+        return netlist.getHPWL(new CellPositions(x, y));
     }
 
     public List<Slot> getSlots() {
@@ -172,5 +176,26 @@ public final class BelPlacement {
             slots.add(new Slot(occupancy.getSite(sliceOfCell[cell]), belOfCell[cell]));
         }
         return slots;
+    }
+
+    /** A BEL of a slice of the fabric. */
+    public static final class Slot {
+
+        private final SliceSite site;
+
+        private final int bel;
+
+        public Slot(SliceSite site, int bel) {
+            this.site = site;
+            this.bel = bel;
+        }
+
+        public SliceSite getSite() {
+            return site;
+        }
+
+        public int getBEL() {
+            return bel;
+        }
     }
 }

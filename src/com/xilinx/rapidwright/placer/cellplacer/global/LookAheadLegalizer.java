@@ -3,6 +3,8 @@
  * Copyright (c) 2026, Advanced Micro Devices, Inc.
  * All rights reserved.
  *
+ * Author: Coherent Ho
+ *
  * This file is part of RapidWright.
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
@@ -28,7 +30,12 @@ import java.util.Comparator;
 import java.util.List;
 import java.util.function.IntToDoubleFunction;
 
-import com.xilinx.rapidwright.placer.cellplacer.util.Ranges;
+import com.xilinx.rapidwright.placer.cellplacer.global.BinGrid.BinRegion;
+import com.xilinx.rapidwright.placer.cellplacer.global.GlobalPlaceData.Box;
+import com.xilinx.rapidwright.placer.cellplacer.global.GlobalPlaceData.CellGroup;
+import com.xilinx.rapidwright.placer.cellplacer.global.GlobalPlaceData.Row;
+import com.xilinx.rapidwright.placer.cellplacer.util.ParallelLoops;
+import com.xilinx.rapidwright.placer.cellplacer.util.ParallelSort;
 import com.xilinx.rapidwright.util.ParallelismTools;
 
 /**
@@ -54,16 +61,16 @@ final class LookAheadLegalizer {
 
     private final Box die;
 
-    private final GlobalPlacerOptions options;
+    private final GlobalPlaceOptions options;
 
     private final double densityLimit;
 
-    private final FreeSpace freeSpace;
+    private final PlacementRows freeSpace;
 
     private BinGrid grid;
 
-    LookAheadLegalizer(EngineDesign design, CellGroup group,
-            GlobalPlacerOptions options, double densityLimit) {
+    LookAheadLegalizer(GlobalPlaceData design, CellGroup group,
+            GlobalPlaceOptions options, double densityLimit) {
         this.cells = group.cells;
         this.width = design.width;
         this.height = design.height;
@@ -72,7 +79,7 @@ final class LookAheadLegalizer {
         this.die = design.die;
         this.options = options;
         this.densityLimit = densityLimit;
-        this.freeSpace = new FreeSpace(group.rows, group.obstacles);
+        this.freeSpace = new PlacementRows(group.rows, group.obstacles);
         buildGrid(defaultBinsPerAxis(design.binsPerAxis));
     }
 
@@ -139,7 +146,7 @@ final class LookAheadLegalizer {
         return grid.getBin(centre(x, i, true), centre(y, i, false));
     }
 
-    private double density(double[] occupancy, BinRect r) {
+    private double density(double[] occupancy, BinRegion r) {
         double used = grid.sum(occupancy, r);
         double room = grid.sum(grid.available, r);
         if (room > 0.0) {
@@ -175,7 +182,7 @@ final class LookAheadLegalizer {
             }
         }
 
-        void legalizeRegion(BinRect bins, int turn) {
+        void legalizeRegion(BinRegion bins, int turn) {
             IntList inside = new IntList();
             for (int iy = bins.y0; iy <= bins.y1; iy++) {
                 for (int ix = bins.x0; ix <= bins.x1; ix++) {
@@ -207,13 +214,13 @@ final class LookAheadLegalizer {
     /** Spreads the cells of the group, updating x and y in place. */
     void legalize(double[] x, double[] y) {
         Pass pass = new Pass(x, y);
-        List<BinRect> batch = new ArrayList<>();
-        List<BinRect> reaches = new ArrayList<>();
+        List<BinRegion> batch = new ArrayList<>();
+        List<BinRegion> reaches = new ArrayList<>();
         List<Integer> turns = new ArrayList<>();
         int turn = 0;
-        for (BinRect cluster : overfilledClusters(pass.occupancy)) {
-            BinRect bins = grow(cluster, pass.occupancy);
-            BinRect reach = reachOf(bins);
+        for (BinRegion cluster : overfilledClusters(pass.occupancy)) {
+            BinRegion bins = grow(cluster, pass.occupancy);
+            BinRegion reach = reachOf(bins);
             // Regions whose neighborhoods are disjoint are independent
             if (reaches.stream().anyMatch(reach::touches)) {
                 runBatch(pass, batch, turns);
@@ -231,23 +238,23 @@ final class LookAheadLegalizer {
     }
 
     /** Regions of a batch share no bins, so they may run concurrently. */
-    private void runBatch(Pass pass, List<BinRect> batch, List<Integer> turns) {
-        Ranges.forRange(batch.size(), 1,
+    private void runBatch(Pass pass, List<BinRegion> batch, List<Integer> turns) {
+        ParallelLoops.forRange(batch.size(), 1,
                 b -> pass.legalizeRegion(batch.get(b), turns.get(b)));
     }
 
-    private BinRect reachOf(BinRect r) {
-        return new BinRect(Math.max(r.x0 - 1, 0), Math.min(r.x1 + 1, grid.nx - 1),
+    private BinRegion reachOf(BinRegion r) {
+        return new BinRegion(Math.max(r.x0 - 1, 0), Math.min(r.x1 + 1, grid.nx - 1),
                 Math.max(r.y0 - 1, 0), Math.min(r.y1 + 1, grid.ny - 1));
     }
 
-    private List<BinRect> overfilledClusters(double[] occupancy) {
+    private List<BinRegion> overfilledClusters(double[] occupancy) {
         boolean[] over = new boolean[grid.size()];
         for (int k = 0; k < grid.size(); k++) {
             over[k] = occupancy[k] > densityLimit * grid.available[k];
         }
         int[][] steps = {{1, 0}, {-1, 0}, {0, 1}, {0, -1}};
-        List<BinRect> regions = new ArrayList<>();
+        List<BinRegion> regions = new ArrayList<>();
         ArrayDeque<Integer> frontier = new ArrayDeque<>();
         for (int seed = 0; seed < grid.size(); seed++) {
             if (!over[seed]) {
@@ -280,22 +287,22 @@ final class LookAheadLegalizer {
                     }
                 }
             }
-            regions.add(new BinRect(x0, x1, y0, y1));
+            regions.add(new BinRegion(x0, x1, y0, y1));
         }
         return regions;
     }
 
     /** Extends one side at a time, towards the sparsest, until it fits. */
-    private BinRect grow(BinRect r, double[] occupancy) {
+    private BinRegion grow(BinRegion r, double[] occupancy) {
         while (density(occupancy, r) > densityLimit) {
-            BinRect[] wider = {
-                    new BinRect(Math.max(r.x0 - 1, 0), r.x1, r.y0, r.y1),
-                    new BinRect(r.x0, Math.min(r.x1 + 1, grid.nx - 1), r.y0, r.y1),
-                    new BinRect(r.x0, r.x1, Math.max(r.y0 - 1, 0), r.y1),
-                    new BinRect(r.x0, r.x1, r.y0, Math.min(r.y1 + 1, grid.ny - 1))};
-            BinRect best = null;
+            BinRegion[] wider = {
+                    new BinRegion(Math.max(r.x0 - 1, 0), r.x1, r.y0, r.y1),
+                    new BinRegion(r.x0, Math.min(r.x1 + 1, grid.nx - 1), r.y0, r.y1),
+                    new BinRegion(r.x0, r.x1, Math.max(r.y0 - 1, 0), r.y1),
+                    new BinRegion(r.x0, r.x1, r.y0, Math.min(r.y1 + 1, grid.ny - 1))};
+            BinRegion best = null;
             double bestDensity = Double.POSITIVE_INFINITY;
-            for (BinRect w : wider) {
+            for (BinRegion w : wider) {
                 if (w.getNumBins() == r.getNumBins()) {
                     continue;
                 }
@@ -378,7 +385,7 @@ final class LookAheadLegalizer {
         Box box = region.box;
         double lo = vertical ? box.xl : box.yl;
         double hi = vertical ? box.xh : box.yh;
-        AxisProfile room = freeSpace.getProfile(box, vertical);
+        CumulativeArea room = freeSpace.getProfile(box, vertical);
         double share = cellArea > 0.0 ? lowArea / cellArea : 0.5;
         double cutline = room.getTotal() > 0.0 ? room.getCoordinateAt(share * room.getTotal())
                 : lo + share * (hi - lo);
@@ -415,7 +422,7 @@ final class LookAheadLegalizer {
             double regionRoom) {
         double lo = vertical ? box.xl : box.yl;
         double hi = vertical ? box.xh : box.yh;
-        AxisProfile room = freeSpace.getProfile(box, vertical);
+        CumulativeArea room = freeSpace.getProfile(box, vertical);
 
         List<Double> edges = new ArrayList<>();
         edges.add(lo);
@@ -527,9 +534,9 @@ final class LookAheadLegalizer {
     /** Sorts cell indices by key, ties by index. */
     private void sort(int[] cells, IntToDoubleFunction key) {
         double[] keys = new double[cells.length];
-        Ranges.forRange(cells.length, PARALLEL_CELLS,
+        ParallelLoops.forRange(cells.length, PARALLEL_CELLS,
                 m -> keys[m] = key.applyAsDouble(cells[m]));
-        Sorting.byKey(cells, keys);
+        ParallelSort.byKey(cells, keys);
     }
 
     private static final class IntList {

@@ -3,6 +3,8 @@
  * Copyright (c) 2026, Advanced Micro Devices, Inc.
  * All rights reserved.
  *
+ * Author: Coherent Ho
+ *
  * This file is part of RapidWright.
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
@@ -22,19 +24,22 @@
 package com.xilinx.rapidwright.placer.cellplacer.util;
 
 import java.util.function.IntConsumer;
+import java.util.function.IntToDoubleFunction;
 
 import com.xilinx.rapidwright.util.ParallelismTools;
 
 /**
- * A parallel loop over indices, run by RapidWright's {@link ParallelismTools}.
+ * Parallel loops over indices, run by RapidWright's {@link ParallelismTools}.
  * The range is cut at fixed places and every index writes its own result, so the
  * outcome does not depend on the number of threads.
  */
-public final class Ranges {
+public final class ParallelLoops {
 
     private static final int CHUNKS_PER_THREAD = 4;
 
-    private Ranges() {
+    private static final int SUM_GRAIN = 4096;
+
+    private ParallelLoops() {
     }
 
     /** Runs body for every index in [0, n), in chunks of about grain or more. */
@@ -58,5 +63,26 @@ public final class Ranges {
             };
         }
         ParallelismTools.invokeAll(tasks);
+    }
+
+    /** Sums in chunks of fixed size, so results do not depend on the number of threads. */
+    public static double sum(int n, IntToDoubleFunction term) {
+        double[] partial = new double[(n + SUM_GRAIN - 1) / SUM_GRAIN];
+        ParallelLoops.forRange(partial.length, 1, c -> {
+            double sum = 0.0;
+            for (int i = c * SUM_GRAIN; i < Math.min(n, (c + 1) * SUM_GRAIN); i++) {
+                sum += term.applyAsDouble(i);
+            }
+            partial[c] = sum;
+        });
+        double total = 0.0;
+        for (double value : partial) {
+            total += value;
+        }
+        return total;
+    }
+
+    public static double dot(double[] a, double[] b) {
+        return sum(a.length, i -> a[i] * b[i]);
     }
 }

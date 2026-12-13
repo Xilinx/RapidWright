@@ -3,6 +3,8 @@
  * Copyright (c) 2026, Advanced Micro Devices, Inc.
  * All rights reserved.
  *
+ * Author: Coherent Ho
+ *
  * This file is part of RapidWright.
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
@@ -23,32 +25,32 @@ package com.xilinx.rapidwright.placer.cellplacer.global;
 
 import java.util.Arrays;
 
-import com.xilinx.rapidwright.placer.cellplacer.util.Ranges;
+import com.xilinx.rapidwright.placer.cellplacer.util.ParallelLoops;
 import com.xilinx.rapidwright.util.ParallelismTools;
 
 /**
- * Builds the two quadratic wirelength systems, one per axis, with the
+ * Builds the two quadratic wirelength model, one per axis, with the
  * Bound2Bound model or the star model. Port of KTPlace simpl_lss.cc.
  */
-final class LinearSystems {
+final class LinearSystemBuilder {
 
     private static final int GRAIN = 1024;
 
-    private final EngineNetlist netlist;
+    private final GlobalPlaceNetlist netlist;
 
     private final double floorX;
 
     private final double floorY;
 
-    final SparseSystem x = new SparseSystem();
+    final LinearSystemSolver x = new LinearSystemSolver();
 
-    final SparseSystem y = new SparseSystem();
+    final LinearSystemSolver y = new LinearSystemSolver();
 
     /**
      * @param floorX Shortest pin distance used to weight a horizontal spring
      * @param floorY Shortest pin distance used to weight a vertical spring
      */
-    LinearSystems(EngineNetlist netlist, double floorX, double floorY) {
+    LinearSystemBuilder(GlobalPlaceNetlist netlist, double floorX, double floorY) {
         this.netlist = netlist;
         this.floorX = floorX;
         this.floorY = floorY;
@@ -66,13 +68,13 @@ final class LinearSystems {
                 () -> buildB2BAxis(y, py, floorY, alpha, anchorY, false));
     }
 
-    private void buildB2BAxis(SparseSystem system, double[] pos, double lengthFloor, double alpha,
-            double[] anchor, boolean horizontal) {
+    private void buildB2BAxis(LinearSystemSolver system, double[] pos, double lengthFloor,
+            double alpha, double[] anchor, boolean horizontal) {
         Extremes extremes = findExtremes(pos, horizontal);
         int size = netlist.numMovable;
         int[] rowStart = countRows(extremes);
         Rows rows = new Rows(rowStart);
-        Ranges.forRange(size, GRAIN, i -> {
+        ParallelLoops.forRange(size, GRAIN, i -> {
             fillRow(i, rows, extremes, pos, lengthFloor, horizontal);
             if (alpha > 0.0) {
                 double w = alpha / Math.max(
@@ -125,11 +127,11 @@ final class LinearSystems {
     }
 
     private Extremes findExtremes(double[] pos, boolean horizontal) {
-        EngineNetlist.Net[] nets = netlist.nets;
+        GlobalPlaceNetlist.Net[] nets = netlist.nets;
         Extremes extremes = new Extremes(nets.length);
         int[] low = extremes.low;
         int[] high = extremes.high;
-        Ranges.forRange(nets.length, GRAIN, n -> {
+        ParallelLoops.forRange(nets.length, GRAIN, n -> {
             int[] cells = nets[n].cells;
             double[] offset = horizontal ? nets[n].offsetX : nets[n].offsetY;
             for (int q = 1; q < cells.length; q++) {
@@ -149,7 +151,7 @@ final class LinearSystems {
     private int[] countRows(Extremes extremes) {
         int size = netlist.numMovable;
         int[] rowStart = new int[size + 1];
-        Ranges.forRange(size, GRAIN, i -> {
+        ParallelLoops.forRange(size, GRAIN, i -> {
             int entries = 0;
             for (int e = netlist.pinStart[i]; e < netlist.pinStart[i + 1]; e++) {
                 int n = netlist.pinNet[e];
@@ -166,7 +168,7 @@ final class LinearSystems {
                     int other = extreme ? k : k == 0 ? lo : hi;
                     if ((!extreme || other != q)
                             && netlist.variableOfVertex[cells[other]]
-                                    != EngineNetlist.NO_VARIABLE) {
+                                    != GlobalPlaceNetlist.NO_VARIABLE) {
                         entries++;
                     }
                 }
@@ -186,7 +188,7 @@ final class LinearSystems {
         for (int e = netlist.pinStart[i]; e < netlist.pinStart[i + 1]; e++) {
             int n = netlist.pinNet[e];
             int q = netlist.pinIndex[e];
-            EngineNetlist.Net net = netlist.nets[n];
+            GlobalPlaceNetlist.Net net = netlist.nets[n];
             int lo = extremes.low[n];
             int hi = extremes.high[n];
             if (lo == hi) {
@@ -208,7 +210,7 @@ final class LinearSystems {
                 double w = base / Math.max(Math.abs(own - pin), lengthFloor);
                 int variable = netlist.variableOfVertex[cell];
                 rows.diagonal[i] += w;
-                if (variable != EngineNetlist.NO_VARIABLE) {
+                if (variable != GlobalPlaceNetlist.NO_VARIABLE) {
                     rows.column[slot] = variable;
                     rows.value[slot++] = -w;
                     rows.rhs[i] += w * ((pin - pos[cell]) - ownOffset);
@@ -229,10 +231,10 @@ final class LinearSystems {
         int[] starOf = new int[netlist.nets.length];
         int size = netlist.numMovable;
         for (int n = 0; n < netlist.nets.length; n++) {
-            starOf[n] = EngineNetlist.NO_VARIABLE;
+            starOf[n] = GlobalPlaceNetlist.NO_VARIABLE;
             int[] cells = netlist.nets[n].cells;
             boolean movable = Arrays.stream(cells)
-                    .anyMatch(c -> netlist.variableOfVertex[c] != EngineNetlist.NO_VARIABLE);
+                    .anyMatch(c -> netlist.variableOfVertex[c] != GlobalPlaceNetlist.NO_VARIABLE);
             if (cells.length >= 3 && movable) {
                 starOf[n] = size++;
             }
@@ -243,17 +245,18 @@ final class LinearSystems {
         return size;
     }
 
-    private void buildStarAxis(SparseSystem system, int[] starOf, int size, boolean horizontal) {
+    private void buildStarAxis(LinearSystemSolver system, int[] starOf, int size,
+            boolean horizontal) {
         Springs springs = new Springs(size);
         for (int n = 0; n < netlist.nets.length; n++) {
-            EngineNetlist.Net net = netlist.nets[n];
+            GlobalPlaceNetlist.Net net = netlist.nets[n];
             int p = net.cells.length;
             if (p < 2) {
                 continue;
             }
             if (p == 2) {
                 springs.join(end(net, 0, horizontal), end(net, 1, horizontal), net.weight);
-            } else if (starOf[n] != EngineNetlist.NO_VARIABLE) {
+            } else if (starOf[n] != GlobalPlaceNetlist.NO_VARIABLE) {
                 End star = new End(starOf[n], 0.0, 0.0);
                 double w = net.weight * p / (p - 1);
                 for (int q = 0; q < p; q++) {
@@ -264,7 +267,7 @@ final class LinearSystems {
         springs.store(system);
     }
 
-    private End end(EngineNetlist.Net net, int q, boolean horizontal) {
+    private End end(GlobalPlaceNetlist.Net net, int q, boolean horizontal) {
         int c = net.cells[q];
         return new End(netlist.variableOfVertex[c],
                 horizontal ? net.offsetX[q] : net.offsetY[q],
@@ -318,11 +321,11 @@ final class LinearSystems {
 
         private void pull(End self, End other, double w) {
             int row = self.variable;
-            if (row == EngineNetlist.NO_VARIABLE) {
+            if (row == GlobalPlaceNetlist.NO_VARIABLE) {
                 return;
             }
             diagonal[row] += w;
-            if (other.variable == EngineNetlist.NO_VARIABLE) {
+            if (other.variable == GlobalPlaceNetlist.NO_VARIABLE) {
                 rhs[row] += w * (other.fixed + other.offset - self.offset);
                 return;
             }
@@ -341,7 +344,7 @@ final class LinearSystems {
             rhs[row] += w * (other.offset - self.offset);
         }
 
-        void store(SparseSystem system) {
+        void store(LinearSystemSolver system) {
             Entries ordered = new Entries(diagonal.length);
             for (int i = 0; i < diagonal.length; i++) {
                 for (int e = head[i]; e >= 0; e = next[e]) {
@@ -384,7 +387,7 @@ final class LinearSystems {
             rowStart[row + 1] = size;
         }
 
-        void store(SparseSystem system) {
+        void store(LinearSystemSolver system) {
             system.rowStart = rowStart;
             system.column = column;
             system.value = value;

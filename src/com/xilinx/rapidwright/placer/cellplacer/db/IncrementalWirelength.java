@@ -3,6 +3,8 @@
  * Copyright (c) 2026, Advanced Micro Devices, Inc.
  * All rights reserved.
  *
+ * Author: Coherent Ho
+ *
  * This file is part of RapidWright.
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
@@ -20,6 +22,8 @@
  */
 
 package com.xilinx.rapidwright.placer.cellplacer.db;
+
+import java.util.Arrays;
 
 /**
  * Half-perimeter wirelength under single cell moves. Each net caches its
@@ -209,7 +213,7 @@ public final class IncrementalWirelength {
         if (n == 0) {
             return null;
         }
-        java.util.Arrays.sort(edges, 0, n);
+        Arrays.sort(edges, 0, n);
         return new double[] {edges[n / 2 - 1], edges[n / 2]};
     }
 }

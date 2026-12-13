@@ -3,6 +3,8 @@
  * Copyright (c) 2026, Advanced Micro Devices, Inc.
  * All rights reserved.
  *
+ * Author: Coherent Ho
+ *
  * This file is part of RapidWright.
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
@@ -24,9 +26,9 @@ package com.xilinx.rapidwright.placer.cellplacer.detail;
 import java.util.Arrays;
 
 /** Minimum cost assignment of rows to distinct columns (Hungarian method). */
-final class HungarianSolver {
+final class AssignmentSolver {
 
-    private HungarianSolver() {
+    private AssignmentSolver() {
     }
 
     /**

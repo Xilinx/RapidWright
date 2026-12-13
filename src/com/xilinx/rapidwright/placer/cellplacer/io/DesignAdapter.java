@@ -3,6 +3,8 @@
  * Copyright (c) 2026, Advanced Micro Devices, Inc.
  * All rights reserved.
  *
+ * Author: Coherent Ho
+ *
  * This file is part of RapidWright.
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
@@ -54,13 +56,13 @@ import com.xilinx.rapidwright.edif.EDIFHierNet;
 import com.xilinx.rapidwright.edif.EDIFHierPortInst;
 import com.xilinx.rapidwright.edif.EDIFNetlist;
 import com.xilinx.rapidwright.edif.EDIFPortInst;
-import com.xilinx.rapidwright.placer.cellplacer.db.Fabric;
+import com.xilinx.rapidwright.placer.cellplacer.db.BelPlacement.Slot;
 import com.xilinx.rapidwright.placer.cellplacer.db.PlacementDatabase;
 import com.xilinx.rapidwright.placer.cellplacer.db.PlacementNetlist;
 import com.xilinx.rapidwright.placer.cellplacer.db.ResourceType;
+import com.xilinx.rapidwright.placer.cellplacer.db.SliceFabric;
+import com.xilinx.rapidwright.placer.cellplacer.db.SliceFabric.SliceSite;
 import com.xilinx.rapidwright.placer.cellplacer.db.SliceRules;
-import com.xilinx.rapidwright.placer.cellplacer.db.SliceSite;
-import com.xilinx.rapidwright.placer.cellplacer.db.Slot;
 import com.xilinx.rapidwright.util.Utils;
 
 /**
@@ -99,7 +101,7 @@ public final class DesignAdapter {
     public PlacementDatabase read() {
         warnAboutPBlocks();
         selectMovableCells();
-        Fabric fabric = createFabric();
+        SliceFabric fabric = createFabric();
         PlacementNetlist.Builder builder = PlacementNetlist.builder().maxFanout(MAX_FANOUT);
         List<Cell> cells = addVertices(builder);
         SliceRules rules = new SliceRules(findControlSets(connect(builder, cells)));
@@ -192,7 +194,7 @@ public final class DesignAdapter {
         movable.sort(Comparator.comparing(Cell::getName));
     }
 
-    private Fabric createFabric() {
+    private SliceFabric createFabric() {
         Map<Tile, List<Site>> tiles = new LinkedHashMap<>();
         for (Site site : design.getDevice().getAllSites()) {
             if (Utils.isSLICE(site.getSiteTypeEnum())) {
@@ -216,7 +218,7 @@ public final class DesignAdapter {
                 deviceSites.put(free, sites.get(lane));
             }
         }
-        return new Fabric(design.getDevice().getColumns(), design.getDevice().getRows(), lanes,
+        return new SliceFabric(design.getDevice().getColumns(), design.getDevice().getRows(), lanes,
                 slices);
     }
 
