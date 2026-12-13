@@ -1,0 +1,123 @@
+/*
+ *
+ * Copyright (c) 2026, Advanced Micro Devices, Inc.
+ * All rights reserved.
+ *
+ * This file is part of RapidWright.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ *
+ */
+
+package com.xilinx.rapidwright.placer.cellplacer;
+
+import java.nio.file.Paths;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
+import java.util.Objects;
+
+import com.xilinx.rapidwright.design.Design;
+import com.xilinx.rapidwright.placer.cellplacer.db.PlacementDatabase;
+import com.xilinx.rapidwright.placer.cellplacer.db.PlacementNetlist;
+import com.xilinx.rapidwright.placer.cellplacer.db.PlacementStage;
+import com.xilinx.rapidwright.placer.cellplacer.db.Positions;
+import com.xilinx.rapidwright.placer.cellplacer.detail.DetailedPlacer;
+import com.xilinx.rapidwright.placer.cellplacer.global.GlobalPlacer;
+import com.xilinx.rapidwright.placer.cellplacer.io.DesignAdapter;
+import com.xilinx.rapidwright.placer.cellplacer.legalize.Legalizer;
+import com.xilinx.rapidwright.placer.cellplacer.report.PlacementAnimation;
+import com.xilinx.rapidwright.placer.cellplacer.report.PlacementListener;
+import com.xilinx.rapidwright.placer.cellplacer.report.PlacementReport;
+
+/**
+ * Experimental placer for the LUTs and flip-flops of a placed UltraScale+ or
+ * Versal design: reads the design, runs global placement, legalization and
+ * detailed placement on one database, and writes the result back.
+ *
+ * Packing is not done yet: a slice gets at most one LUT and one flip-flop per
+ * letter and one control set, so wirelength is longer than a packing placer's.
+ * <p>
+ * Only slices that hold nothing but LUTs and flip-flops are re-placed. The
+ * output is not routed and timing is not considered.
+ */
+public final class CellPlacer {
+
+    private final PlacementListener listener;
+
+    public CellPlacer() {
+        this(PlacementListener.NONE);
+    }
+
+    /** @param listener Told of every global placement iteration and later stage */
+    public CellPlacer(PlacementListener listener) {
+        this.listener = Objects.requireNonNull(listener);
+    }
+
+    /** Re-places the design in place. All of its routing is removed. */
+    public PlacementReport place(Design design) {
+        DesignAdapter adapter = new DesignAdapter(design);
+        PlacementDatabase database = adapter.read();
+        PlacementNetlist netlist = database.getNetlist();
+        listener.begin(netlist, database.getFabric());
+        double global = run(new GlobalPlacer(GlobalPlacer.defaultOptions(), listener), database);
+        double legal = run(new Legalizer(), database);
+        double detail = run(new DetailedPlacer(), database);
+        PlacementReport report = new PlacementReport(netlist.getNumMovable(),
+                netlist.getHPWL(netlist.getInitialPositions()), global, legal, detail);
+        adapter.write(database);
+        return report;
+    }
+
+    /** @return The wirelength once the stage is done */
+    private double run(PlacementStage stage, PlacementDatabase database) {
+        Positions positions = stage.run(database);
+        double wirelength = database.getNetlist().getHPWL(positions);
+        if (!stage.reportsOwnProgress()) {
+            listener.placed(stage.getName(), positions, wirelength);
+        }
+        return wirelength;
+    }
+
+    public static void main(String[] args) {
+        List<String> options = new ArrayList<>(Arrays.asList(args));
+        String gif = removeOption(options, "--gif");
+        if (options.size() != 2) {
+            System.out.println("USAGE: <placed input.dcp> <output.dcp> [--gif <file>]");
+            return;
+        }
+        PlacementListener progress = (stage, step, hpwl, overflow, x, y) -> System.out.printf(
+                "%-11s %3d: HPWL %.4e, overflow %.3f%n", stage, step, hpwl, overflow);
+        PlacementAnimation animation = gif == null ? null : new PlacementAnimation();
+        Design design = Design.readCheckpoint(Paths.get(options.get(0)));
+        long start = System.currentTimeMillis();
+        PlacementReport report =
+                new CellPlacer(animation == null ? progress : animation).place(design);
+        System.out.println(report);
+        System.out.printf("Placement took %.1f s%n", (System.currentTimeMillis() - start) / 1000.0);
+        design.writeCheckpoint(options.get(1));
+        if (animation != null) {
+            animation.write(Paths.get(gif));
+        }
+    }
+
+    private static String removeOption(List<String> options, String name) {
+        int i = options.indexOf(name);
+        if (i < 0 || i + 1 >= options.size()) {
+            return null;
+        }
+        String value = options.remove(i + 1);
+        options.remove(i);
+        return value;
+    }
+}
