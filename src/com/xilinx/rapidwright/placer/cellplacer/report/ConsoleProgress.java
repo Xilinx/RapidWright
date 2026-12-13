@@ -23,28 +23,20 @@
 
 package com.xilinx.rapidwright.placer.cellplacer.report;
 
-import java.util.Collections;
+import com.xilinx.rapidwright.util.MessageGenerator;
 
 /**
- * Prints the log of a placement run: a banner for every step, whose name then
- * prefixes its lines. Tables are printed as they are.
+ * Prints the log of a placement run: a RapidWright header for every step, whose
+ * name then prefixes its lines. Tables are printed as they are.
  */
 public final class ConsoleProgress implements PlacementListener {
-
-    private static final int BANNER_WIDTH = 60;
 
     private String step = "placer";
 
     @Override
-    public void beginStep(String name) {
+    public void beginStep(String name, String title) {
         step = name;
-        String rule = String.join("", Collections.nCopies(BANNER_WIDTH, "#"));
-        int inside = BANNER_WIDTH - 2;
-        int left = (inside + name.length()) / 2;
-        System.out.println(rule);
-        System.out.println(String.format("#%-" + inside + "s#",
-                String.format("%" + left + "s", name)));
-        System.out.println(rule);
+        MessageGenerator.printHeader(title);
     }
 
     @Override

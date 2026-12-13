@@ -91,7 +91,7 @@ public final class CellPlacer {
     /** Re-places the design in place. All of its routing is removed. */
     public PlacementReport place(Design design) {
         FlowLog log = new FlowLog(listener);
-        log.begin("load");
+        log.begin("load", "Loading the Placement Database");
         DesignAdapter adapter = new DesignAdapter(design);
         PlacementDatabase database = adapter.read();
         PlacementNetlist netlist = database.getNetlist();
@@ -101,19 +101,19 @@ public final class CellPlacer {
         listener.log(String.format("HPWL of the input placement %.6e", input));
         log.end("load", input);
 
-        log.begin("global");
+        log.begin("global", "Global Placement");
         log.options(globalOptions);
         double global = run(new GlobalPlacer(globalOptions, listener), database);
         log.end("global placement", global);
 
-        log.begin("legalize");
+        log.begin("legalize", "Legalization");
         log.options(legalizeOptions);
         double legal = run(new Legalizer(legalizeOptions), database);
         report(Stage.LEGALIZED, legal, database);
         log.movement(netlist, database.getGlobalPositions(), database.getPlacedPositions());
         log.end("legalization", legal);
 
-        log.begin("detail");
+        log.begin("detail", "Detailed Placement");
         log.options(detailOptions);
         CellPositions legalized = database.getPlacedPositions();
         double detail = run(new DetailedPlacer(detailOptions, listener::log), database);
@@ -121,7 +121,7 @@ public final class CellPlacer {
         log.movement(netlist, legalized, database.getPlacedPositions());
         log.end("detailed placement", detail);
 
-        log.begin("write");
+        log.begin("write", "Writing the Placement into the Design");
         adapter.write(database);
         listener.log("Wrote the placement into the design");
         log.end("write", Double.NaN);
@@ -153,7 +153,7 @@ public final class CellPlacer {
         PlacementAnimation animation = gif == null ? null : new PlacementAnimation();
         PlacementListener listener =
                 animation == null ? progress : animation.andThen(progress);
-        listener.beginStep("setup");
+        listener.beginStep("setup", "Cell Placer");
         listener.log("RapidWright cell placer, started " + ZonedDateTime.now()
                 .format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss z")));
         listener.log(FlowLog.machine());

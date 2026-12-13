@@ -49,8 +49,13 @@ public interface PlacementListener {
     public default void begin(PlacementNetlist netlist) {
     }
 
-    /** The following lines belong to this step of the run */
-    public default void beginStep(String name) {
+    /**
+     * The following lines belong to a step of the run.
+     *
+     * @param name  Short name of the step
+     * @param title What the step does, for a heading
+     */
+    public default void beginStep(String name, String title) {
     }
 
     /** A line of text, or a whole table, about the run */
@@ -68,9 +73,9 @@ public interface PlacementListener {
             }
 
             @Override
-            public void beginStep(String name) {
-                first.beginStep(name);
-                next.beginStep(name);
+            public void beginStep(String name, String title) {
+                first.beginStep(name, title);
+                next.beginStep(name, title);
             }
 
             @Override

@@ -58,10 +58,11 @@ public final class PlacementAnimation implements PlacementListener {
 
     private static final int HEIGHT = TOP + VIEW + PLOT + 2 * GAP;
 
-    /** Every iteration is shown up to this one, later ones every few */
-    private static final int EVERY_ITERATION_UNTIL = 10;
+    /** Images per recorded placement, the cells gliding from the one before */
+    private static final int STEPS = 5;
 
-    private static final int LATER_STRIDE = 5;
+    /** Delay of those images, in hundredths of a second */
+    private static final int STEP_DELAY = 4;
 
     private static final Color BACKGROUND = Color.WHITE;
 
@@ -98,22 +99,18 @@ public final class PlacementAnimation implements PlacementListener {
     @Override
     public void update(Stage stage, int step, double hpwl, double overflow, double[] x,
             double[] y) {
-        boolean shown = step <= EVERY_ITERATION_UNTIL || step % LATER_STRIDE == 0;
         switch (stage) {
         case INITIAL:
             add("Initial quadratic placement, round " + step, x, y, hpwl, 15);
             break;
         case LOWER_BOUND:
             lowerWirelength = hpwl;
-            if (shown) {
-                add("Iteration " + step + ": linear solve (LSS)", x, y, hpwl, 25);
-            }
+            // The curves reach this iteration once its upper bound follows
+            add("Iteration " + step + ": linear solve (LSS)", x, y, hpwl, STEP_DELAY,
+                    bounds.size() + 1);
             break;
         case UPPER_BOUND:
             bounds.add(new double[] {lowerWirelength, hpwl});
-            if (shown) {
-                add("Iteration " + step + ": lookahead legalization (LAL)", x, y, hpwl, 25);
-            }
             break;
         case LEGALIZED:
             add("Legalized", x, y, hpwl, 150);
@@ -134,8 +131,13 @@ public final class PlacementAnimation implements PlacementListener {
         IndexColorModel palette = palette();
         try (GifWriter gif = new GifWriter(path)) {
             for (int i = 0; i < frames.size(); i++) {
-                int delay = i == frames.size() - 1 ? 400 : frames.get(i).delay;
-                gif.add(render(frames.get(i), view, palette), delay);
+                Frame frame = frames.get(i);
+                for (int k = 1; i > 0 && k < STEPS; k++) {
+                    Frame between = frame.between(frames.get(i - 1), (float) k / STEPS);
+                    gif.add(render(between, view, palette), STEP_DELAY);
+                }
+                int delay = i == frames.size() - 1 ? 400 : frame.delay;
+                gif.add(render(frame, view, palette), delay);
             }
         } catch (IOException e) {
             throw new UncheckedIOException("ERROR: Could not write " + path, e);
@@ -143,7 +145,13 @@ public final class PlacementAnimation implements PlacementListener {
     }
 
     private void add(String title, double[] x, double[] y, double hpwl, int delay) {
-        frames.add(new Frame(String.format("%s: HPWL %.3e", title, hpwl), x, y, bounds.size(),
+        add(title, x, y, hpwl, delay, bounds.size());
+    }
+
+    /** @param iterations How many iterations the curves show with this placement */
+    private void add(String title, double[] x, double[] y, double hpwl, int delay,
+            int iterations) {
+        frames.add(new Frame(String.format("%s: HPWL %.3e", title, hpwl), x, y, iterations,
                 delay));
     }
 
@@ -258,7 +266,7 @@ public final class PlacementAnimation implements PlacementListener {
             g.setColor(series == 0 ? LOWER : UPPER);
             g.drawString(series == 0 ? "LSS" : "LAL", left + width - 40,
                     series == 0 ? top + 32 : top + 16);
-            for (int i = 1; i < shown; i++) {
+            for (int i = 1; i < Math.min(shown, bounds.size()); i++) {
                 int x0 = left + (i - 1) * width / Math.max(1, bounds.size() - 1);
                 int x1 = left + i * width / Math.max(1, bounds.size() - 1);
                 int y0 = top + (int) ((max - bounds.get(i - 1)[series]) / (max - min) * height);
@@ -281,11 +289,29 @@ public final class PlacementAnimation implements PlacementListener {
         private final int delay;
 
         Frame(String title, double[] x, double[] y, int iterations, int delay) {
+            this(title, toFloats(x), toFloats(y), iterations, delay);
+        }
+
+        private Frame(String title, float[] x, float[] y, int iterations, int delay) {
             this.title = title;
-            this.x = toFloats(x);
-            this.y = toFloats(y);
+            this.x = x;
+            this.y = y;
             this.iterations = iterations;
             this.delay = delay;
+        }
+
+        /** @return This frame with the cells part of the way from the previous one */
+        Frame between(Frame previous, float part) {
+            return new Frame(title, mix(previous.x, x, part), mix(previous.y, y, part),
+                    iterations, delay);
+        }
+
+        private static float[] mix(float[] from, float[] to, float part) {
+            float[] result = new float[to.length];
+            for (int i = 0; i < to.length; i++) {
+                result[i] = from[i] + part * (to[i] - from[i]);
+            }
+            return result;
         }
 
         private static float[] toFloats(double[] values) {

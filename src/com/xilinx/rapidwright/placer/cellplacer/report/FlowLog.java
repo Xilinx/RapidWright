@@ -37,6 +37,7 @@ import com.xilinx.rapidwright.placer.cellplacer.db.PlacementDatabase;
 import com.xilinx.rapidwright.placer.cellplacer.db.PlacementNetlist;
 import com.xilinx.rapidwright.placer.cellplacer.db.ResourceType;
 import com.sun.management.OperatingSystemMXBean;
+import com.xilinx.rapidwright.util.ParallelismTools;
 
 /**
  * Writes what the placement flow did to the listener: the design, the options,
@@ -83,8 +84,8 @@ public final class FlowLog {
                 .getProcessCpuTime();
     }
 
-    public void begin(String step) {
-        listener.beginStep(step);
+    public void begin(String step, String title) {
+        listener.beginStep(step, title);
         wallStart = System.nanoTime();
         cpuStart = cpuTime();
     }
@@ -94,15 +95,24 @@ public final class FlowLog {
         Step step = new Step(name, hpwl, (System.nanoTime() - wallStart) / 1e9,
                 (cpuTime() - cpuStart) / 1e9);
         steps.add(step);
-        listener.log(String.format("finished in %.3fs wall, %.3fs cpu", step.wall, step.cpu));
+        listener.log(String.format("finished in %.3fs wall, %.3fs cpu, %.1f cores busy",
+                step.wall, step.cpu, busy(step.wall, step.cpu)));
+    }
+
+    /** @return How many cores worked at once on average, garbage collection included */
+    private static double busy(double wall, double cpu) {
+        return cpu / Math.max(wall, 1e-9);
     }
 
     /** @return The machine the placer runs on */
     public static String machine() {
         Runtime runtime = Runtime.getRuntime();
-        return String.format("%s, Java %s, %d threads, %.1f GiB maximum heap",
+        String threads = ParallelismTools.getParallel()
+                ? ParallelismTools.maxParallelism() + " placer threads"
+                : "parallel processing off (RW_PARALLEL)";
+        return String.format("%s, Java %s, %d cores, %s, %.1f GiB maximum heap",
                 System.getProperty("os.name"), System.getProperty("java.version"),
-                runtime.availableProcessors(), runtime.maxMemory() / 0x1p30);
+                runtime.availableProcessors(), threads, runtime.maxMemory() / 0x1p30);
     }
 
     /** Lists the public fields of an options object, a few to a line. */
@@ -190,8 +200,9 @@ public final class FlowLog {
 
     /** The time of every step, and the wirelength after those that place. */
     public void summary() {
-        listener.beginStep("summary");
-        LogTable table = new LogTable("stage", "HPWL", "change", "wall", "cpu");
+        listener.beginStep("summary", "Placement Summary");
+        LogTable table = new LogTable("stage", "HPWL", "change", "wall", "cpu",
+                "cores busy");
         double wall = 0;
         double cpu = 0;
         double previous = Double.NaN;
@@ -199,11 +210,14 @@ public final class FlowLog {
             boolean places = !Double.isNaN(step.hpwl);
             table.add(step.name, places ? String.format("%.6e", step.hpwl) : "",
                     places && !Double.isNaN(previous) ? change(previous, step.hpwl) : "",
-                    String.format("%.3fs", step.wall), String.format("%.3fs", step.cpu));
+                    String.format("%.3fs", step.wall), String.format("%.3fs", step.cpu),
+                    String.format("%.1f", busy(step.wall, step.cpu)));
             previous = places ? step.hpwl : previous;
             wall += step.wall;
             cpu += step.cpu;
         }
+        table.add("total", "", "", String.format("%.3fs", wall), String.format("%.3fs", cpu),
+                String.format("%.1f", busy(wall, cpu)));
         listener.log(table.toString());
         long peak = ManagementFactory.getMemoryPoolMXBeans().stream()
                 .map(MemoryPoolMXBean::getPeakUsage).mapToLong(usage -> usage.getUsed()).sum();
