@@ -93,6 +93,16 @@ public final class SliceOccupancy {
         occupant[site][type.ordinal()][bel] = v;
     }
 
+    /** Whether the slice has no cell of the type */
+    public boolean isEmpty(int site, ResourceType type) {
+        for (int v : occupant[site][type.ordinal()]) {
+            if (v >= 0) {
+                return false;
+            }
+        }
+        return true;
+    }
+
     /** Whether v may sit on the BEL once leaving is gone. */
     public boolean accepts(int site, ResourceType type, int v, int bel, int leaving) {
         return rules.fits(v, bel, occupant[site][type.ordinal()], leaving);

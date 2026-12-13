@@ -21,12 +21,14 @@
 
 package com.xilinx.rapidwright.placer.cellplacer.legalize;
 
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
 import java.util.List;
 import java.util.stream.IntStream;
 
 import com.xilinx.rapidwright.placer.cellplacer.db.Fabric;
+import com.xilinx.rapidwright.placer.cellplacer.db.IncrementalWirelength;
 import com.xilinx.rapidwright.placer.cellplacer.db.PlacementDatabase;
 import com.xilinx.rapidwright.placer.cellplacer.db.PlacementNetlist;
 import com.xilinx.rapidwright.placer.cellplacer.db.PlacementStage;
@@ -37,11 +39,20 @@ import com.xilinx.rapidwright.placer.cellplacer.db.SliceRules;
 import com.xilinx.rapidwright.placer.cellplacer.db.Slot;
 
 /**
- * Snaps the global placement onto BELs, greedily: every cell takes the nearest
- * slice that has a BEL the slice rules allow, and is not moved again. LUTs go
- * first, then flip-flops, each from left to right.
+ * Snaps the global placement onto BELs, one cell at a time from left to right.
+ * Of the {@value #CANDIDATES} nearest slices that the slice rules allow, a cell
+ * takes the one that adds the least wirelength, and is not moved again.
+ * <p>
+ * A slice has one control set, so flip-flops of many control sets can use up the
+ * slices nearby and push later ones far away. Opening a slice for flip-flops is
+ * therefore penalized, which fills the open slices first.
  */
 public final class Legalizer implements PlacementStage {
+
+    private static final int CANDIDATES = 32;
+
+    /** Extra cost, in tiles of wirelength, of the first flip-flop of a slice */
+    private static final double OPEN_SLICE_COST = 8;
 
     @Override
     public String getName() {
@@ -58,22 +69,56 @@ public final class Legalizer implements PlacementStage {
     private static List<Slot> legalize(PlacementNetlist netlist, Fabric fabric, Positions target,
             SliceRules rules) {
         SliceOccupancy slices = new SliceOccupancy(fabric, rules);
+        // Cells still to be legalized count where global placement put them
+        IncrementalWirelength wirelength =
+                new IncrementalWirelength(netlist, target.copyX(), target.copyY());
         Slot[] slots = new Slot[netlist.getNumMovable()];
-        for (ResourceType type : ResourceType.values()) {
-            int[] cells = IntStream.range(0, slots.length)
-                    .filter(cell -> netlist.getType(cell) == type)
-                    .boxed()
-                    .sorted(Comparator.<Integer>comparingDouble(target::getX)
-                            .thenComparingInt(cell -> cell))
-                    .mapToInt(Integer::intValue)
-                    .toArray();
-            for (int cell : cells) {
-                slots[cell] = new Search(fabric, slices, type, cell, target).run();
-                slices.set(slices.indexOf(slots[cell].getSite()), type, slots[cell].getBEL(),
-                        cell);
+        int[] cells = IntStream.range(0, slots.length)
+                .boxed()
+                .sorted(Comparator.<Integer>comparingDouble(target::getX)
+                        .thenComparingInt(cell -> cell))
+                .mapToInt(Integer::intValue)
+                .toArray();
+        for (int cell : cells) {
+            ResourceType type = netlist.getType(cell);
+            Candidate best = null;
+            double bestCost = Double.MAX_VALUE;
+            for (Candidate candidate : new Search(fabric, slices, type, cell, target).run()) {
+                Slot slot = candidate.slot;
+                double cost = wirelength.moveDelta(cell, slot.getSite().getColumn(),
+                        slot.getSite().getRow());
+                if (type == ResourceType.FF && slices.isEmpty(candidate.slice, type)) {
+                    cost += OPEN_SLICE_COST;
+                }
+                if (cost < bestCost) {
+                    best = candidate;
+                    bestCost = cost;
+                }
             }
+            if (best == null) {
+                throw new IllegalStateException("ERROR: No legal slice left for a " + type);
+            }
+            slots[cell] = best.slot;
+            slices.set(best.slice, type, best.slot.getBEL(), cell);
+            wirelength.move(cell, best.slot.getSite().getColumn(), best.slot.getSite().getRow());
         }
         return Arrays.asList(slots);
+    }
+
+    /** A BEL that can take a cell, in a slice some distance from where it wants to be */
+    private static final class Candidate {
+
+        private final int slice;
+
+        private final Slot slot;
+
+        private final double distance;
+
+        Candidate(int slice, Slot slot, double distance) {
+            this.slice = slice;
+            this.slot = slot;
+            this.distance = distance;
+        }
     }
 
     /** Looks outwards from where one cell wants to be, column by column. */
@@ -92,9 +137,11 @@ public final class Legalizer implements PlacementStage {
         /** Slices per tile: the slice grid has that many rows per tile row */
         private final int lanes;
 
-        private Slot best;
+        /** The nearest candidates so far, nearest first */
+        private final List<Candidate> nearest = new ArrayList<>(CANDIDATES + 1);
 
-        private double bestDistance = Double.MAX_VALUE;
+        /** A slice must be nearer than this to become a candidate */
+        private double limit = Double.MAX_VALUE;
 
         Search(Fabric fabric, SliceOccupancy slices, ResourceType type, int cell,
                 Positions target) {
@@ -106,20 +153,17 @@ public final class Legalizer implements PlacementStage {
             this.lanes = fabric.getLanes();
         }
 
-        Slot run() {
+        List<Candidate> run() {
             int column = (int) Math.round(x);
             int reach = slices.getColumns() + slices.getRows();
-            // Stop once a whole column is farther than the best slice found
-            for (int dx = 0; dx < reach && dx - 1 < bestDistance; dx++) {
+            // Stop once a whole column is too far away
+            for (int dx = 0; dx < reach && dx - 1 < limit; dx++) {
                 searchColumn(column - dx);
                 if (dx > 0) {
                     searchColumn(column + dx);
                 }
             }
-            if (best == null) {
-                throw new IllegalStateException("ERROR: No legal slice left for a " + type);
-            }
-            return best;
+            return nearest;
         }
 
         private void searchColumn(int column) {
@@ -128,9 +172,11 @@ public final class Legalizer implements PlacementStage {
             }
             int row = (int) Math.round(y * lanes);
             for (int dy = 0; dy < slices.getRows()
-                    && Math.abs(column - x) + (double) dy / lanes - 1 < bestDistance; dy++) {
+                    && Math.abs(column - x) + (double) dy / lanes - 1 < limit; dy++) {
                 consider(column, row - dy);
-                consider(column, row + dy);
+                if (dy > 0) {
+                    consider(column, row + dy);
+                }
             }
         }
 
@@ -140,13 +186,24 @@ public final class Legalizer implements PlacementStage {
             }
             int slice = slices.siteAt(column, gridRow);
             double distance = Math.abs(column - x) + Math.abs((double) gridRow / lanes - y);
-            if (slice < 0 || distance >= bestDistance) {
+            if (slice < 0 || distance >= limit) {
                 return;
             }
             int bel = findBEL(slice);
-            if (bel >= 0) {
-                best = new Slot(slices.getSite(slice), bel);
-                bestDistance = distance;
+            if (bel < 0) {
+                return;
+            }
+            int index = nearest.size();
+            while (index > 0 && nearest.get(index - 1).distance > distance) {
+                index--;
+            }
+            Slot slot = new Slot(slices.getSite(slice), bel);
+            nearest.add(index, new Candidate(slice, slot, distance));
+            if (nearest.size() > CANDIDATES) {
+                nearest.remove(CANDIDATES);
+            }
+            if (nearest.size() == CANDIDATES) {
+                limit = nearest.get(CANDIDATES - 1).distance;
             }
         }
 
