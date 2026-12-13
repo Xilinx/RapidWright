@@ -23,24 +23,57 @@
 
 package com.xilinx.rapidwright.placer.cellplacer.report;
 
-import com.xilinx.rapidwright.placer.cellplacer.db.CellPositions;
 import com.xilinx.rapidwright.placer.cellplacer.db.PlacementNetlist;
-import com.xilinx.rapidwright.placer.cellplacer.db.SliceFabric;
-import com.xilinx.rapidwright.placer.cellplacer.global.GlobalPlaceFlowMgr.Observer;
 
-/**
- * Follows a placement run: the global placement iterations, when also given to
- * the global placer, and the placement after each later stage.
- */
-public interface PlacementListener extends Observer {
+/** Follows a placement run. */
+@FunctionalInterface
+public interface PlacementListener {
 
-    /** Listens to nothing */
-    PlacementListener NONE = (stage, step, hpwl, overflow, x, y) -> { };
-
-    public default void begin(PlacementNetlist problem, SliceFabric fabric) {
+    /** The stage a snapshot was taken at */
+    public enum Stage {
+        /** Random starting positions of global placement */
+        SEED,
+        /** After an accepted initial quadratic round */
+        INITIAL,
+        /** Linear system solution, the lower bound */
+        LOWER_BOUND,
+        /** Look-ahead legalization, the upper bound */
+        UPPER_BOUND,
+        /** The result of global placement */
+        GLOBAL,
+        LEGALIZED,
+        DETAILED
     }
 
-    /** A named stage finished with these positions of all vertices. */
-    public default void placed(String stage, CellPositions positions, double hpwl) {
+    /** Called once, before the first update. */
+    public default void begin(PlacementNetlist netlist) {
     }
+
+    /** @return A listener that tells this one and then the next */
+    public default PlacementListener andThen(PlacementListener next) {
+        PlacementListener first = this;
+        return new PlacementListener() {
+            @Override
+            public void begin(PlacementNetlist netlist) {
+                first.begin(netlist);
+                next.begin(netlist);
+            }
+
+            @Override
+            public void update(Stage stage, int step, double hpwl, double overflow, double[] x,
+                    double[] y) {
+                first.update(stage, step, hpwl, overflow, x, y);
+                next.update(stage, step, hpwl, overflow, x, y);
+            }
+        };
+    }
+
+    /**
+     * @param step     Iteration or round within the stage
+     * @param hpwl     Wirelength of the placement
+     * @param overflow Fraction of the area that is overfilled, 0 once legal
+     * @param x        Columns of the movable cells; must not be modified or kept
+     * @param y        Rows of the movable cells; must not be modified or kept
+     */
+    void update(Stage stage, int step, double hpwl, double overflow, double[] x, double[] y);
 }

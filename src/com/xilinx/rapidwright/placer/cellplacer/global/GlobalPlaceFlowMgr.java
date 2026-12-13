@@ -29,6 +29,8 @@ import java.util.Random;
 
 import com.xilinx.rapidwright.placer.cellplacer.global.GlobalPlaceData.Box;
 import com.xilinx.rapidwright.placer.cellplacer.global.GlobalPlaceData.CellGroup;
+import com.xilinx.rapidwright.placer.cellplacer.report.PlacementListener;
+import com.xilinx.rapidwright.placer.cellplacer.report.PlacementListener.Stage;
 import com.xilinx.rapidwright.placer.cellplacer.util.ParallelLoops;
 
 /**
@@ -46,7 +48,7 @@ public final class GlobalPlaceFlowMgr {
 
     private final GlobalPlaceOptions options;
 
-    private final Observer observer;
+    private final PlacementListener listener;
 
     private final double densityLimit;
 
@@ -57,11 +59,11 @@ public final class GlobalPlaceFlowMgr {
     private int globalIterations;
 
     public GlobalPlaceFlowMgr(GlobalPlaceData design, GlobalPlaceOptions options,
-            Observer observer) {
+            PlacementListener listener) {
         this.design = design;
         this.netlist = design.netlist;
         this.options = options;
-        this.observer = observer;
+        this.listener = listener;
         this.densityLimit = Math.max(0.05, Math.min(options.densityLimit, 1.0));
     }
 
@@ -97,12 +99,12 @@ public final class GlobalPlaceFlowMgr {
         updateAvailableArea();
         double[][] lower = initialPlacement();
         double[][] upper = globalPlacement(lower);
-        report(Observer.Stage.RESULT, globalIterations, upper);
+        report(Stage.GLOBAL, globalIterations, upper);
         return upper;
     }
 
-    private void report(Observer.Stage stage, int step, double[][] p) {
-        observer.accept(stage, step, getHPWL(p[0], p[1]), getOverflow(p), p[0], p[1]);
+    private void report(Stage stage, int step, double[][] p) {
+        listener.update(stage, step, getHPWL(p[0], p[1]), getOverflow(p), p[0], p[1]);
     }
 
     private double getOverflow(double[][] p) {
@@ -156,7 +158,7 @@ public final class GlobalPlaceFlowMgr {
             lower[1][i] = die.yl
                     + random.nextDouble() * Math.max(die.yh - die.yl - design.height[i], 0.0);
         }
-        report(Observer.Stage.SEED, 0, lower);
+        report(Stage.SEED, 0, lower);
         Rounds rounds = new Rounds(lower, getHPWL(lower[0], lower[1]));
         if (options.initialNetModel != GlobalPlaceOptions.InitialNetModel.B2B) {
             rounds.run(true);
@@ -214,7 +216,7 @@ public final class GlobalPlaceFlowMgr {
                 }
                 best = next;
                 bestHPWL = hpwl;
-                report(Observer.Stage.INITIAL, count, best);
+                report(Stage.INITIAL, count, best);
             }
         }
     }
@@ -243,8 +245,8 @@ public final class GlobalPlaceFlowMgr {
             upper = legalize(lower);
             double upperHPWL = getHPWL(upper[0], upper[1]);
             double gap = upperHPWL - getHPWL(lower[0], lower[1]);
-            report(Observer.Stage.LOWER_BOUND, it, lower);
-            report(Observer.Stage.UPPER_BOUND, it, upper);
+            report(Stage.LOWER_BOUND, it, lower);
+            report(Stage.UPPER_BOUND, it, upper);
 
             if (globalIterations == options.gapReferenceIteration) {
                 gapReference = gap;
@@ -278,31 +280,5 @@ public final class GlobalPlaceFlowMgr {
             upper = legalize(lower);
         }
         return upper;
-    }
-
-    /** Observes the placement as global placement progresses. */
-    @FunctionalInterface
-    public interface Observer {
-
-        /** The stage a snapshot was taken at */
-        public enum Stage {
-            /** Random starting positions */
-            SEED,
-            /** After an accepted initial quadratic round */
-            INITIAL,
-            /** Linear system solution, the lower bound */
-            LOWER_BOUND,
-            /** Look-ahead legalization, the upper bound */
-            UPPER_BOUND,
-            /** The returned placement */
-            RESULT
-        }
-
-        /**
-         * @param x Columns of the movable cells; must not be modified or kept
-         * @param y Rows of the movable cells; must not be modified or kept
-         */
-        public void accept(Stage stage, int step, double hpwl, double overflow,
-                double[] x, double[] y);
     }
 }

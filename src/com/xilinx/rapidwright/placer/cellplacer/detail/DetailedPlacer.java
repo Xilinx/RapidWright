@@ -44,11 +44,6 @@ public final class DetailedPlacer implements PlacementStage {
     }
 
     @Override
-    public String getName() {
-        return "Detailed placement";
-    }
-
-    @Override
     public CellPositions run(PlacementDatabase database) {
         BelPlacement placement = database.getPlacement();
         GlobalSwap swap = new GlobalSwap(placement, options);

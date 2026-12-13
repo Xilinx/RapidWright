@@ -26,13 +26,6 @@ package com.xilinx.rapidwright.placer.cellplacer.db;
 /** One step of the placement flow, working on the shared database. */
 public interface PlacementStage {
 
-    String getName();
-
     /** @return Where every vertex is once the stage is done */
     CellPositions run(PlacementDatabase database);
-
-    /** Whether the stage tells the listener of its progress itself */
-    default boolean reportsOwnProgress() {
-        return false;
-    }
 }

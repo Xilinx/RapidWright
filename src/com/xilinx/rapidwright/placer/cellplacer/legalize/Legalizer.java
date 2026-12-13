@@ -58,11 +58,6 @@ public final class Legalizer implements PlacementStage {
     }
 
     @Override
-    public String getName() {
-        return "Legalized";
-    }
-
-    @Override
     public CellPositions run(PlacementDatabase database) {
         database.setSlots(legalize(database.getNetlist(), database.getFabric(),
                 database.getGlobalPositions(), database.getRules()));

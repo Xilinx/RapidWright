@@ -38,7 +38,7 @@ import com.xilinx.rapidwright.placer.cellplacer.db.SliceFabric;
 import com.xilinx.rapidwright.placer.cellplacer.global.GlobalPlaceData.Box;
 import com.xilinx.rapidwright.placer.cellplacer.global.GlobalPlaceData.CellGroup;
 import com.xilinx.rapidwright.placer.cellplacer.global.GlobalPlaceData.Row;
-import com.xilinx.rapidwright.placer.cellplacer.global.GlobalPlaceFlowMgr.Observer;
+import com.xilinx.rapidwright.placer.cellplacer.report.PlacementListener;
 
 /**
  * Global placement. {@link GlobalPlaceFlowMgr} alternates two steps: a lower
@@ -58,21 +58,11 @@ public final class GlobalPlacer implements PlacementStage {
 
     private final GlobalPlaceOptions options;
 
-    private final Observer observer;
+    private final PlacementListener listener;
 
-    public GlobalPlacer(GlobalPlaceOptions options, Observer observer) {
+    public GlobalPlacer(GlobalPlaceOptions options, PlacementListener listener) {
         this.options = options;
-        this.observer = observer;
-    }
-
-    @Override
-    public String getName() {
-        return "Global placement";
-    }
-
-    @Override
-    public boolean reportsOwnProgress() {
-        return true;
+        this.listener = listener;
     }
 
     @Override
@@ -110,7 +100,7 @@ public final class GlobalPlacer implements PlacementStage {
                 new Box(0, 0, fabric.getColumns(), fabric.getRows()),
                 createGroups(problem, fabric),
                 Math.max(16, Math.min(fabric.getColumns() / options.columnsPerBin, 256)));
-        double[][] result = new GlobalPlaceFlowMgr(design, options, observer).place();
+        double[][] result = new GlobalPlaceFlowMgr(design, options, listener).place();
 
         double[] x = initial.copyX();
         double[] y = initial.copyY();

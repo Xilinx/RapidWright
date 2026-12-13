@@ -43,6 +43,7 @@ import com.xilinx.rapidwright.placer.cellplacer.legalize.LegalizeOptions;
 import com.xilinx.rapidwright.placer.cellplacer.legalize.Legalizer;
 import com.xilinx.rapidwright.placer.cellplacer.report.PlacementAnimation;
 import com.xilinx.rapidwright.placer.cellplacer.report.PlacementListener;
+import com.xilinx.rapidwright.placer.cellplacer.report.PlacementListener.Stage;
 import com.xilinx.rapidwright.placer.cellplacer.report.PlacementReport;
 
 /**
@@ -67,7 +68,7 @@ public final class CellPlacer {
     private final PlacementListener listener;
 
     public CellPlacer() {
-        this(PlacementListener.NONE);
+        this((stage, step, hpwl, overflow, x, y) -> { });
     }
 
     /** @param listener Told of every global placement iteration and later stage */
@@ -88,10 +89,12 @@ public final class CellPlacer {
         DesignAdapter adapter = new DesignAdapter(design);
         PlacementDatabase database = adapter.read();
         PlacementNetlist netlist = database.getNetlist();
-        listener.begin(netlist, database.getFabric());
+        listener.begin(netlist);
         double global = run(new GlobalPlacer(globalOptions, listener), database);
         double legal = run(new Legalizer(legalizeOptions), database);
+        report(Stage.LEGALIZED, legal, database);
         double detail = run(new DetailedPlacer(detailOptions), database);
+        report(Stage.DETAILED, detail, database);
         PlacementReport report = new PlacementReport(netlist.getNumMovable(),
                 netlist.getHPWL(netlist.getInitialPositions()), global, legal, detail);
         adapter.write(database);
@@ -99,13 +102,16 @@ public final class CellPlacer {
     }
 
     /** @return The wirelength once the stage is done */
-    private double run(PlacementStage stage, PlacementDatabase database) {
-        CellPositions positions = stage.run(database);
-        double wirelength = database.getNetlist().getHPWL(positions);
-        if (!stage.reportsOwnProgress()) {
-            listener.placed(stage.getName(), positions, wirelength);
-        }
-        return wirelength;
+    private static double run(PlacementStage stage, PlacementDatabase database) {
+        return database.getNetlist().getHPWL(stage.run(database));
+    }
+
+    /** Tells the listener about a stage that does not report its own iterations. */
+    private void report(Stage stage, double hpwl, PlacementDatabase database) {
+        CellPositions positions = database.getPlacedPositions();
+        int movable = database.getNetlist().getNumMovable();
+        listener.update(stage, 0, hpwl, 0, Arrays.copyOf(positions.copyX(), movable),
+                Arrays.copyOf(positions.copyY(), movable));
     }
 
     public static void main(String[] args) {
@@ -120,8 +126,8 @@ public final class CellPlacer {
         PlacementAnimation animation = gif == null ? null : new PlacementAnimation();
         Design design = Design.readCheckpoint(Paths.get(options.get(0)));
         long start = System.currentTimeMillis();
-        PlacementReport report =
-                new CellPlacer(animation == null ? progress : animation).place(design);
+        PlacementReport report = new CellPlacer(
+                animation == null ? progress : animation.andThen(progress)).place(design);
         System.out.println(report);
         System.out.printf("Placement took %.1f s%n", (System.currentTimeMillis() - start) / 1000.0);
         design.writeCheckpoint(options.get(1));

@@ -38,7 +38,6 @@ import java.util.List;
 import com.xilinx.rapidwright.placer.cellplacer.db.CellPositions;
 import com.xilinx.rapidwright.placer.cellplacer.db.PlacementNetlist;
 import com.xilinx.rapidwright.placer.cellplacer.db.ResourceType;
-import com.xilinx.rapidwright.placer.cellplacer.db.SliceFabric;
 
 /**
  * Records a placement run and renders it as an animated GIF: one view of the
@@ -90,14 +89,14 @@ public final class PlacementAnimation implements PlacementListener {
     private double lowerWirelength;
 
     @Override
-    public void begin(PlacementNetlist placementNetlist, SliceFabric fabric) {
+    public void begin(PlacementNetlist placementNetlist) {
         netlist = placementNetlist;
         frames.clear();
         bounds.clear();
     }
 
     @Override
-    public void accept(Stage stage, int step, double hpwl, double overflow, double[] x,
+    public void update(Stage stage, int step, double hpwl, double overflow, double[] x,
             double[] y) {
         boolean shown = step <= EVERY_ITERATION_UNTIL || step % LATER_STRIDE == 0;
         switch (stage) {
@@ -116,20 +115,15 @@ public final class PlacementAnimation implements PlacementListener {
                 add("Iteration " + step + ": lookahead legalization (LAL)", x, y, hpwl, 25);
             }
             break;
+        case LEGALIZED:
+            add("Legalized", x, y, hpwl, 150);
+            break;
+        case DETAILED:
+            add("Detailed placement", x, y, hpwl, 150);
+            break;
         default:
             break;
         }
-    }
-
-    @Override
-    public void placed(String stage, CellPositions positions, double hpwl) {
-        double[] x = new double[netlist.getNumMovable()];
-        double[] y = new double[netlist.getNumMovable()];
-        for (int v = 0; v < x.length; v++) {
-            x[v] = positions.getX(v);
-            y[v] = positions.getY(v);
-        }
-        add(stage, x, y, hpwl, 150);
     }
 
     public void write(Path path) {
