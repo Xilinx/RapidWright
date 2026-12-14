@@ -98,6 +98,7 @@ import com.xilinx.rapidwright.ipi.BlockUpdater;
 import com.xilinx.rapidwright.lec.LecSelfCheck;
 import com.xilinx.rapidwright.lec.LogicEquivalenceChecker;
 import com.xilinx.rapidwright.placer.blockplacer.SmallestEnclosingCircle;
+import com.xilinx.rapidwright.placer.cellplacer.CellPlacer;
 import com.xilinx.rapidwright.placer.handplacer.HandPlacer;
 import com.xilinx.rapidwright.placer.handplacer.ModuleOptimizer;
 import com.xilinx.rapidwright.router.RouteThruHelper;
@@ -146,6 +147,7 @@ public class MainEntrypoint {
         addFunction("BlockStitcher", BlockStitcher::main);
         addFunction("BlockUpdater", BlockUpdater::main);
         addFunction("BrowseDevice", BrowseDevice::main);
+        addFunction("CellPlacer", CellPlacer::main);
         addFunction("CombineDcps", CombineDcps::main);
         addFunction("CompareRouteStatusReports", CompareRouteStatusReports::main);
         addFunction("CopyMMCMCell", CopyMMCMCell::main);
