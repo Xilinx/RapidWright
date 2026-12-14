@@ -21,6 +21,7 @@
  *
  */
 
+
 package com.xilinx.rapidwright.placer.cellplacer.db;
 
 import java.util.Arrays;
@@ -29,14 +30,16 @@ import java.util.List;
 import java.util.Map;
 import java.util.Random;
 
-import com.xilinx.rapidwright.placer.cellplacer.db.BelPlacement.Slot;
+import com.xilinx.rapidwright.placer.cellplacer.db.BelPlace.Slot;
+import com.xilinx.rapidwright.placer.cellplacer.db.PlaceNetlist.ResourceType;
+import com.xilinx.rapidwright.placer.cellplacer.db.SliceOccupancy.SliceRules;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
 
 public class TestSliceRules {
 
     /** Random control sets for the flip-flops of a netlist. */
-    public static SliceRules random(PlacementNetlist netlist, Random random) {
+    public static SliceRules random(PlaceNetlist netlist, Random random) {
         int[] controlSet = new int[netlist.getNumMovable()];
         for (int v = 0; v < controlSet.length; v++) {
             controlSet[v] = netlist.getType(v) == ResourceType.FF ? random.nextInt(3) : -1;
@@ -45,7 +48,7 @@ public class TestSliceRules {
     }
 
     /** Adds the cells one by one, checking that the rules accept each. */
-    public static void assertLegal(PlacementNetlist netlist, SliceRules rules, List<Slot> slots) {
+    public static void assertLegal(PlaceNetlist netlist, SliceRules rules, List<Slot> slots) {
         Map<String, int[]> slices = new HashMap<>();
         for (int v = 0; v < slots.size(); v++) {
             Slot slot = slots.get(v);

@@ -21,6 +21,7 @@
  *
  */
 
+
 package com.xilinx.rapidwright.placer.cellplacer.detail;
 
 import java.util.ArrayList;
@@ -29,16 +30,17 @@ import java.util.List;
 import java.util.Random;
 import java.util.Set;
 
-import com.xilinx.rapidwright.placer.cellplacer.db.BelPlacement.Slot;
-import com.xilinx.rapidwright.placer.cellplacer.db.CellPositions;
-import com.xilinx.rapidwright.placer.cellplacer.db.IncrementalWirelength;
-import com.xilinx.rapidwright.placer.cellplacer.db.PlacementDatabase;
-import com.xilinx.rapidwright.placer.cellplacer.db.PlacementNetlist;
-import com.xilinx.rapidwright.placer.cellplacer.db.ResourceType;
+import com.xilinx.rapidwright.placer.cellplacer.db.BelPlace.Slot;
+import com.xilinx.rapidwright.placer.cellplacer.db.IncrementalHPWL;
+import com.xilinx.rapidwright.placer.cellplacer.db.PlaceDB;
+import com.xilinx.rapidwright.placer.cellplacer.db.PlaceNetlist;
+import com.xilinx.rapidwright.placer.cellplacer.db.PlaceNetlist.CellPositions;
+import com.xilinx.rapidwright.placer.cellplacer.db.PlaceNetlist.ResourceType;
 import com.xilinx.rapidwright.placer.cellplacer.db.SliceFabric;
 import com.xilinx.rapidwright.placer.cellplacer.db.SliceFabric.SliceSite;
-import com.xilinx.rapidwright.placer.cellplacer.db.SliceRules;
+import com.xilinx.rapidwright.placer.cellplacer.db.SliceOccupancy.SliceRules;
 import com.xilinx.rapidwright.placer.cellplacer.db.TestSliceRules;
+import com.xilinx.rapidwright.placer.cellplacer.detail.SetMatching.AssignmentSolver;
 import com.xilinx.rapidwright.placer.cellplacer.legalize.LegalizeOptions;
 import com.xilinx.rapidwright.placer.cellplacer.legalize.Legalizer;
 import com.xilinx.rapidwright.util.ParallelismTools;
@@ -86,8 +88,8 @@ public class TestDetailedPlacer {
         }
     }
 
-    private static PlacementNetlist randomProblem(Random random, int movable, int size) {
-        PlacementNetlist.Builder builder = PlacementNetlist.builder();
+    private static PlaceNetlist randomProblem(Random random, int movable, int size) {
+        PlaceNetlist.Builder builder = PlaceNetlist.builder();
         for (int v = 0; v < movable; v++) {
             builder.addMovable(v % 2 == 0 ? ResourceType.LUT : ResourceType.FF, 0, 0);
         }
@@ -105,10 +107,10 @@ public class TestDetailedPlacer {
     @Test
     public void testDeltasMatchRecomputation() {
         Random random = new Random(2);
-        PlacementNetlist problem = randomProblem(random, 40, 6);
+        PlaceNetlist problem = randomProblem(random, 40, 6);
         double[] x = problem.getInitialPositions().copyX();
         double[] y = problem.getInitialPositions().copyY();
-        IncrementalWirelength wirelength = new IncrementalWirelength(problem, x, y);
+        IncrementalHPWL wirelength = new IncrementalHPWL(problem, x, y);
         for (int trial = 0; trial < 2000; trial++) {
             int a = random.nextInt(40);
             int b = random.nextInt(40);
@@ -141,7 +143,7 @@ public class TestDetailedPlacer {
         }
         SliceFabric fabric = new SliceFabric(size, size, 1, sites);
         int movable = 600;
-        PlacementNetlist problem = randomProblem(new Random(3), movable, size);
+        PlaceNetlist problem = randomProblem(new Random(3), movable, size);
         SliceRules rules = TestSliceRules.random(problem, new Random(4));
         List<Slot> start = place(problem, fabric, rules, false);
         Assumptions.assumeTrue(ParallelismTools.getParallel(), "Parallelism is disabled");
@@ -166,9 +168,9 @@ public class TestDetailedPlacer {
     }
 
     /** Legalizes, then optionally runs the detailed placer. */
-    private static List<Slot> place(PlacementNetlist problem, SliceFabric fabric, SliceRules rules,
+    private static List<Slot> place(PlaceNetlist problem, SliceFabric fabric, SliceRules rules,
             boolean detail) {
-        PlacementDatabase database = new PlacementDatabase(problem, fabric, rules);
+        PlaceDB database = new PlaceDB(problem, fabric, rules);
         database.setGlobalPositions(problem.getInitialPositions());
         new Legalizer(new LegalizeOptions()).run(database);
         if (detail) {
@@ -177,7 +179,7 @@ public class TestDetailedPlacer {
         return database.getPlacement().getSlots();
     }
 
-    private static double length(PlacementNetlist problem, List<Slot> slots) {
+    private static double length(PlaceNetlist problem, List<Slot> slots) {
         double[] x = problem.getInitialPositions().copyX();
         double[] y = problem.getInitialPositions().copyY();
         for (int v = 0; v < slots.size(); v++) {

@@ -21,6 +21,7 @@
  *
  */
 
+
 package com.xilinx.rapidwright.placer.cellplacer.io;
 
 import java.util.ArrayList;
@@ -56,18 +57,18 @@ import com.xilinx.rapidwright.edif.EDIFHierNet;
 import com.xilinx.rapidwright.edif.EDIFHierPortInst;
 import com.xilinx.rapidwright.edif.EDIFNetlist;
 import com.xilinx.rapidwright.edif.EDIFPortInst;
-import com.xilinx.rapidwright.placer.cellplacer.db.BelPlacement.Slot;
-import com.xilinx.rapidwright.placer.cellplacer.db.PlacementDatabase;
-import com.xilinx.rapidwright.placer.cellplacer.db.PlacementNetlist;
-import com.xilinx.rapidwright.placer.cellplacer.db.ResourceType;
+import com.xilinx.rapidwright.placer.cellplacer.db.BelPlace.Slot;
+import com.xilinx.rapidwright.placer.cellplacer.db.PlaceDB;
+import com.xilinx.rapidwright.placer.cellplacer.db.PlaceNetlist;
+import com.xilinx.rapidwright.placer.cellplacer.db.PlaceNetlist.ResourceType;
 import com.xilinx.rapidwright.placer.cellplacer.db.SliceFabric;
 import com.xilinx.rapidwright.placer.cellplacer.db.SliceFabric.SliceSite;
-import com.xilinx.rapidwright.placer.cellplacer.db.SliceRules;
+import com.xilinx.rapidwright.placer.cellplacer.db.SliceOccupancy.SliceRules;
 import com.xilinx.rapidwright.util.Utils;
 
 /**
  * Adapts a placed RapidWright {@link Design} to the placer: reads it into a
- * {@link PlacementDatabase} and writes the placement of one back. Only slices
+ * {@link PlaceDB} and writes the placement of one back. Only slices
  * holding nothing but LUTs and flip-flops are vacated; every other cell stays
  * where it is and acts as a fixed anchor. Movable vertex v of the netlist is
  * movable cell v.
@@ -98,19 +99,19 @@ public final class DesignAdapter {
     }
 
     /** Reads the design. Call once. */
-    public PlacementDatabase read() {
+    public PlaceDB read() {
         warnAboutPBlocks();
         selectMovableCells();
         SliceFabric fabric = createFabric();
-        PlacementNetlist.Builder builder = PlacementNetlist.builder().maxFanout(MAX_FANOUT);
+        PlaceNetlist.Builder builder = PlaceNetlist.builder().maxFanout(MAX_FANOUT);
         List<Cell> cells = addVertices(builder);
         SliceRules rules = new SliceRules(findControlSets(connect(builder, cells)));
-        return new PlacementDatabase(builder.build(), fabric, rules);
+        return new PlaceDB(builder.build(), fabric, rules);
     }
 
     /** Unroutes the design and moves the movable cells to their slots. */
-    public void write(PlacementDatabase database) {
-        PlacementNetlist netlist = database.getNetlist();
+    public void write(PlaceDB database) {
+        PlaceNetlist netlist = database.getNetlist();
         List<Slot> slots = database.getPlacement().getSlots();
         design.unrouteDesign();
         removeVacatedSites();
@@ -227,7 +228,7 @@ public final class DesignAdapter {
     }
 
     /** Adds the movable cells and then the fixed ones, in that order. */
-    private List<Cell> addVertices(PlacementNetlist.Builder builder) {
+    private List<Cell> addVertices(PlaceNetlist.Builder builder) {
         List<Cell> cells = new ArrayList<>(movable);
         for (Cell cell : movable) {
             builder.addMovable(ResourceType.of(cell).get(), cell.getSite().getTile().getColumn(),
@@ -246,7 +247,7 @@ public final class DesignAdapter {
     }
 
     /** @return The signal on each port of each movable cell */
-    private List<Map<String, String>> connect(PlacementNetlist.Builder builder,
+    private List<Map<String, String>> connect(PlaceNetlist.Builder builder,
             List<Cell> cells) {
         EDIFNetlist netlist = design.getNetlist();
         List<Map<String, String>> signals = new ArrayList<>();

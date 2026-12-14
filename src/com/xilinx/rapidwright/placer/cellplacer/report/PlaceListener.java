@@ -23,11 +23,11 @@
 
 package com.xilinx.rapidwright.placer.cellplacer.report;
 
-import com.xilinx.rapidwright.placer.cellplacer.db.PlacementNetlist;
+import com.xilinx.rapidwright.placer.cellplacer.db.PlaceNetlist;
 
 /** Follows a placement run. */
 @FunctionalInterface
-public interface PlacementListener {
+public interface PlaceListener {
 
     /** The stage a snapshot was taken at */
     public enum Stage {
@@ -46,7 +46,7 @@ public interface PlacementListener {
     }
 
     /** Called once, before the first update. */
-    public default void begin(PlacementNetlist netlist) {
+    public default void begin(PlaceNetlist netlist) {
     }
 
     /**
@@ -63,11 +63,11 @@ public interface PlacementListener {
     }
 
     /** @return A listener that tells this one and then the next */
-    public default PlacementListener andThen(PlacementListener next) {
-        PlacementListener first = this;
-        return new PlacementListener() {
+    public default PlaceListener andThen(PlaceListener next) {
+        PlaceListener first = this;
+        return new PlaceListener() {
             @Override
-            public void begin(PlacementNetlist netlist) {
+            public void begin(PlaceNetlist netlist) {
                 first.begin(netlist);
                 next.begin(netlist);
             }

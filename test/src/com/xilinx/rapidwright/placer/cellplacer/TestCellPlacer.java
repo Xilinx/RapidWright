@@ -21,6 +21,7 @@
  *
  */
 
+
 package com.xilinx.rapidwright.placer.cellplacer;
 
 import java.util.HashSet;
@@ -33,9 +34,9 @@ import com.xilinx.rapidwright.design.Net;
 import com.xilinx.rapidwright.edif.EDIFHierCellInst;
 import com.xilinx.rapidwright.edif.EDIFHierPortInst;
 import com.xilinx.rapidwright.edif.EDIFPortInst;
-import com.xilinx.rapidwright.placer.cellplacer.db.PlacementNetlist;
-import com.xilinx.rapidwright.placer.cellplacer.db.ResourceType;
-import com.xilinx.rapidwright.placer.cellplacer.report.PlacementReport;
+import com.xilinx.rapidwright.placer.cellplacer.CellPlacer.PlaceReport;
+import com.xilinx.rapidwright.placer.cellplacer.db.PlaceNetlist;
+import com.xilinx.rapidwright.placer.cellplacer.db.PlaceNetlist.ResourceType;
 import com.xilinx.rapidwright.rwroute.RWRoute;
 import com.xilinx.rapidwright.support.RapidWrightDCP;
 import org.junit.jupiter.api.Assertions;
@@ -47,7 +48,7 @@ public class TestCellPlacer {
 
     @Test
     public void testBuilderDropsTrivialAndWideNets() {
-        PlacementNetlist.Builder builder = PlacementNetlist.builder().maxFanout(2);
+        PlaceNetlist.Builder builder = PlaceNetlist.builder().maxFanout(2);
         for (int i = 0; i < 3; i++) {
             builder.connect("wide", builder.addFixed(i, 0));
         }
@@ -64,7 +65,7 @@ public class TestCellPlacer {
         Set<String> cells = new HashSet<>();
         design.getCells().forEach(cell -> cells.add(cell.getName()));
 
-        PlacementReport report = new CellPlacer().place(design);
+        PlaceReport report = new CellPlacer().place(design);
 
         Assertions.assertTrue(report.getNumMovableCells() > 0);
         Assertions.assertTrue(report.getDetailedHPWL() < report.getLegalHPWL(), report.toString());

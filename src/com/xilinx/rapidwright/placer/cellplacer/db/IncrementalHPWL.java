@@ -30,7 +30,7 @@ import java.util.Arrays;
  * bounding box and how many pins lie on each side, so that a net is only
  * rescanned when a move takes away the sole pin of a side.
  */
-public final class IncrementalWirelength {
+public final class IncrementalHPWL {
 
     private static final int XL = 0;
 
@@ -40,7 +40,7 @@ public final class IncrementalWirelength {
 
     private static final int YH = 3;
 
-    private final PlacementNetlist problem;
+    private final PlaceNetlist problem;
 
     private final double[] x;
 
@@ -52,7 +52,7 @@ public final class IncrementalWirelength {
 
     private final int[][] netsOfVertex;
 
-    public IncrementalWirelength(PlacementNetlist problem, double[] x, double[] y) {
+    public IncrementalHPWL(PlaceNetlist problem, double[] x, double[] y) {
         this.problem = problem;
         this.x = x;
         this.y = y;

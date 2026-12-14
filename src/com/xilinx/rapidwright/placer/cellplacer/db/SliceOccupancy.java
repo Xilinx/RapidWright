@@ -21,6 +21,8 @@
  *
  */
 
+
+
 package com.xilinx.rapidwright.placer.cellplacer.db;
 
 import java.util.Arrays;
@@ -28,6 +30,7 @@ import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
 
+import com.xilinx.rapidwright.placer.cellplacer.db.PlaceNetlist.ResourceType;
 import com.xilinx.rapidwright.placer.cellplacer.db.SliceFabric.SliceSite;
 
 /** Which cell is on each BEL of each free slice of a fabric. */
@@ -110,5 +113,45 @@ public final class SliceOccupancy {
     /** Whether v may sit on the BEL once leaving is gone. */
     public boolean accepts(int site, ResourceType type, int v, int bel, int leaving) {
         return rules.fits(v, bel, occupant[site][type.ordinal()], leaving);
+    }
+
+    /**
+     * Which cells may share a slice. The placer does no packing: a slice takes one
+     * LUT and one flip-flop per letter, and all its flip-flops have the same control
+     * set. That is always legal, at the cost of using more slices than packing would.
+     */
+    public static final class SliceRules {
+
+        private final int[] controlSet;
+
+        /** @param controlSet Control set id of each movable flip-flop, -1 for LUTs */
+        public SliceRules(int[] controlSet) {
+            this.controlSet = controlSet;
+        }
+
+        /**
+         * @param cell    A movable cell
+         * @param bel     BEL index in a slice, of the type of the cell
+         * @param bels    Cell on each BEL of that type in the slice, or -1
+         * @param leaving A cell to treat as absent, or -1
+         * @return Whether the cell may be put on the BEL
+         */
+        public boolean fits(int cell, int bel, int[] bels, int leaving) {
+            for (int i = 0; i < bels.length; i++) {
+                int other = bels[i];
+                if (other < 0 || other == cell || other == leaving) {
+                    continue;
+                }
+                if (i == bel || controlSet[cell] >= 0 && controlSet[other] != controlSet[cell]) {
+                    return false;
+                }
+            }
+            return true;
+        }
+
+        /** Flip-flops of one control set are interchangeable, as are all LUTs. */
+        public int getControlSet(int cell) {
+            return controlSet[cell];
+        }
     }
 }

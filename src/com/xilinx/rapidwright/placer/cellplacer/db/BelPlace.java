@@ -21,19 +21,22 @@
  *
  */
 
+
 package com.xilinx.rapidwright.placer.cellplacer.db;
 
 import java.util.ArrayList;
 import java.util.List;
 
+import com.xilinx.rapidwright.placer.cellplacer.db.PlaceNetlist.CellPositions;
 import com.xilinx.rapidwright.placer.cellplacer.db.SliceFabric.SliceSite;
+import com.xilinx.rapidwright.placer.cellplacer.db.SliceOccupancy.SliceRules;
 
 /**
  * The placement being improved by the detailed placer: which BEL every movable
  * cell is on, kept together with the slice occupancy and the wirelength.
  * "Slice" arguments are indices of free slices of the fabric.
  */
-public final class BelPlacement {
+public final class BelPlace {
 
     /** A BEL of a slice */
     public static final class Location {
@@ -48,7 +51,7 @@ public final class BelPlacement {
         }
     }
 
-    private final PlacementNetlist netlist;
+    private final PlaceNetlist netlist;
 
     private final SliceFabric fabric;
 
@@ -56,13 +59,13 @@ public final class BelPlacement {
 
     private final SliceOccupancy occupancy;
 
-    private final IncrementalWirelength wirelength;
+    private final IncrementalHPWL wirelength;
 
     private final int[] sliceOfCell;
 
     private final int[] belOfCell;
 
-    public BelPlacement(PlacementNetlist netlist, SliceFabric fabric, SliceRules rules,
+    public BelPlace(PlaceNetlist netlist, SliceFabric fabric, SliceRules rules,
             List<Slot> slots) {
         this.netlist = netlist;
         this.fabric = fabric;
@@ -80,10 +83,10 @@ public final class BelPlacement {
             x[cell] = site.getColumn();
             y[cell] = site.getRow();
         }
-        wirelength = new IncrementalWirelength(netlist, x, y);
+        wirelength = new IncrementalHPWL(netlist, x, y);
     }
 
-    public PlacementNetlist getNetlist() {
+    public PlaceNetlist getNetlist() {
         return netlist;
     }
 
@@ -99,7 +102,7 @@ public final class BelPlacement {
         return occupancy;
     }
 
-    public IncrementalWirelength getWirelength() {
+    public IncrementalHPWL getWirelength() {
         return wirelength;
     }
 

@@ -21,6 +21,7 @@
  *
  */
 
+
 package com.xilinx.rapidwright.placer.cellplacer.global;
 
 import java.util.ArrayList;
@@ -29,16 +30,18 @@ import java.util.Collections;
 import java.util.List;
 import java.util.stream.IntStream;
 
-import com.xilinx.rapidwright.placer.cellplacer.db.CellPositions;
-import com.xilinx.rapidwright.placer.cellplacer.db.PlacementDatabase;
-import com.xilinx.rapidwright.placer.cellplacer.db.PlacementNetlist;
-import com.xilinx.rapidwright.placer.cellplacer.db.PlacementStage;
-import com.xilinx.rapidwright.placer.cellplacer.db.ResourceType;
+import com.xilinx.rapidwright.placer.cellplacer.db.PlaceDB;
+import com.xilinx.rapidwright.placer.cellplacer.db.PlaceDB.PlaceStage;
+import com.xilinx.rapidwright.placer.cellplacer.db.PlaceNetlist;
+import com.xilinx.rapidwright.placer.cellplacer.db.PlaceNetlist.CellPositions;
+import com.xilinx.rapidwright.placer.cellplacer.db.PlaceNetlist.ResourceType;
 import com.xilinx.rapidwright.placer.cellplacer.db.SliceFabric;
 import com.xilinx.rapidwright.placer.cellplacer.global.GlobalPlaceData.Box;
 import com.xilinx.rapidwright.placer.cellplacer.global.GlobalPlaceData.CellGroup;
+import com.xilinx.rapidwright.placer.cellplacer.global.GlobalPlaceData.GlobalPlaceNetlist;
 import com.xilinx.rapidwright.placer.cellplacer.global.GlobalPlaceData.Row;
-import com.xilinx.rapidwright.placer.cellplacer.report.PlacementListener;
+import com.xilinx.rapidwright.placer.cellplacer.global.LinearSystemSolver.LinearSystemBuilder;
+import com.xilinx.rapidwright.placer.cellplacer.report.PlaceListener;
 
 /**
  * Global placement. {@link GlobalPlaceFlowMgr} alternates two steps: a lower
@@ -51,27 +54,27 @@ import com.xilinx.rapidwright.placer.cellplacer.report.PlacementListener;
  * slice wide and occupies one BEL, and each resource type is a cell group of its
  * own.
  */
-public final class GlobalPlacer implements PlacementStage {
+public final class GlobalPlacer implements PlaceStage {
 
     /** Cells and slices are one tile wide and high, so pins sit at the center */
     private static final double PIN_OFFSET = 0.5;
 
     private final GlobalPlaceOptions options;
 
-    private final PlacementListener listener;
+    private final PlaceListener listener;
 
-    public GlobalPlacer(GlobalPlaceOptions options, PlacementListener listener) {
+    public GlobalPlacer(GlobalPlaceOptions options, PlaceListener listener) {
         this.options = options;
         this.listener = listener;
     }
 
     @Override
-    public CellPositions run(PlacementDatabase database) {
+    public CellPositions run(PlaceDB database) {
         database.setGlobalPositions(place(database.getNetlist(), database.getFabric()));
         return database.getGlobalPositions();
     }
 
-    private CellPositions place(PlacementNetlist problem, SliceFabric fabric) {
+    private CellPositions place(PlaceNetlist problem, SliceFabric fabric) {
         CellPositions initial = problem.getInitialPositions();
         GlobalPlaceNetlist.Builder netlist = GlobalPlaceNetlist.builder();
         double height = 1.0 / fabric.getLanes();
@@ -109,7 +112,7 @@ public final class GlobalPlacer implements PlacementStage {
         return new CellPositions(x, y);
     }
 
-    private List<CellGroup> createGroups(PlacementNetlist problem, SliceFabric fabric) {
+    private List<CellGroup> createGroups(PlaceNetlist problem, SliceFabric fabric) {
         List<Row> rows = createRows(fabric);
         List<CellGroup> groups = new ArrayList<>();
         for (ResourceType type : ResourceType.values()) {

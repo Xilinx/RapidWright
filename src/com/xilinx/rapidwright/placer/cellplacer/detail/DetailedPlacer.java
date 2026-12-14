@@ -21,24 +21,25 @@
  *
  */
 
+
 package com.xilinx.rapidwright.placer.cellplacer.detail;
 
 import java.util.function.Consumer;
 
-import com.xilinx.rapidwright.placer.cellplacer.db.BelPlacement;
-import com.xilinx.rapidwright.placer.cellplacer.db.CellPositions;
-import com.xilinx.rapidwright.placer.cellplacer.db.PlacementDatabase;
-import com.xilinx.rapidwright.placer.cellplacer.db.PlacementStage;
-import com.xilinx.rapidwright.placer.cellplacer.report.LogTable;
+import com.xilinx.rapidwright.placer.cellplacer.db.BelPlace;
+import com.xilinx.rapidwright.placer.cellplacer.db.PlaceDB;
+import com.xilinx.rapidwright.placer.cellplacer.db.PlaceDB.PlaceStage;
+import com.xilinx.rapidwright.placer.cellplacer.db.PlaceNetlist.CellPositions;
+import com.xilinx.rapidwright.placer.cellplacer.report.FlowLog.LogTable;
 
 /**
  * Detailed placement of LUTs and flip-flops on slices: {@link GlobalSwap} and
- * {@link IndependentSetMatching} alternate while they shorten the wirelength.
+ * {@link SetMatching} alternate while they shorten the wirelength.
  * Every move respects the slice rules, and moves are evaluated concurrently but
  * applied in a fixed order, so the result does not depend on the number of
  * threads.
  */
-public final class DetailedPlacer implements PlacementStage {
+public final class DetailedPlacer implements PlaceStage {
 
     private final DetailedPlaceOptions options;
 
@@ -55,10 +56,10 @@ public final class DetailedPlacer implements PlacementStage {
     }
 
     @Override
-    public CellPositions run(PlacementDatabase database) {
-        BelPlacement placement = database.getPlacement();
+    public CellPositions run(PlaceDB database) {
+        BelPlace placement = database.getPlacement();
         GlobalSwap swap = new GlobalSwap(placement, options);
-        IndependentSetMatching matching = new IndependentSetMatching(placement, options);
+        SetMatching matching = new SetMatching(placement, options);
         double previous = placement.getHPWL();
         LogTable table = new LogTable("pass", "HPWL", "change").minWidth(12);
         log.accept("global swap and independent set matching");

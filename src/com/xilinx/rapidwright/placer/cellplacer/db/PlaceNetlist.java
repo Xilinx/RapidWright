@@ -21,6 +21,8 @@
  *
  */
 
+
+
 package com.xilinx.rapidwright.placer.cellplacer.db;
 
 import java.util.ArrayList;
@@ -28,12 +30,15 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
+
+import com.xilinx.rapidwright.design.Cell;
 
 /**
  * Immutable placement hypergraph. Vertices [0, numMovable) are movable, the
  * rest are fixed anchors. Built with {@link Builder}.
  */
-public final class PlacementNetlist {
+public final class PlaceNetlist {
 
     private final List<ResourceType> types;
 
@@ -41,7 +46,7 @@ public final class PlacementNetlist {
 
     private final int[][] nets;
 
-    private PlacementNetlist(List<ResourceType> types, CellPositions initial, int[][] nets) {
+    private PlaceNetlist(List<ResourceType> types, CellPositions initial, int[][] nets) {
         this.types = types;
         this.initial = initial;
         this.nets = nets;
@@ -134,7 +139,7 @@ public final class PlacementNetlist {
             return this;
         }
 
-        public PlacementNetlist build() {
+        public PlaceNetlist build() {
             CellPositions initial = new CellPositions(
                     locations.stream().mapToDouble(p -> p[0]).toArray(),
                     locations.stream().mapToDouble(p -> p[1]).toArray());
@@ -143,7 +148,7 @@ public final class PlacementNetlist {
                             .toArray())
                     .filter(net -> net.length >= 2 && net.length <= maxFanout)
                     .toArray(int[][]::new);
-            return new PlacementNetlist(new ArrayList<>(types), initial, nets);
+            return new PlaceNetlist(new ArrayList<>(types), initial, nets);
         }
     }
 
@@ -151,5 +156,78 @@ public final class PlacementNetlist {
     public String toString() {
         return getNumMovable() + " movable, " + (getNumVertices() - getNumMovable()) + " fixed, "
                 + nets.length + " nets";
+    }
+
+    /** Coordinates of every vertex of a problem, in tile column and row units. */
+    public static final class CellPositions {
+
+        private final double[] x;
+
+        private final double[] y;
+
+        public CellPositions(double[] x, double[] y) {
+            this.x = x;
+            this.y = y;
+        }
+
+        public int size() {
+            return x.length;
+        }
+
+        public double getX(int vertex) {
+            return x[vertex];
+        }
+
+        public double getY(int vertex) {
+            return y[vertex];
+        }
+
+        /** @return A mutable copy of the columns */
+        public double[] copyX() {
+            return x.clone();
+        }
+
+        /** @return A mutable copy of the rows */
+        public double[] copyY() {
+            return y.clone();
+        }
+    }
+
+    /**
+     * Slice resources the placer can move. A slice has eight letters (A-H), and the
+     * placer uses one BEL of each type per letter, so a BEL index is a letter.
+     */
+    public enum ResourceType {
+        LUT("6LUT"),
+        FF("FF");
+
+        /** BELs of one type that the placer uses in a slice */
+        public static final int BELS_PER_SLICE = 8;
+
+        private final String belSuffix;
+
+        ResourceType(String belSuffix) {
+            this.belSuffix = belSuffix;
+        }
+
+        public String getBELName(int bel) {
+            return (char) ('A' + bel) + belSuffix;
+        }
+
+        public static Optional<ResourceType> of(Cell cell) {
+            String type = cell.getType();
+            if (type.length() == 4 && type.startsWith("LUT")) {
+                return Optional.of(LUT);
+            }
+            switch (type) {
+            case "FDRE":
+            case "FDSE":
+            case "FDCE":
+            case "FDPE":
+                return Optional.of(FF);
+            default:
+                return Optional.empty();
+            }
+        }
     }
 }

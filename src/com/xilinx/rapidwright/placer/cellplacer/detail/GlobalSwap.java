@@ -21,17 +21,18 @@
  *
  */
 
+
 package com.xilinx.rapidwright.placer.cellplacer.detail;
 
 import java.util.Arrays;
 import java.util.stream.IntStream;
 
-import com.xilinx.rapidwright.placer.cellplacer.db.BelPlacement;
-import com.xilinx.rapidwright.placer.cellplacer.db.BelPlacement.Location;
-import com.xilinx.rapidwright.placer.cellplacer.db.IncrementalWirelength;
-import com.xilinx.rapidwright.placer.cellplacer.db.ResourceType;
+import com.xilinx.rapidwright.placer.cellplacer.db.BelPlace;
+import com.xilinx.rapidwright.placer.cellplacer.db.BelPlace.Location;
+import com.xilinx.rapidwright.placer.cellplacer.db.IncrementalHPWL;
+import com.xilinx.rapidwright.placer.cellplacer.db.PlaceNetlist.ResourceType;
 import com.xilinx.rapidwright.placer.cellplacer.db.SliceOccupancy;
-import com.xilinx.rapidwright.placer.cellplacer.util.ParallelLoops;
+import com.xilinx.rapidwright.placer.cellplacer.util.ParallelUtils.ParallelLoops;
 
 /**
  * Moves one cell at a time towards where its nets want it (after FastDP).
@@ -54,9 +55,9 @@ final class GlobalSwap {
 
     private static final double ILLEGAL = Double.POSITIVE_INFINITY;
 
-    private final BelPlacement placement;
+    private final BelPlace placement;
 
-    GlobalSwap(BelPlacement placement, DetailedPlaceOptions options) {
+    GlobalSwap(BelPlace placement, DetailedPlaceOptions options) {
         this.options = options;
         this.placement = placement;
     }
@@ -140,7 +141,7 @@ final class GlobalSwap {
 
     /** @return The move that shortens the wirelength most, or null */
     private Move findBestMove(int cell) {
-        IncrementalWirelength wirelength = placement.getWirelength();
+        IncrementalHPWL wirelength = placement.getWirelength();
         double[] columns = wirelength.optimalInterval(cell, true);
         double[] rows = wirelength.optimalInterval(cell, false);
         if (columns == null) {

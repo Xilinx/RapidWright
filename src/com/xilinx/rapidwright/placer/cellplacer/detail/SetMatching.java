@@ -21,19 +21,21 @@
  *
  */
 
+
+
 package com.xilinx.rapidwright.placer.cellplacer.detail;
 
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 
-import com.xilinx.rapidwright.placer.cellplacer.db.BelPlacement;
-import com.xilinx.rapidwright.placer.cellplacer.db.BelPlacement.Location;
-import com.xilinx.rapidwright.placer.cellplacer.db.ResourceType;
+import com.xilinx.rapidwright.placer.cellplacer.db.BelPlace;
+import com.xilinx.rapidwright.placer.cellplacer.db.BelPlace.Location;
+import com.xilinx.rapidwright.placer.cellplacer.db.PlaceNetlist.ResourceType;
 import com.xilinx.rapidwright.placer.cellplacer.db.SliceFabric.SliceSite;
 import com.xilinx.rapidwright.placer.cellplacer.db.SliceOccupancy;
-import com.xilinx.rapidwright.placer.cellplacer.db.SliceRules;
-import com.xilinx.rapidwright.placer.cellplacer.util.ParallelLoops;
+import com.xilinx.rapidwright.placer.cellplacer.db.SliceOccupancy.SliceRules;
+import com.xilinx.rapidwright.placer.cellplacer.util.ParallelUtils.ParallelLoops;
 
 /**
  * Reshuffles small groups of nearby cells at once, which single swaps cannot.
@@ -45,14 +47,14 @@ import com.xilinx.rapidwright.placer.cellplacer.util.ParallelLoops;
  * Groups are gathered one after another, and those of a batch share no net and no
  * slice, so a batch is solved in parallel.
  */
-final class IndependentSetMatching {
+final class SetMatching {
 
     private final DetailedPlaceOptions options;
 
     /** Cost of a BEL a cell may not use, larger than any wirelength change */
     private static final double FORBIDDEN = 1e12;
 
-    private final BelPlacement placement;
+    private final BelPlace placement;
 
     /** Cells already in a group during this run */
     private boolean[] grouped;
@@ -65,7 +67,7 @@ final class IndependentSetMatching {
 
     private int batchNumber;
 
-    IndependentSetMatching(BelPlacement placement, DetailedPlaceOptions options) {
+    SetMatching(BelPlace placement, DetailedPlaceOptions options) {
         this.options = options;
         this.placement = placement;
         int slices = placement.getOccupancy().getNumSites();
@@ -249,6 +251,74 @@ final class IndependentSetMatching {
         group.cells.forEach(placement::lift);
         for (int i = 0; i < group.chosenBEL.length; i++) {
             placement.put(group.cells.get(i), group.bels.get(group.chosenBEL[i]));
+        }
+    }
+
+    /** Minimum cost assignment of rows to distinct columns (Hungarian method). */
+    static final class AssignmentSolver {
+
+        private AssignmentSolver() {
+        }
+
+        /**
+         * @param cost cost[row][column], with at least as many columns as rows
+         * @return The column of each row
+         */
+        static int[] solve(double[][] cost) {
+            int rows = cost.length;
+            int columns = rows == 0 ? 0 : cost[0].length;
+            double[] rowPotential = new double[rows + 1];
+            double[] columnPotential = new double[columns + 1];
+            int[] rowOf = new int[columns + 1];
+            int[] previous = new int[columns + 1];
+            for (int row = 1; row <= rows; row++) {
+                rowOf[0] = row;
+                int column = 0;
+                double[] slack = new double[columns + 1];
+                boolean[] visited = new boolean[columns + 1];
+                Arrays.fill(slack, Double.POSITIVE_INFINITY);
+                while (rowOf[column] != 0) {
+                    visited[column] = true;
+                    int current = rowOf[column];
+                    double delta = Double.POSITIVE_INFINITY;
+                    int next = 0;
+                    for (int j = 1; j <= columns; j++) {
+                        if (visited[j]) {
+                            continue;
+                        }
+                        double reduced = cost[current - 1][j - 1] - rowPotential[current]
+                                - columnPotential[j];
+                        if (reduced < slack[j]) {
+                            slack[j] = reduced;
+                            previous[j] = column;
+                        }
+                        if (slack[j] < delta) {
+                            delta = slack[j];
+                            next = j;
+                        }
+                    }
+                    for (int j = 0; j <= columns; j++) {
+                        if (visited[j]) {
+                            rowPotential[rowOf[j]] += delta;
+                            columnPotential[j] -= delta;
+                        } else {
+                            slack[j] -= delta;
+                        }
+                    }
+                    column = next;
+                }
+                while (column != 0) {
+                    rowOf[column] = rowOf[previous[column]];
+                    column = previous[column];
+                }
+            }
+            int[] result = new int[rows];
+            for (int j = 1; j <= columns; j++) {
+                if (rowOf[j] != 0) {
+                    result[rowOf[j] - 1] = j - 1;
+                }
+            }
+            return result;
         }
     }
 }

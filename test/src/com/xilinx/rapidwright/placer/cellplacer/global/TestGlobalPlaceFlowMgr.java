@@ -21,6 +21,7 @@
  *
  */
 
+
 package com.xilinx.rapidwright.placer.cellplacer.global;
 
 import java.util.ArrayList;
@@ -31,6 +32,7 @@ import java.util.TreeSet;
 
 import com.xilinx.rapidwright.placer.cellplacer.global.GlobalPlaceData.Box;
 import com.xilinx.rapidwright.placer.cellplacer.global.GlobalPlaceData.CellGroup;
+import com.xilinx.rapidwright.placer.cellplacer.global.GlobalPlaceData.GlobalPlaceNetlist;
 import com.xilinx.rapidwright.placer.cellplacer.global.GlobalPlaceData.Row;
 import com.xilinx.rapidwright.util.ParallelismTools;
 import org.junit.jupiter.api.Assertions;

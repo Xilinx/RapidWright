@@ -21,6 +21,7 @@
  *
  */
 
+
 package com.xilinx.rapidwright.placer.cellplacer.legalize;
 
 import java.util.ArrayList;
@@ -29,16 +30,16 @@ import java.util.Comparator;
 import java.util.List;
 import java.util.stream.IntStream;
 
-import com.xilinx.rapidwright.placer.cellplacer.db.BelPlacement.Slot;
-import com.xilinx.rapidwright.placer.cellplacer.db.CellPositions;
-import com.xilinx.rapidwright.placer.cellplacer.db.IncrementalWirelength;
-import com.xilinx.rapidwright.placer.cellplacer.db.PlacementDatabase;
-import com.xilinx.rapidwright.placer.cellplacer.db.PlacementNetlist;
-import com.xilinx.rapidwright.placer.cellplacer.db.PlacementStage;
-import com.xilinx.rapidwright.placer.cellplacer.db.ResourceType;
+import com.xilinx.rapidwright.placer.cellplacer.db.BelPlace.Slot;
+import com.xilinx.rapidwright.placer.cellplacer.db.IncrementalHPWL;
+import com.xilinx.rapidwright.placer.cellplacer.db.PlaceDB;
+import com.xilinx.rapidwright.placer.cellplacer.db.PlaceDB.PlaceStage;
+import com.xilinx.rapidwright.placer.cellplacer.db.PlaceNetlist;
+import com.xilinx.rapidwright.placer.cellplacer.db.PlaceNetlist.CellPositions;
+import com.xilinx.rapidwright.placer.cellplacer.db.PlaceNetlist.ResourceType;
 import com.xilinx.rapidwright.placer.cellplacer.db.SliceFabric;
 import com.xilinx.rapidwright.placer.cellplacer.db.SliceOccupancy;
-import com.xilinx.rapidwright.placer.cellplacer.db.SliceRules;
+import com.xilinx.rapidwright.placer.cellplacer.db.SliceOccupancy.SliceRules;
 
 /**
  * Snaps the global placement onto BELs, one cell at a time from left to right.
@@ -49,7 +50,7 @@ import com.xilinx.rapidwright.placer.cellplacer.db.SliceRules;
  * slices nearby and push later ones far away. Opening a slice for flip-flops is
  * therefore penalized, which fills the open slices first.
  */
-public final class Legalizer implements PlacementStage {
+public final class Legalizer implements PlaceStage {
 
     private final LegalizeOptions options;
 
@@ -58,18 +59,18 @@ public final class Legalizer implements PlacementStage {
     }
 
     @Override
-    public CellPositions run(PlacementDatabase database) {
+    public CellPositions run(PlaceDB database) {
         database.setSlots(legalize(database.getNetlist(), database.getFabric(),
                 database.getGlobalPositions(), database.getRules()));
         return database.getPlacedPositions();
     }
 
-    private List<Slot> legalize(PlacementNetlist netlist, SliceFabric fabric, CellPositions target,
+    private List<Slot> legalize(PlaceNetlist netlist, SliceFabric fabric, CellPositions target,
             SliceRules rules) {
         SliceOccupancy slices = new SliceOccupancy(fabric, rules);
         // Cells still to be legalized count where global placement put them
-        IncrementalWirelength wirelength =
-                new IncrementalWirelength(netlist, target.copyX(), target.copyY());
+        IncrementalHPWL wirelength =
+                new IncrementalHPWL(netlist, target.copyX(), target.copyY());
         Slot[] slots = new Slot[netlist.getNumMovable()];
         int[] cells = IntStream.range(0, slots.length)
                 .boxed()

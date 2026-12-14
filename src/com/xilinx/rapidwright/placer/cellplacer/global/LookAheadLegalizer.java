@@ -21,6 +21,7 @@
  *
  */
 
+
 package com.xilinx.rapidwright.placer.cellplacer.global;
 
 import java.util.ArrayDeque;
@@ -30,12 +31,15 @@ import java.util.Comparator;
 import java.util.List;
 import java.util.function.IntToDoubleFunction;
 
-import com.xilinx.rapidwright.placer.cellplacer.global.BinGrid.BinRegion;
 import com.xilinx.rapidwright.placer.cellplacer.global.GlobalPlaceData.Box;
 import com.xilinx.rapidwright.placer.cellplacer.global.GlobalPlaceData.CellGroup;
 import com.xilinx.rapidwright.placer.cellplacer.global.GlobalPlaceData.Row;
-import com.xilinx.rapidwright.placer.cellplacer.util.ParallelLoops;
-import com.xilinx.rapidwright.placer.cellplacer.util.ParallelSort;
+import com.xilinx.rapidwright.placer.cellplacer.global.LegalizeArea.BinGrid;
+import com.xilinx.rapidwright.placer.cellplacer.global.LegalizeArea.BinGrid.BinRegion;
+import com.xilinx.rapidwright.placer.cellplacer.global.LegalizeArea.CumulativeArea;
+import com.xilinx.rapidwright.placer.cellplacer.global.LegalizeArea.PlaceRows;
+import com.xilinx.rapidwright.placer.cellplacer.util.ParallelUtils.ParallelLoops;
+import com.xilinx.rapidwright.placer.cellplacer.util.ParallelUtils.ParallelSort;
 import com.xilinx.rapidwright.util.ParallelismTools;
 
 /**
@@ -65,7 +69,7 @@ final class LookAheadLegalizer {
 
     private final double densityLimit;
 
-    private final PlacementRows freeSpace;
+    private final PlaceRows freeSpace;
 
     private BinGrid grid;
 
@@ -79,7 +83,7 @@ final class LookAheadLegalizer {
         this.die = design.die;
         this.options = options;
         this.densityLimit = densityLimit;
-        this.freeSpace = new PlacementRows(group.rows, group.obstacles);
+        this.freeSpace = new PlaceRows(group.rows, group.obstacles);
         buildGrid(defaultBinsPerAxis(design.binsPerAxis));
     }
 

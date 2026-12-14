@@ -21,6 +21,8 @@
  *
  */
 
+
+
 package com.xilinx.rapidwright.placer.cellplacer.report;
 
 import java.lang.management.ManagementFactory;
@@ -32,11 +34,12 @@ import java.util.List;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
 
-import com.xilinx.rapidwright.placer.cellplacer.db.CellPositions;
-import com.xilinx.rapidwright.placer.cellplacer.db.PlacementDatabase;
-import com.xilinx.rapidwright.placer.cellplacer.db.PlacementNetlist;
-import com.xilinx.rapidwright.placer.cellplacer.db.ResourceType;
 import com.sun.management.OperatingSystemMXBean;
+import com.xilinx.rapidwright.placer.cellplacer.db.PlaceDB;
+import com.xilinx.rapidwright.placer.cellplacer.db.PlaceNetlist;
+import com.xilinx.rapidwright.placer.cellplacer.db.PlaceNetlist.CellPositions;
+import com.xilinx.rapidwright.placer.cellplacer.db.PlaceNetlist.ResourceType;
+import com.xilinx.rapidwright.util.MessageGenerator;
 import com.xilinx.rapidwright.util.ParallelismTools;
 
 /**
@@ -67,7 +70,7 @@ public final class FlowLog {
 
     private static final int OPTIONS_LINE = 90;
 
-    private final PlacementListener listener;
+    private final PlaceListener listener;
 
     private final List<Step> steps = new ArrayList<>();
 
@@ -75,7 +78,7 @@ public final class FlowLog {
 
     private long cpuStart;
 
-    public FlowLog(PlacementListener listener) {
+    public FlowLog(PlaceListener listener) {
         this.listener = listener;
     }
 
@@ -138,8 +141,8 @@ public final class FlowLog {
     }
 
     /** Describes what there is to place, and how full the slices will be. */
-    public void design(PlacementDatabase database) {
-        PlacementNetlist netlist = database.getNetlist();
+    public void design(PlaceDB database) {
+        PlaceNetlist netlist = database.getNetlist();
         int movable = netlist.getNumMovable();
         int[] flipFlops = IntStream.range(0, movable)
                 .filter(cell -> netlist.getType(cell) == ResourceType.FF)
@@ -181,7 +184,7 @@ public final class FlowLog {
     }
 
     /** How far a stage moved the cells from where the one before had them */
-    public void movement(PlacementNetlist netlist, CellPositions from, CellPositions to) {
+    public void movement(PlaceNetlist netlist, CellPositions from, CellPositions to) {
         double total = 0;
         double largest = 0;
         for (int cell = 0; cell < netlist.getNumMovable(); cell++) {
@@ -223,5 +226,113 @@ public final class FlowLog {
                 .map(MemoryPoolMXBean::getPeakUsage).mapToLong(usage -> usage.getUsed()).sum();
         listener.log(String.format("Placement completed successfully! %.3fs wall, %.3fs cpu, "
                 + "peak memory %.0f MiB", wall, cpu, peak / 0x1p20));
+    }
+
+    /**
+     * An ASCII table for the log, either complete or printed row by row: then the
+     * columns are as wide as their headers, or as wide as asked for.
+     */
+    public static final class LogTable {
+
+        private final String[] header;
+
+        private final int[] widths;
+
+        private final List<String[]> rows = new ArrayList<>();
+
+        public LogTable(String... header) {
+            this.header = header;
+            widths = new int[header.length];
+            widen(header);
+        }
+
+        /** Makes every column at least this wide, for rows that come later. */
+        public LogTable minWidth(int width) {
+            for (int i = 0; i < widths.length; i++) {
+                widths[i] = Math.max(widths[i], width);
+            }
+            return this;
+        }
+
+        public LogTable add(Object... cells) {
+            String[] row = new String[cells.length];
+            for (int i = 0; i < cells.length; i++) {
+                row[i] = String.valueOf(cells[i]);
+            }
+            widen(row);
+            rows.add(row);
+            return this;
+        }
+
+        private void widen(String[] cells) {
+            for (int i = 0; i < cells.length; i++) {
+                widths[i] = Math.max(widths[i], cells[i].length());
+            }
+        }
+
+        /** @return The line between the parts of the table */
+        public String rule() {
+            StringBuilder line = new StringBuilder("+");
+            for (int width : widths) {
+                for (int i = 0; i < width + 2; i++) {
+                    line.append('-');
+                }
+                line.append('+');
+            }
+            return line.toString();
+        }
+
+        /** @return The column names between two rules */
+        public String header() {
+            return rule() + "\n" + row((Object[]) header) + "\n" + rule();
+        }
+
+        /** @return One line of the table, numbers aligned to the right */
+        public String row(Object... cells) {
+            StringBuilder line = new StringBuilder("|");
+            for (int i = 0; i < cells.length; i++) {
+                String cell = String.valueOf(cells[i]);
+                boolean number = cell.matches("[+-]?[0-9][0-9.eE+%x-]*s?");
+                String left = " %-" + widths[i] + "s |";
+                line.append(String.format(number ? " %" + widths[i] + "s |" : left, cell));
+            }
+            return line.toString();
+        }
+
+        @Override
+        public String toString() {
+            StringBuilder table = new StringBuilder(header());
+            for (String[] row : rows) {
+                table.append('\n').append(row((Object[]) row));
+            }
+            return table.append('\n').append(rule()).toString();
+        }
+    }
+
+    /**
+     * Prints the log of a placement run: a RapidWright header for every step, whose
+     * name then prefixes its lines. Tables are printed as they are.
+     */
+    public static final class ConsoleProgress implements PlaceListener {
+
+        private String step = "placer";
+
+        @Override
+        public void beginStep(String name, String title) {
+            step = name;
+            MessageGenerator.printHeader(title);
+        }
+
+        @Override
+        public void log(String line) {
+            boolean table = line.startsWith("+") || line.startsWith("|");
+            System.out.println(table ? line : "[" + step + "] " + line);
+        }
+
+        /** The console shows the log only; snapshots are for drawing */
+        @Override
+        public void update(Stage stage, int step, double hpwl, double overflow, double[] x,
+                double[] y) {
+        }
     }
 }

@@ -21,6 +21,8 @@
  *
  */
 
+
+
 package com.xilinx.rapidwright.placer.cellplacer;
 
 import java.nio.file.Paths;
@@ -32,10 +34,10 @@ import java.util.List;
 import java.util.Objects;
 
 import com.xilinx.rapidwright.design.Design;
-import com.xilinx.rapidwright.placer.cellplacer.db.CellPositions;
-import com.xilinx.rapidwright.placer.cellplacer.db.PlacementDatabase;
-import com.xilinx.rapidwright.placer.cellplacer.db.PlacementNetlist;
-import com.xilinx.rapidwright.placer.cellplacer.db.PlacementStage;
+import com.xilinx.rapidwright.placer.cellplacer.db.PlaceDB;
+import com.xilinx.rapidwright.placer.cellplacer.db.PlaceDB.PlaceStage;
+import com.xilinx.rapidwright.placer.cellplacer.db.PlaceNetlist;
+import com.xilinx.rapidwright.placer.cellplacer.db.PlaceNetlist.CellPositions;
 import com.xilinx.rapidwright.placer.cellplacer.detail.DetailedPlaceOptions;
 import com.xilinx.rapidwright.placer.cellplacer.detail.DetailedPlacer;
 import com.xilinx.rapidwright.placer.cellplacer.global.GlobalPlaceOptions;
@@ -43,12 +45,11 @@ import com.xilinx.rapidwright.placer.cellplacer.global.GlobalPlacer;
 import com.xilinx.rapidwright.placer.cellplacer.io.DesignAdapter;
 import com.xilinx.rapidwright.placer.cellplacer.legalize.LegalizeOptions;
 import com.xilinx.rapidwright.placer.cellplacer.legalize.Legalizer;
-import com.xilinx.rapidwright.placer.cellplacer.report.ConsoleProgress;
 import com.xilinx.rapidwright.placer.cellplacer.report.FlowLog;
-import com.xilinx.rapidwright.placer.cellplacer.report.PlacementAnimation;
-import com.xilinx.rapidwright.placer.cellplacer.report.PlacementListener.Stage;
-import com.xilinx.rapidwright.placer.cellplacer.report.PlacementListener;
-import com.xilinx.rapidwright.placer.cellplacer.report.PlacementReport;
+import com.xilinx.rapidwright.placer.cellplacer.report.FlowLog.ConsoleProgress;
+import com.xilinx.rapidwright.placer.cellplacer.report.PlaceAnimation;
+import com.xilinx.rapidwright.placer.cellplacer.report.PlaceListener;
+import com.xilinx.rapidwright.placer.cellplacer.report.PlaceListener.Stage;
 
 /**
  * Experimental placer for the LUTs and flip-flops of a placed UltraScale+ or
@@ -75,19 +76,19 @@ public final class CellPlacer {
 
     private final DetailedPlaceOptions detailOptions;
 
-    private final PlacementListener listener;
+    private final PlaceListener listener;
 
     public CellPlacer() {
         this((stage, step, hpwl, overflow, x, y) -> { });
     }
 
     /** @param listener Told of every global placement iteration and later stage */
-    public CellPlacer(PlacementListener listener) {
+    public CellPlacer(PlaceListener listener) {
         this(new GlobalPlaceOptions(), new LegalizeOptions(), new DetailedPlaceOptions(), listener);
     }
 
     public CellPlacer(GlobalPlaceOptions globalOptions, LegalizeOptions legalizeOptions,
-            DetailedPlaceOptions detailOptions, PlacementListener listener) {
+            DetailedPlaceOptions detailOptions, PlaceListener listener) {
         this.globalOptions = Objects.requireNonNull(globalOptions);
         this.legalizeOptions = Objects.requireNonNull(legalizeOptions);
         this.detailOptions = Objects.requireNonNull(detailOptions);
@@ -95,14 +96,15 @@ public final class CellPlacer {
     }
 
     /** Re-places the design in place. All of its routing is removed. */
-    public PlacementReport place(Design design) {
+    public PlaceReport place(Design design) {
         FlowLog log = new FlowLog(listener);
         log.begin("load", "Loading the Placement Database");
         DesignAdapter adapter = new DesignAdapter(design);
-        PlacementDatabase database = adapter.read();
-        PlacementNetlist netlist = database.getNetlist();
+        PlaceDB database = adapter.read();
+        PlaceNetlist netlist = database.getNetlist();
         double input = netlist.getHPWL(netlist.getInitialPositions());
         listener.begin(netlist);
+        listener.log("part " + design.getPartName());
         log.design(database);
         listener.log(String.format("HPWL of the input placement %.6e", input));
         log.end("load", input);
@@ -134,16 +136,16 @@ public final class CellPlacer {
             log.end("write", Double.NaN);
         }
         log.summary();
-        return new PlacementReport(netlist.getNumMovable(), input, global, legal, detail);
+        return new PlaceReport(netlist.getNumMovable(), input, global, legal, detail);
     }
 
     /** @return The wirelength once the stage is done */
-    private static double run(PlacementStage stage, PlacementDatabase database) {
+    private static double run(PlaceStage stage, PlaceDB database) {
         return database.getNetlist().getHPWL(stage.run(database));
     }
 
     /** Tells the listener where a stage without iterations of its own put the cells. */
-    private void report(Stage stage, double hpwl, PlacementDatabase database) {
+    private void report(Stage stage, double hpwl, PlaceDB database) {
         CellPositions positions = database.getPlacedPositions();
         int movable = database.getNetlist().getNumMovable();
         listener.update(stage, 0, hpwl, 0, Arrays.copyOf(positions.copyX(), movable),
@@ -157,9 +159,9 @@ public final class CellPlacer {
             System.out.println("USAGE: <placed input.dcp> <output.dcp> [--gif <file>]");
             return;
         }
-        PlacementListener progress = new ConsoleProgress();
-        PlacementAnimation animation = gif == null ? null : new PlacementAnimation();
-        PlacementListener listener =
+        PlaceListener progress = new ConsoleProgress();
+        PlaceAnimation animation = gif == null ? null : new PlaceAnimation();
+        PlaceListener listener =
                 animation == null ? progress : animation.andThen(progress);
         listener.beginStep("setup", "Cell Placer");
         listener.log("RapidWright cell placer, started " + ZonedDateTime.now()
@@ -193,5 +195,58 @@ public final class CellPlacer {
         String value = options.remove(i + 1);
         options.remove(i);
         return value;
+    }
+
+    /** Summary of a placement run. Wirelengths are HPWL in tile units. */
+    public static final class PlaceReport {
+
+        private final int numMovableCells;
+
+        private final double inputHPWL;
+
+        private final double globalHPWL;
+
+        private final double legalHPWL;
+
+        private final double detailedHPWL;
+
+        public PlaceReport(int numMovableCells, double inputHPWL, double globalHPWL,
+                double legalHPWL,
+                double detailedHPWL) {
+            this.numMovableCells = numMovableCells;
+            this.inputHPWL = inputHPWL;
+            this.globalHPWL = globalHPWL;
+            this.legalHPWL = legalHPWL;
+            this.detailedHPWL = detailedHPWL;
+        }
+
+        public int getNumMovableCells() {
+            return numMovableCells;
+        }
+
+        /** Wirelength of the incoming placement */
+        public double getInputHPWL() {
+            return inputHPWL;
+        }
+
+        public double getGlobalHPWL() {
+            return globalHPWL;
+        }
+
+        public double getLegalHPWL() {
+            return legalHPWL;
+        }
+
+        /** Wirelength of the result, after detailed placement */
+        public double getDetailedHPWL() {
+            return detailedHPWL;
+        }
+
+        @Override
+        public String toString() {
+            return String.format("%d cells placed, HPWL: input %.4e, global %.4e, legalized %.4e, "
+                    + "detailed %.4e", numMovableCells, inputHPWL, globalHPWL, legalHPWL,
+                    detailedHPWL);
+        }
     }
 }

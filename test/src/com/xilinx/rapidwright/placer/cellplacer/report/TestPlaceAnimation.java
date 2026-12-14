@@ -21,6 +21,7 @@
  *
  */
 
+
 package com.xilinx.rapidwright.placer.cellplacer.report;
 
 import java.io.IOException;
@@ -29,14 +30,14 @@ import javax.imageio.ImageIO;
 import javax.imageio.ImageReader;
 import javax.imageio.stream.ImageInputStream;
 
-import com.xilinx.rapidwright.placer.cellplacer.db.PlacementNetlist;
-import com.xilinx.rapidwright.placer.cellplacer.db.ResourceType;
+import com.xilinx.rapidwright.placer.cellplacer.db.PlaceNetlist;
+import com.xilinx.rapidwright.placer.cellplacer.db.PlaceNetlist.ResourceType;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
-public class TestPlacementAnimation {
+public class TestPlaceAnimation {
 
     /** Java keeps font files open once it has drawn text, so draw before the test */
     @BeforeEach
@@ -45,15 +46,15 @@ public class TestPlacementAnimation {
     }
 
     private static void write(Path gif) {
-        PlacementNetlist.Builder builder = PlacementNetlist.builder();
+        PlaceNetlist.Builder builder = PlaceNetlist.builder();
         builder.addMovable(ResourceType.LUT, 0, 0);
         builder.addFixed(9, 9);
-        PlacementAnimation animation = new PlacementAnimation();
+        PlaceAnimation animation = new PlaceAnimation();
         animation.begin(builder.build());
         for (int step = 0; step < 2; step++) {
-            animation.update(PlacementListener.Stage.LOWER_BOUND, step, 10, 0,
+            animation.update(PlaceListener.Stage.LOWER_BOUND, step, 10, 0,
                     new double[] {step}, new double[] {step});
-            animation.update(PlacementListener.Stage.UPPER_BOUND, step, 20, 0,
+            animation.update(PlaceListener.Stage.UPPER_BOUND, step, 20, 0,
                     new double[] {step}, new double[] {step});
         }
         animation.write(gif);

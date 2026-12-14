@@ -21,6 +21,7 @@
  *
  */
 
+
 package com.xilinx.rapidwright.placer.cellplacer.global;
 
 import java.util.ArrayList;
@@ -29,10 +30,12 @@ import java.util.Random;
 
 import com.xilinx.rapidwright.placer.cellplacer.global.GlobalPlaceData.Box;
 import com.xilinx.rapidwright.placer.cellplacer.global.GlobalPlaceData.CellGroup;
-import com.xilinx.rapidwright.placer.cellplacer.report.LogTable;
-import com.xilinx.rapidwright.placer.cellplacer.report.PlacementListener;
-import com.xilinx.rapidwright.placer.cellplacer.report.PlacementListener.Stage;
-import com.xilinx.rapidwright.placer.cellplacer.util.ParallelLoops;
+import com.xilinx.rapidwright.placer.cellplacer.global.GlobalPlaceData.GlobalPlaceNetlist;
+import com.xilinx.rapidwright.placer.cellplacer.global.LinearSystemSolver.LinearSystemBuilder;
+import com.xilinx.rapidwright.placer.cellplacer.report.FlowLog.LogTable;
+import com.xilinx.rapidwright.placer.cellplacer.report.PlaceListener;
+import com.xilinx.rapidwright.placer.cellplacer.report.PlaceListener.Stage;
+import com.xilinx.rapidwright.placer.cellplacer.util.ParallelUtils.ParallelLoops;
 
 /**
  * The global placement loop: quadratic solves give a lower bound, look-ahead
@@ -49,7 +52,7 @@ public final class GlobalPlaceFlowMgr {
 
     private final GlobalPlaceOptions options;
 
-    private final PlacementListener listener;
+    private final PlaceListener listener;
 
     private final double densityLimit;
 
@@ -63,7 +66,7 @@ public final class GlobalPlaceFlowMgr {
     private LinearSystemSolver.Convergence convergence;
 
     public GlobalPlaceFlowMgr(GlobalPlaceData design, GlobalPlaceOptions options,
-            PlacementListener listener) {
+            PlaceListener listener) {
         this.design = design;
         this.netlist = design.netlist;
         this.options = options;

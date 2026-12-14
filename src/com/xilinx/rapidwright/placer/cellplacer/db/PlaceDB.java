@@ -21,11 +21,15 @@
  *
  */
 
+
+
 package com.xilinx.rapidwright.placer.cellplacer.db;
 
 import java.util.List;
 
-import com.xilinx.rapidwright.placer.cellplacer.db.BelPlacement.Slot;
+import com.xilinx.rapidwright.placer.cellplacer.db.BelPlace.Slot;
+import com.xilinx.rapidwright.placer.cellplacer.db.PlaceNetlist.CellPositions;
+import com.xilinx.rapidwright.placer.cellplacer.db.SliceOccupancy.SliceRules;
 
 /**
  * The one database all stages of the cell placer share. It holds the problem (the
@@ -33,9 +37,9 @@ import com.xilinx.rapidwright.placer.cellplacer.db.BelPlacement.Slot;
  * the global placer starts, the legalizer makes legal and the detailed placer
  * improves.
  */
-public final class PlacementDatabase {
+public final class PlaceDB {
 
-    private final PlacementNetlist netlist;
+    private final PlaceNetlist netlist;
 
     private final SliceFabric fabric;
 
@@ -43,15 +47,15 @@ public final class PlacementDatabase {
 
     private CellPositions globalPositions;
 
-    private BelPlacement placement;
+    private BelPlace placement;
 
-    public PlacementDatabase(PlacementNetlist netlist, SliceFabric fabric, SliceRules rules) {
+    public PlaceDB(PlaceNetlist netlist, SliceFabric fabric, SliceRules rules) {
         this.netlist = netlist;
         this.fabric = fabric;
         this.rules = rules;
     }
 
-    public PlacementNetlist getNetlist() {
+    public PlaceNetlist getNetlist() {
         return netlist;
     }
 
@@ -74,11 +78,11 @@ public final class PlacementDatabase {
 
     /** Puts every movable cell on a BEL. */
     public void setSlots(List<Slot> slots) {
-        placement = new BelPlacement(netlist, fabric, rules, slots);
+        placement = new BelPlace(netlist, fabric, rules, slots);
     }
 
     /** The legal placement, changed in place by the detailed placer */
-    public BelPlacement getPlacement() {
+    public BelPlace getPlacement() {
         return require(placement, "legalization");
     }
 
@@ -100,5 +104,12 @@ public final class PlacementDatabase {
             throw new IllegalStateException("ERROR: Run " + stage + " first");
         }
         return value;
+    }
+
+    /** One step of the placement flow, working on the shared database. */
+    public interface PlaceStage {
+
+        /** @return Where every vertex is once the stage is done */
+        CellPositions run(PlaceDB database);
     }
 }

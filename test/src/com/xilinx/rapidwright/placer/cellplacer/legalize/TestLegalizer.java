@@ -21,18 +21,19 @@
  *
  */
 
+
 package com.xilinx.rapidwright.placer.cellplacer.legalize;
 
 import java.util.ArrayList;
 import java.util.List;
 
-import com.xilinx.rapidwright.placer.cellplacer.db.BelPlacement.Slot;
-import com.xilinx.rapidwright.placer.cellplacer.db.PlacementDatabase;
-import com.xilinx.rapidwright.placer.cellplacer.db.PlacementNetlist;
-import com.xilinx.rapidwright.placer.cellplacer.db.ResourceType;
+import com.xilinx.rapidwright.placer.cellplacer.db.BelPlace.Slot;
+import com.xilinx.rapidwright.placer.cellplacer.db.PlaceDB;
+import com.xilinx.rapidwright.placer.cellplacer.db.PlaceNetlist;
+import com.xilinx.rapidwright.placer.cellplacer.db.PlaceNetlist.ResourceType;
 import com.xilinx.rapidwright.placer.cellplacer.db.SliceFabric;
 import com.xilinx.rapidwright.placer.cellplacer.db.SliceFabric.SliceSite;
-import com.xilinx.rapidwright.placer.cellplacer.db.SliceRules;
+import com.xilinx.rapidwright.placer.cellplacer.db.SliceOccupancy.SliceRules;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
 
@@ -47,10 +48,10 @@ public class TestLegalizer {
         return new SliceFabric(columns, 1, 1, sites);
     }
 
-    private static List<Slot> legalize(PlacementNetlist netlist, SliceFabric fabric,
+    private static List<Slot> legalize(PlaceNetlist netlist, SliceFabric fabric,
             int[] controlSets) {
-        PlacementDatabase database =
-                new PlacementDatabase(netlist, fabric, new SliceRules(controlSets));
+        PlaceDB database =
+                new PlaceDB(netlist, fabric, new SliceRules(controlSets));
         database.setGlobalPositions(netlist.getInitialPositions());
         new Legalizer(new LegalizeOptions()).run(database);
         return database.getPlacement().getSlots();
@@ -58,7 +59,7 @@ public class TestLegalizer {
 
     @Test
     public void testPrefersWirelengthOverDistance() {
-        PlacementNetlist.Builder builder = PlacementNetlist.builder();
+        PlaceNetlist.Builder builder = PlaceNetlist.builder();
         for (int i = 0; i < 2; i++) {
             builder.addMovable(ResourceType.FF, 5, 0);
         }
@@ -70,7 +71,7 @@ public class TestLegalizer {
 
     @Test
     public void testFillsAnOpenSliceBeforeOpeningOne() {
-        PlacementNetlist.Builder builder = PlacementNetlist.builder();
+        PlaceNetlist.Builder builder = PlaceNetlist.builder();
         builder.addMovable(ResourceType.FF, 0, 0);
         builder.addMovable(ResourceType.FF, 3, 0);
         List<Slot> slots = legalize(builder.build(), row(5), new int[] {0, 0});
