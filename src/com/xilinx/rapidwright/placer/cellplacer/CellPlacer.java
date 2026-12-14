@@ -63,6 +63,12 @@ import com.xilinx.rapidwright.placer.cellplacer.report.PlacementReport;
  */
 public final class CellPlacer {
 
+    /**
+     * For developing the placer only: set this environment variable to 1 to leave the
+     * design unchanged and to write no DCP, which saves the slow routing of the sites.
+     */
+    public static final String RW_CELLPLACER_SKIP_WRITE = "RW_CELLPLACER_SKIP_WRITE";
+
     private final GlobalPlaceOptions globalOptions;
 
     private final LegalizeOptions legalizeOptions;
@@ -121,10 +127,12 @@ public final class CellPlacer {
         log.movement(netlist, legalized, database.getPlacedPositions());
         log.end("detailed placement", detail);
 
-        log.begin("write", "Writing the Placement into the Design");
-        adapter.write(database);
-        listener.log("Wrote the placement into the design");
-        log.end("write", Double.NaN);
+        if (!isWriteSkipped()) {
+            log.begin("write", "Writing the Placement into the Design");
+            adapter.write(database);
+            listener.log("Wrote the placement into the design");
+            log.end("write", Double.NaN);
+        }
         log.summary();
         return new PlacementReport(netlist.getNumMovable(), input, global, legal, detail);
     }
@@ -158,15 +166,23 @@ public final class CellPlacer {
                 .format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss z")));
         listener.log(FlowLog.machine());
         listener.log("input " + options.get(0));
-        listener.log("output " + options.get(1)
+        listener.log("output "
+                + (isWriteSkipped() ? "none, " + RW_CELLPLACER_SKIP_WRITE + " is set"
+                        : options.get(1))
                 + (gif == null ? "" : ", animation " + gif));
         Design design = Design.readCheckpoint(Paths.get(options.get(0)));
         new CellPlacer(listener).place(design);
-        design.writeCheckpoint(options.get(1));
-        listener.log("Wrote " + options.get(1));
+        if (!isWriteSkipped()) {
+            design.writeCheckpoint(options.get(1));
+            listener.log("Wrote " + options.get(1));
+        }
         if (animation != null) {
             animation.write(Paths.get(gif));
         }
+    }
+
+    private static boolean isWriteSkipped() {
+        return "1".equals(System.getenv(RW_CELLPLACER_SKIP_WRITE));
     }
 
     private static String removeOption(List<String> options, String name) {

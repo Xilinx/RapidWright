@@ -123,6 +123,10 @@ public final class DesignAdapter {
             filled.add(cell.getSiteInst());
         }
         // Design.routeSites() would also re-route the fixed slices and drop pin mappings
+        // TODO: Improve the performance of SiteInst.routeSite(). It searches all pins of
+        // a net for each pin it wires, so writing a design with very large clock, reset
+        // or enable nets takes tens of minutes. RW_CELLPLACER_SKIP_WRITE=1 skips the
+        // write while developing the placer.
         filled.forEach(SiteInst::routeSite);
         for (int v = 0; v < slots.size(); v++) {
             if (netlist.getType(v) == ResourceType.FF) {
