@@ -316,7 +316,10 @@ public class NOCClient implements Serializable {
      */
     public boolean isDDRC() {
         return compType.equals(ComponentType.DDRC)
-            || compType.equals(ComponentType.DDR5E);
+            || compType.equals(ComponentType.DDR5)
+            || compType.equals(ComponentType.DDR5C)
+            || compType.equals(ComponentType.DDR5E)
+            || compType.equals(ComponentType.DDR5X);
     }
 
     /**
