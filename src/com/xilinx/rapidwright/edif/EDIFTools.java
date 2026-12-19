@@ -2098,4 +2098,156 @@ public class EDIFTools {
             top.renamePort(p, p.substring(VIVADO_PRESERVE_PORT_INTERFACE.length()));
         }
     }
+
+    /**
+     * Checks whether the given hierarchical net contains the hierarchy separator ({@code '/'})
+     * embedded inside its local net name or inside any of its ancestor cell instance names.
+     *
+     * @param net The hierarchical net to inspect.
+     * @return True if any component name contains the hierarchy separator.
+     */
+    public static boolean hasEmbeddedHierSep(EDIFHierNet net) {
+        if (net == null) {
+            return false;
+        }
+        if (net.getNet() != null && net.getNet().getName().indexOf('/') >= 0) {
+            return true;
+        }
+        EDIFHierCellInst inst = net.getHierarchicalInst();
+        if (inst != null) {
+            EDIFCellInst[] insts = inst.getCellInstArray();
+            for (int i = 1; i < insts.length; i++) {
+                if (insts[i].getName().indexOf('/') >= 0) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Returns a flat hierarchical name for {@code net} that unambiguously resolves back to the
+     * same logical net equivalence class via {@link EDIFNetlist#getHierNetFromName(String)}.
+     *
+     * <p>When a cell contains a local net (or ancestor instance) whose name embeds the hierarchy
+     * separator {@code '/'}, its flattened name can match and be shadowed by an unrelated net in a
+     * deeper hierarchy level. Serializing such a shadowed name into an XDEF checkpoint causes
+     * checkpoint loaders to attach the physical net's site routing or site pins to the wrong
+     * logical net, producing site-pin conflicts (RTSTAT-6). When shadowing is detected, this method
+     * selects a deterministic non-shadowed alias from the same equivalence class.
+     *
+     * <p>Fast path: nets without an embedded hierarchy separator cannot be shadowed and immediately
+     * return {@code net.getHierarchicalNetName()}.
+     *
+     * @param netlist The netlist containing {@code net}.
+     * @param net     The hierarchical net to name.
+     * @return An unambiguous flat hierarchical name for {@code net}, or
+     *         {@code net.getHierarchicalNetName()} if no non-shadowed alias exists.
+     */
+    public static String getUnambiguousHierarchicalNetName(EDIFNetlist netlist, EDIFHierNet net) {
+        if (net == null) {
+            return null;
+        }
+        String flat = net.getHierarchicalNetName();
+        if (netlist == null || !hasEmbeddedHierSep(net)) {
+            return flat;
+        }
+        EDIFHierNet resolved = netlist.getHierNetFromName(flat);
+        if (resolved == null || resolved.equals(net)) {
+            return flat;
+        }
+        EDIFHierNet actualParent = parentNetOrSelf(netlist, net);
+        EDIFHierNet resolvedParent = parentNetOrSelf(netlist, resolved);
+        if (actualParent.equals(resolvedParent)) {
+            return flat;
+        }
+        List<EDIFHierNet> aliases;
+        try {
+            aliases = netlist.getNetAliases(actualParent);
+        } catch (RuntimeException e) {
+            return flat;
+        }
+        String bestName = null;
+        boolean bestHasSep = true;
+        int bestDepth = Integer.MAX_VALUE;
+        for (EDIFHierNet alias : aliases) {
+            if (alias == null || alias.equals(net)) {
+                continue;
+            }
+            String aliasFlat = alias.getHierarchicalNetName();
+            EDIFHierNet ar = netlist.getHierNetFromName(aliasFlat);
+            if (ar == null || !actualParent.equals(parentNetOrSelf(netlist, ar))) {
+                continue;
+            }
+            boolean aliasHasSep = hasEmbeddedHierSep(alias);
+            int depth = alias.getHierarchicalInst().getDepth();
+            if (bestName == null
+                    || (!aliasHasSep && bestHasSep)
+                    || (aliasHasSep == bestHasSep && depth < bestDepth)
+                    || (aliasHasSep == bestHasSep && depth == bestDepth && aliasFlat.compareTo(bestName) < 0)) {
+                bestName = aliasFlat;
+                bestHasSep = aliasHasSep;
+                bestDepth = depth;
+            }
+        }
+        return bestName != null ? bestName : flat;
+    }
+
+    /**
+     * Resolves the physical {@link Net} in {@code design} corresponding to {@code net},
+     * checking its unambiguous name first when {@code net} contains an embedded hierarchy
+     * separator so a colliding net in a deeper hierarchy cannot be returned instead.
+     *
+     * @param design The physical design to search.
+     * @param net    The logical hierarchical net.
+     * @return The matching physical net, or {@code null} if none exists.
+     */
+    public static Net getPhysicalNet(Design design, EDIFHierNet net) {
+        if (design == null || net == null) {
+            return null;
+        }
+        String rawName = net.getHierarchicalNetName();
+        if (!hasEmbeddedHierSep(net)) {
+            return design.getNet(rawName);
+        }
+        EDIFNetlist netlist = design.getNetlist();
+        String safeName = getUnambiguousHierarchicalNetName(netlist, net);
+        Net pn = design.getNet(safeName);
+        if (matchesLogicalNet(netlist, net, pn)) {
+            return pn;
+        }
+        if (!safeName.equals(rawName)) {
+            Net raw = design.getNet(rawName);
+            if (matchesLogicalNet(netlist, net, raw)) {
+                return raw;
+            }
+        }
+        return null;
+    }
+
+    private static boolean matchesLogicalNet(EDIFNetlist netlist, EDIFHierNet expected, Net candidate) {
+        if (candidate == null) {
+            return false;
+        }
+        if (netlist == null) {
+            return true;
+        }
+        EDIFHierNet candLogical = candidate.getLogicalHierNet();
+        if (candLogical == null) {
+            candLogical = netlist.getHierNetFromName(candidate.getName());
+        }
+        if (candLogical == null) {
+            return false;
+        }
+        return parentNetOrSelf(netlist, expected).equals(parentNetOrSelf(netlist, candLogical));
+    }
+
+    private static EDIFHierNet parentNetOrSelf(EDIFNetlist netlist, EDIFHierNet net) {
+        try {
+            EDIFHierNet parent = netlist.getParentNet(net);
+            return parent != null ? parent : net;
+        } catch (RuntimeException e) {
+            return net;
+        }
+    }
 }
