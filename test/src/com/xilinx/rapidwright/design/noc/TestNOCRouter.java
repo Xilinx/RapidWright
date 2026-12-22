@@ -533,7 +533,8 @@ public class TestNOCRouter {
 
     @Test
     public void testBandwidthPackingDeadlockValidationLocksAndUnresolved() {
-        // 1. Sub-flit AXI bandwidth packing (32-bit x 4-beat = 1x 128-bit data flit)
+        // 1. Sub-flit AXI bandwidth packing and payload-byte normalization:
+        //    (a) 32-bit x 4-beat = 16 payload bytes = 1x 128-bit data flit
         NOCMaster m32 = new NOCMaster();
         m32.setName("m32");
         m32.setAxiDataWidth(32);
@@ -545,7 +546,25 @@ public class TestNOCRouter {
         bwConn.setReadAverageBurst(4);
         Assertions.assertEquals(800, NOCRouter.computeChannelRequiredBW(bwConn, ChannelType.WRITE));
         Assertions.assertEquals(400, NOCRouter.computeChannelRequiredBW(bwConn, ChannelType.WRITE_RESPONSE));
+        Assertions.assertEquals(400, NOCRouter.computeChannelRequiredBW(bwConn, ChannelType.READ));
         Assertions.assertEquals(400, NOCRouter.computeChannelRequiredBW(bwConn, ChannelType.READ_REQUEST));
+        //    (b) 32-bit x 1-beat = 4 payload bytes carried in 16-byte flits -> 4x overhead
+        bwConn.setWriteAverageBurst(1);
+        bwConn.setReadAverageBurst(1);
+        Assertions.assertEquals(3200, NOCRouter.computeChannelRequiredBW(bwConn, ChannelType.WRITE));
+        Assertions.assertEquals(1600, NOCRouter.computeChannelRequiredBW(bwConn, ChannelType.WRITE_RESPONSE));
+        Assertions.assertEquals(1600, NOCRouter.computeChannelRequiredBW(bwConn, ChannelType.READ));
+        Assertions.assertEquals(1600, NOCRouter.computeChannelRequiredBW(bwConn, ChannelType.READ_REQUEST));
+        //    (c) 512-bit x 5-beat = 320 payload bytes = 20 data flits -> ceil(20/16) = 2 packets
+        m32.setAxiDataWidth(512);
+        bwConn.setWriteBandwidth(3200);
+        bwConn.setWriteAverageBurst(5);
+        bwConn.setReadBandwidth(3200);
+        bwConn.setReadAverageBurst(5);
+        Assertions.assertEquals(3520, NOCRouter.computeChannelRequiredBW(bwConn, ChannelType.WRITE));
+        Assertions.assertEquals(320, NOCRouter.computeChannelRequiredBW(bwConn, ChannelType.WRITE_RESPONSE));
+        Assertions.assertEquals(3200, NOCRouter.computeChannelRequiredBW(bwConn, ChannelType.READ));
+        Assertions.assertEquals(320, NOCRouter.computeChannelRequiredBW(bwConn, ChannelType.READ_REQUEST));
 
         // 2. Directed 4-switch ring where 4th demand can only close a CDG cycle:
         //    fallback must reject the cycle rather than returning OPTIMAL with a cyclic CDG.
@@ -679,6 +698,186 @@ public class TestNOCRouter {
         // Stale path after client relocation
         ls.setLocation("NOC2_NSU512_X2Y0");
         Assertions.assertTrue(NOCRouter.needsRouting(dummy));
+        ls.setLocation("NOC2_NSU512_X1Y0");
+        Assertions.assertFalse(NOCRouter.needsRouting(dummy));
+
+        // 5. Locked VC outside the channel's legal VC pair must fail routing (not accept or rewrite).
+        lc.getChannels().get(ChannelType.WRITE).setVc(0); // VC 0 belongs to READ_REQUEST, not WRITE {1,5}
+        Assertions.assertTrue(NOCRouter.needsRouting(dummy));
+        NOCRouter.Result badLockedVc = NOCRouter.routeWithGraph(lockNoc, ring);
+        Assertions.assertFalse(badLockedVc.routed);
+        Assertions.assertEquals(SolutionType.NO_SOLUTION, badLockedVc.solutionType);
+        Assertions.assertEquals(1, badLockedVc.unroutedChannels);
+        // Re-route unlocked and verify requirement/VC changes trigger needsRouting().
+        lc.setPathLocked(false);
+        NOCRouter.Result rerouted = NOCRouter.routeWithGraph(lockNoc, ring);
+        Assertions.assertTrue(rerouted.routed);
+        Assertions.assertFalse(NOCRouter.needsRouting(dummy));
+        lc.setWriteBandwidth(200);
+        Assertions.assertTrue(NOCRouter.needsRouting(dummy));
+        lc.setWriteBandwidth(100);
+        Assertions.assertFalse(NOCRouter.needsRouting(dummy));
+        lc.setWriteLatency(50);
+        Assertions.assertTrue(NOCRouter.needsRouting(dummy));
+        lc.setWriteLatency(0);
+        Assertions.assertFalse(NOCRouter.needsRouting(dummy));
+        lm.setWriteTC(TrafficClass.LOW_LATENCY);
+        Assertions.assertTrue(NOCRouter.needsRouting(dummy));
+        lm.setWriteTC(TrafficClass.BEST_EFFORT);
+        Assertions.assertFalse(NOCRouter.needsRouting(dummy));
+    }
+
+    @Test
+    public void testLatencyTargetsAndHbmMcPorts() {
+        // 1. Latency-aware route selection and optimality classification:
+        //    Short path through 1 switch (10 + 2 = 12 cycles) vs long path through 3 switches (10 + 6 = 16 cycles).
+        NOCRouter.NocGraph g = new NOCRouter.NocGraph();
+        String m = "NOC2_NMU512_X0Y0";
+        String mBg = "NOC2_NMU512_X1Y0";
+        String s = "NOC2_NSU512_X0Y0";
+        String sBg = "NOC2_NSU512_X1Y0";
+        String swSrc = "NOC2_NPS5555_X0Y0";
+        String swShort = "NOC2_NPS5555_X1Y0";
+        String swL1 = "NOC2_NPS5555_X0Y1";
+        String swL2 = "NOC2_NPS5555_X1Y1";
+        String swDst = "NOC2_NPS5555_X2Y0";
+
+        g.addLink(m, SiteTypeEnum.NOC2_NMU512, "req_out", swSrc, SiteTypeEnum.NOC2_NPS5555, "port0_in");
+        g.addLink(mBg, SiteTypeEnum.NOC2_NMU512, "req_out", swShort, SiteTypeEnum.NOC2_NPS5555, "port0_in");
+        // Short branch: swSrc -> swShort -> swDst (3 switches = 16 cycles)
+        g.addLink(swSrc, SiteTypeEnum.NOC2_NPS5555, "port1_out", swShort, SiteTypeEnum.NOC2_NPS5555, "port1_in");
+        g.addLink(swShort, SiteTypeEnum.NOC2_NPS5555, "port2_out", swDst, SiteTypeEnum.NOC2_NPS5555, "port0_in");
+        g.addLink(swDst, SiteTypeEnum.NOC2_NPS5555, "port3_out", sBg, SiteTypeEnum.NOC2_NSU512, "req");
+        // Longer uncongested branch: swSrc -> swL1 -> swL2 -> swDst (4 switches = 18 cycles)
+        g.addLink(swSrc, SiteTypeEnum.NOC2_NPS5555, "port2_out", swL1, SiteTypeEnum.NOC2_NPS5555, "port0_in");
+        g.addLink(swL1, SiteTypeEnum.NOC2_NPS5555, "port1_out", swL2, SiteTypeEnum.NOC2_NPS5555, "port0_in");
+        g.addLink(swL2, SiteTypeEnum.NOC2_NPS5555, "port1_out", swDst, SiteTypeEnum.NOC2_NPS5555, "port1_in");
+        g.addLink(swDst, SiteTypeEnum.NOC2_NPS5555, "port2_out", s, SiteTypeEnum.NOC2_NSU512, "req");
+
+        NOCDesign noc = new NOCDesign();
+        noc.setFrequency(1000); // 16000 MB/s per link
+        NOCMaster m0 = new NOCMaster();
+        m0.setName("M0");
+        m0.setComponentType(ComponentType.PL_NMU_2);
+        m0.setProtocol(ProtocolType.AXI_STREAM);
+        m0.setAxiDataWidth(128);
+        m0.setWriteTC(TrafficClass.LOW_LATENCY);
+        m0.setLocation(m);
+        noc.addClient(m0);
+
+        NOCSlave s0 = new NOCSlave();
+        s0.setName("S0");
+        s0.setComponentType(ComponentType.PL_NSU_2);
+        s0.setProtocol(ProtocolType.AXI_STREAM);
+        s0.setAxiDataWidth(128);
+        s0.setLocation(s);
+        noc.addClient(s0);
+
+        // Background heavy load (~90% utilization) on swShort -> swDst so unconstrained routing prefers the 18-cycle detour.
+        NOCMaster m1 = new NOCMaster();
+        m1.setName("M1");
+        m1.setComponentType(ComponentType.PL_NMU_2);
+        m1.setProtocol(ProtocolType.AXI_STREAM);
+        m1.setAxiDataWidth(128);
+        m1.setWriteTC(TrafficClass.BEST_EFFORT);
+        m1.setLocation(mBg);
+        noc.addClient(m1);
+
+        NOCSlave s1 = new NOCSlave();
+        s1.setName("S1");
+        s1.setComponentType(ComponentType.PL_NSU_2);
+        s1.setProtocol(ProtocolType.AXI_STREAM);
+        s1.setAxiDataWidth(128);
+        s1.setLocation(sBg);
+        noc.addClient(s1);
+
+        NOCConnection cBg = new NOCConnection();
+        cBg.setSource(m1);
+        cBg.setDest(s1);
+        cBg.setPort("PORT0");
+        cBg.setCommType(CommunicationType.STREAM);
+        cBg.setWriteBandwidth(14000);
+        cBg.setWriteAverageBurst(16);
+        noc.addConnection(cBg);
+
+        NOCConnection cLat = new NOCConnection();
+        cLat.setSource(m0);
+        cLat.setDest(s0);
+        cLat.setPort("PORT0");
+        cLat.setCommType(CommunicationType.STREAM);
+        cLat.setWriteBandwidth(100);
+        cLat.setWriteAverageBurst(16);
+        // Tight latency target (16 cycles) excludes the 18-cycle long path and selects the 16-cycle short path.
+        cLat.setWriteLatency(16);
+        noc.addConnection(cLat);
+
+        NOCRouter.Result latMetRes = NOCRouter.routeWithGraph(noc, g);
+        Assertions.assertTrue(latMetRes.routed);
+        Assertions.assertEquals(SolutionType.OPTIMAL, latMetRes.solutionType);
+        Assertions.assertEquals(16, cLat.getChannels().get(ChannelType.WRITE).getEstimatedLatency());
+
+        // Unsatisfiable latency target (5 cycles < 16 minimum) must classify as SUBOPTIMAL, not OPTIMAL.
+        cLat.setWriteLatency(5);
+        NOCRouter.Result latMissRes = NOCRouter.routeWithGraph(noc, g);
+        Assertions.assertTrue(latMissRes.routed);
+        Assertions.assertEquals(SolutionType.SUBOPTIMAL, latMissRes.solutionType);
+
+        // 2. HBMMC multi-port memory controller uses Port<n>_req / Port<n>_resp consistently.
+        NOCRouter.NocGraph hbmGraph = new NOCRouter.NocGraph();
+        String hbmM = "NOC_NMU_HBM2E_X0Y0";
+        String hbmSw = "NOC_NPS5555_X0Y0";
+        String hbmMc = "HBM_MC_X0Y0";
+        hbmGraph.addLink(hbmM, SiteTypeEnum.NOC_NMU_HBM2E, "req_out", hbmSw, SiteTypeEnum.NOC_NPS5555, "port0_in");
+        hbmGraph.addLink(hbmSw, SiteTypeEnum.NOC_NPS5555, "port1_out", hbmMc, SiteTypeEnum.HBM_MC, "Port2_req");
+        hbmGraph.addLink(hbmMc, SiteTypeEnum.HBM_MC, "Port2_resp", hbmSw, SiteTypeEnum.NOC_NPS5555, "port1_in");
+        hbmGraph.addLink(hbmSw, SiteTypeEnum.NOC_NPS5555, "port0_out", hbmM, SiteTypeEnum.NOC_NMU_HBM2E, "resp_in");
+
+        NOCDesign hbmNoc = new NOCDesign();
+        hbmNoc.setFrequency(1000);
+        NOCMaster hm = new NOCMaster();
+        hm.setName("HM0");
+        hm.setComponentType(ComponentType.HBM_NMU);
+        hm.setProtocol(ProtocolType.AXI_MEMORY_MAPPED);
+        hm.setAxiDataWidth(256);
+        hm.setReadTC(TrafficClass.LOW_LATENCY);
+        hm.setWriteTC(TrafficClass.BEST_EFFORT);
+        hm.setLocation(hbmM);
+        hbmNoc.addClient(hm);
+
+        NOCSlave hs = new NOCSlave();
+        hs.setName("HBM0");
+        hs.setComponentType(ComponentType.HBMMC);
+        hs.setProtocol(ProtocolType.AXI_MEMORY_MAPPED);
+        hs.setAxiDataWidth(256);
+        hs.setLocation(hbmMc);
+        hs.addPort("PORT2");
+        hbmNoc.addClient(hs);
+
+        NOCConnection hc = new NOCConnection();
+        hc.setSource(hm);
+        hc.setDest(hs);
+        hc.setPort("PORT2");
+        hc.setCommType(CommunicationType.MEMORY_MAPPED_FULL);
+        hc.setReadBandwidth(800);
+        hc.setWriteBandwidth(800);
+        hc.setReadAverageBurst(4);
+        hc.setWriteAverageBurst(4);
+        hc.setReadLatency(300);
+        hc.setWriteLatency(300);
+        hbmNoc.addConnection(hc);
+
+        NOCRouter.Result hbmRes = NOCRouter.routeWithGraph(hbmNoc, hbmGraph);
+        Assertions.assertTrue(hbmRes.routed);
+        Assertions.assertEquals(SolutionType.OPTIMAL, hbmRes.solutionType);
+        Assertions.assertEquals(4, hbmRes.channelsRouted);
+        Assertions.assertEquals("HBM_MC_X0Y0/Port2_req",
+                hc.getChannels().get(ChannelType.WRITE).getChannelPath().get(
+                        hc.getChannels().get(ChannelType.WRITE).getChannelPath().size() - 1));
+        Assertions.assertEquals("HBM_MC_X0Y0/Port2_resp",
+                hc.getChannels().get(ChannelType.READ).getChannelPath().get(0));
+        Design hbmDesign = new Design("hbm_check", "xcvp1902");
+        hbmDesign.setNOCDesign(hbmNoc);
+        Assertions.assertFalse(NOCRouter.needsRouting(hbmDesign));
     }
 
     private static Site firstConnectedSite(Device dev, SiteTypeEnum type, NOCRouter.NocGraph graph) {

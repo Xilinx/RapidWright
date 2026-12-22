@@ -641,5 +641,22 @@ public class TestEDIFTools {
         com.xilinx.rapidwright.design.Net physChild = design.createNet("u_mid/p[0]");
         physChild.setLogicalHierNet(hNet0);
         Assertions.assertNull(EDIFTools.getPhysicalNet(design, hLocalShadowed));
+
+        // Reverse collision on the no-separator fast path: descendant u_mid's net "p[0]" has no
+        // embedded separator, yet must NOT return a physical net named "u_mid/p[0]" owned by the
+        // unrelated top-level net of that name.
+        EDIFHierNet hMidP0 = new EDIFHierNet(topHier.getChild(uMid), midNet0);
+        Assertions.assertFalse(EDIFTools.hasEmbeddedHierSep(hMidP0));
+        Assertions.assertSame(physChild, EDIFTools.getPhysicalNet(design, hMidP0));
+        physChild.setLogicalHierNet(hLocalShadowed);
+        Assertions.assertNull(EDIFTools.getPhysicalNet(design, hMidP0));
+
+        // Relative hierarchy whose first instance embeds '/' must be detected by hasEmbeddedHierSep.
+        EDIFCell relCell = new EDIFCell(work, "rel_cell");
+        EDIFNet relNet = relCell.createNet("sig");
+        EDIFCellInst relInst = top.createChildCellInst("a/b", relCell);
+        EDIFHierCellInst relHier = EDIFHierCellInst.createRelative(relInst);
+        Assertions.assertFalse(relHier.isAbsolute());
+        Assertions.assertTrue(EDIFTools.hasEmbeddedHierSep(new EDIFHierNet(relHier, relNet)));
     }
 }

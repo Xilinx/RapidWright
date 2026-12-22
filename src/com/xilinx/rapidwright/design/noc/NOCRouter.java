@@ -285,23 +285,46 @@ public final class NOCRouter {
             if (!conn.isRouted()) {
                 return true;
             }
-            int ddrPortIdx = dst.isDDRC() ? parsePortIndex(conn.getPort()) : -1;
-            for (ChannelType ch : requiredChannels(conn.getCommType())) {
+            boolean multiPortMem = isMultiPortMemoryController(dst);
+            int memPortIdx = multiPortMem ? parsePortIndex(conn.getPort()) : -1;
+            List<ChannelType> reqChs = requiredChannels(conn.getCommType());
+            if (conn.getChannels() == null || conn.getChannels().size() != reqChs.size()) {
+                return true;
+            }
+            for (ChannelType ch : reqChs) {
                 NOCChannel routedCh = conn.getChannels().get(ch);
                 if (routedCh == null || routedCh.getChannelPath() == null
                         || routedCh.getChannelPath().size() < 2) {
                     return true;
                 }
                 boolean isForward = (ch == ChannelType.WRITE || ch == ChannelType.READ_REQUEST);
+                boolean isRead = (ch == ChannelType.READ || ch == ChannelType.READ_REQUEST);
                 String expStart = (isForward ? src.getLocation() : dst.getLocation()) + "/"
                         + (isForward ? "req_out"
-                                : (dst.isDDRC() ? ("Port" + ddrPortIdx + "_resp") : "resp"));
+                                : (multiPortMem ? ("Port" + memPortIdx + "_resp") : "resp"));
                 String expEnd = (isForward ? dst.getLocation() : src.getLocation()) + "/"
                         + (isForward
-                                ? (dst.isDDRC() ? ("Port" + ddrPortIdx + "_req") : "req")
+                                ? (multiPortMem ? ("Port" + memPortIdx + "_req") : "req")
                                 : "resp_in");
                 List<String> chPath = routedCh.getChannelPath();
                 if (!expStart.equals(chPath.get(0)) || !expEnd.equals(chPath.get(chPath.size() - 1))) {
+                    return true;
+                }
+                if (!isLegalVcForChannel(ch, routedCh.getVc())) {
+                    return true;
+                }
+                if (!conn.isPathLocked()) {
+                    TrafficClass tc = isRead ? src.getReadTC() : src.getWriteTC();
+                    if (routedCh.getVc() != assignVC(ch, tc)) {
+                        return true;
+                    }
+                }
+                int expReqBW = computeChannelRequiredBW(conn, ch);
+                if (routedCh.getRequiredBandwidth() != expReqBW) {
+                    return true;
+                }
+                int expReqLat = isRead ? conn.getReadLatency() : conn.getWriteLatency();
+                if (routedCh.getRequiredLatency() != expReqLat) {
                     return true;
                 }
             }
@@ -803,7 +826,8 @@ public final class NOCRouter {
                 continue;
             }
             routableConns.add(conn);
-            int ddrPortIdx = dst.isDDRC() ? parsePortIndex(conn.getPort()) : -1;
+            boolean multiPortMem = isMultiPortMemoryController(dst);
+            int memPortIdx = multiPortMem ? parsePortIndex(conn.getPort()) : -1;
             boolean pathLocked = conn.isPathLocked();
             for (ChannelType ch : reqChs) {
                 boolean isForward = (ch == ChannelType.WRITE || ch == ChannelType.READ_REQUEST);
@@ -811,15 +835,24 @@ public final class NOCRouter {
                 String startSite = isForward ? src.getLocation() : dst.getLocation();
                 String endSite = isForward ? dst.getLocation() : src.getLocation();
                 String startPort = isForward ? "req_out"
-                        : (dst.isDDRC() ? ("Port" + ddrPortIdx + "_resp") : "resp");
+                        : (multiPortMem ? ("Port" + memPortIdx + "_resp") : "resp");
                 String endPort = isForward
-                        ? (dst.isDDRC() ? ("Port" + ddrPortIdx + "_req") : "req")
+                        ? (multiPortMem ? ("Port" + memPortIdx + "_req") : "req")
                         : "resp_in";
                 TrafficClass tc = isRead ? src.getReadTC() : src.getWriteTC();
                 NOCChannel existingCh = pathLocked ? conn.getChannels().get(ch) : null;
-                int vc = (existingCh != null && existingCh.getVc() >= 0 && existingCh.getVc() < NUM_VCS)
-                        ? existingCh.getVc()
-                        : assignVC(ch, tc);
+                boolean lockedVcInvalid = false;
+                int vc;
+                if (pathLocked) {
+                    if (existingCh != null && isLegalVcForChannel(ch, existingCh.getVc())) {
+                        vc = existingCh.getVc();
+                    } else {
+                        vc = assignVC(ch, tc);
+                        lockedVcInvalid = true;
+                    }
+                } else {
+                    vc = assignVC(ch, tc);
+                }
                 int reqBW = computeChannelRequiredBW(conn, ch);
                 int reqLat = isRead ? conn.getReadLatency() : conn.getWriteLatency();
                 String destKey = endSite + "/" + endPort;
@@ -828,7 +861,9 @@ public final class NOCRouter {
                 ChannelDemand demand = new ChannelDemand(conn, ch, vc, startSite, startPort,
                         endSite, endPort, destHighId, reqBW, reqLat, pathLocked);
                 if (pathLocked) {
-                    demand.routedPath = resolveExistingChannelPath(existingCh, demand, graph);
+                    demand.routedPath = lockedVcInvalid
+                            ? null
+                            : resolveExistingChannelPath(existingCh, demand, graph);
                     lockedDemands.add(demand);
                 } else {
                     unlockedDemands.add(demand);
@@ -918,6 +953,7 @@ public final class NOCRouter {
 
         int connectionsRouted = 0;
         int channelsRouted = 0;
+        boolean latencyMet = true;
         for (NOCConnection conn : routableConns) {
             Map<ChannelType, ChannelDemand> chMap = byConn.get(conn);
             Map<ChannelType, NOCChannel> orderedChannels = new LinkedHashMap<ChannelType, NOCChannel>();
@@ -953,6 +989,9 @@ public final class NOCRouter {
                         ? d.requiredBW
                         : Math.max(1, (int) Math.floor(d.requiredBW / pathMaxUtil));
                 int achievedLat = ENDPOINT_BASE_LATENCY + switchLatSum;
+                if (d.requiredLatency > 0 && achievedLat > d.requiredLatency) {
+                    latencyMet = false;
+                }
 
                 NOCChannel nocCh = new NOCChannel();
                 nocCh.setChannelType(chType);
@@ -989,7 +1028,7 @@ public final class NOCRouter {
         SolutionType solType;
         if (unroutedChannels > 0) {
             solType = SolutionType.NO_SOLUTION;
-        } else if (maxUtil <= 1.0) {
+        } else if (maxUtil <= 1.0 && latencyMet) {
             solType = SolutionType.OPTIMAL;
         } else {
             solType = SolutionType.SUBOPTIMAL;
@@ -1019,7 +1058,7 @@ public final class NOCRouter {
             if (c.isVirtual() || c.getLocation() == null) {
                 continue;
             }
-            if (c.isDDRC() && c instanceof NOCSlave) {
+            if (isMultiPortMemoryController(c) && c instanceof NOCSlave) {
                 NOCSlave slave = (NOCSlave) c;
                 List<String> ports = new ArrayList<String>(slave.getPorts());
                 Collections.sort(ports);
@@ -1165,15 +1204,23 @@ public final class NOCRouter {
     private static final class SearchNode implements Comparable<SearchNode> {
         final int linkId;
         final double cost;
+        final int switchLat;
 
         SearchNode(int linkId, double cost) {
+            this(linkId, cost, 0);
+        }
+
+        SearchNode(int linkId, double cost, int switchLat) {
             this.linkId = linkId;
             this.cost = cost;
+            this.switchLat = switchLat;
         }
 
         @Override
         public int compareTo(SearchNode other) {
             int cmp = Double.compare(this.cost, other.cost);
+            if (cmp != 0) return cmp;
+            cmp = Integer.compare(this.switchLat, other.switchLat);
             return cmp != 0 ? cmp : Integer.compare(this.linkId, other.linkId);
         }
     }
@@ -1187,10 +1234,37 @@ public final class NOCRouter {
             Map<Integer, Set<Integer>> vcCdg,
             boolean sharedHighIds) {
 
+        if (demand.requiredLatency > 0) {
+            List<Link> bounded = routeSingleChannelWithBudget(demand, graph, linkLoad, linkCapacityMBps,
+                    committedOutPort, vcCdg, sharedHighIds, demand.requiredLatency, false);
+            if (bounded != null) {
+                return bounded;
+            }
+            List<Link> minLat = routeSingleChannelWithBudget(demand, graph, linkLoad, linkCapacityMBps,
+                    committedOutPort, vcCdg, sharedHighIds, demand.requiredLatency, true);
+            if (minLat != null) {
+                return minLat;
+            }
+        }
+        return routeSingleChannelWithBudget(demand, graph, linkLoad, linkCapacityMBps,
+                committedOutPort, vcCdg, sharedHighIds, 0, false);
+    }
+
+    private static List<Link> routeSingleChannelWithBudget(
+            ChannelDemand demand,
+            NocGraph graph,
+            double[] linkLoad,
+            double linkCapacityMBps,
+            Map<String, Map<String, String>> committedOutPort,
+            Map<Integer, Set<Integer>> vcCdg,
+            boolean sharedHighIds,
+            int maxLatency,
+            boolean latencyOnly) {
+
         Set<Long> forbiddenTurns = new HashSet<Long>();
         for (int attempt = 0; attempt < 8; attempt++) {
             List<Link> path = runLinkDijkstra(demand, graph, linkLoad, linkCapacityMBps,
-                    committedOutPort, vcCdg, forbiddenTurns, sharedHighIds);
+                    committedOutPort, vcCdg, forbiddenTurns, sharedHighIds, maxLatency, latencyOnly);
             if (path == null) {
                 return null;
             }
@@ -1211,7 +1285,9 @@ public final class NOCRouter {
             Map<String, Map<String, String>> committedOutPort,
             Map<Integer, Set<Integer>> vcCdg,
             Set<Long> forbiddenTurns,
-            boolean sharedHighIds) {
+            boolean sharedHighIds,
+            int maxLatency,
+            boolean latencyOnly) {
 
         int numLinks = graph.links.size();
         if (numLinks == 0) {
@@ -1227,11 +1303,17 @@ public final class NOCRouter {
             if (!link.srcPort.equals(demand.startPort)) {
                 continue;
             }
-            double cost = linkCost(link, demand.requiredBW, linkLoad[link.id], linkCapacityMBps);
+            int initLat = isSwitchSiteType(link.dstType) ? switchLatency(link.dstType) : 0;
+            if (maxLatency > 0 && ENDPOINT_BASE_LATENCY + initLat > maxLatency) {
+                continue;
+            }
+            double cost = latencyOnly
+                    ? (double) initLat
+                    : linkCost(link, demand.requiredBW, linkLoad[link.id], linkCapacityMBps);
             if (cost < bestDist[link.id]) {
                 bestDist[link.id] = cost;
                 prevLink[link.id] = -1;
-                pq.add(new SearchNode(link.id, cost));
+                pq.add(new SearchNode(link.id, cost, initLat));
             }
         }
 
@@ -1274,12 +1356,19 @@ public final class NOCRouter {
                 if (canReach(vcCdg, outLink.id, inLink.id)) {
                     continue;
                 }
-                double nextCost = cur.cost
-                        + linkCost(outLink, demand.requiredBW, linkLoad[outLink.id], linkCapacityMBps);
+                int hopLat = isSwitchSiteType(outLink.dstType) ? switchLatency(outLink.dstType) : 0;
+                int nextLat = cur.switchLat + hopLat;
+                if (maxLatency > 0 && ENDPOINT_BASE_LATENCY + nextLat > maxLatency) {
+                    continue;
+                }
+                double stepCost = latencyOnly
+                        ? (double) hopLat
+                        : linkCost(outLink, demand.requiredBW, linkLoad[outLink.id], linkCapacityMBps);
+                double nextCost = cur.cost + stepCost;
                 if (nextCost < bestDist[outLink.id]) {
                     bestDist[outLink.id] = nextCost;
                     prevLink[outLink.id] = inLink.id;
-                    pq.add(new SearchNode(outLink.id, nextCost));
+                    pq.add(new SearchNode(outLink.id, nextCost, nextLat));
                 }
             }
         }
@@ -1744,9 +1833,40 @@ public final class NOCRouter {
         }
     }
 
+    private static boolean isMultiPortMemoryController(NOCClient client) {
+        return client != null
+                && (client.isDDRC() || client.getComponentType() == ComponentType.HBMMC);
+    }
+
+    /**
+     * Checks whether {@code vc} belongs to the hardware-legal virtual channel pair for
+     * {@code channelType}: READ_REQUEST={0,4}, WRITE={1,5}, READ={2,6}, WRITE_RESPONSE={3,7}.
+     */
+    static boolean isLegalVcForChannel(ChannelType channelType, int vc) {
+        if (channelType == null) {
+            return false;
+        }
+        switch (channelType) {
+            case READ_REQUEST:
+                return vc == 0 || vc == 4;
+            case WRITE:
+                return vc == 1 || vc == 5;
+            case READ:
+                return vc == 2 || vc == 6;
+            case WRITE_RESPONSE:
+                return vc == 3 || vc == 7;
+            default:
+                return false;
+        }
+    }
+
     /**
      * Computes required NoC channel bandwidth in MB/s from the AXI connection
      * bandwidth, average burst length, and master AXI data width.
+     *
+     * <p>Transmitted NoC flit bytes (including partially filled final flits and
+     * ceiling packet header/response/request flits) are normalized by actual useful
+     * AXI payload bytes per burst across all four channel types.
      */
     static int computeChannelRequiredBW(NOCConnection conn, ChannelType channelType) {
         int axiWidth = conn.getSource().getAxiDataWidth();
@@ -1756,27 +1876,40 @@ public final class NOCRouter {
                 int bw = conn.getWriteBandwidth();
                 if (bw <= 0) return 0;
                 int burst = Math.max(1, conn.getWriteAverageBurst());
+                double payloadBytes = (double) burst * widthBits / 8.0;
                 long dataFlits = Math.max(1L, ((long) burst * widthBits + 127L) / 128L);
-                int flitsPerPkt = (int) Math.min((long) MAX_FLITS_PER_PACKET, dataFlits);
-                return Math.max(1, (int) Math.round(bw * (flitsPerPkt + 1.0) / flitsPerPkt));
+                long numPackets = (dataFlits + MAX_FLITS_PER_PACKET - 1L) / MAX_FLITS_PER_PACKET;
+                double txBytes = (double) (dataFlits + numPackets) * FLIT_BYTES;
+                return Math.max(1, (int) Math.round(bw * txBytes / payloadBytes));
             }
             case WRITE_RESPONSE: {
                 int bw = conn.getWriteBandwidth();
                 if (bw <= 0) return 0;
                 int burst = Math.max(1, conn.getWriteAverageBurst());
+                double payloadBytes = (double) burst * widthBits / 8.0;
                 long dataFlits = Math.max(1L, ((long) burst * widthBits + 127L) / 128L);
-                int flitsPerPkt = (int) Math.min((long) MAX_FLITS_PER_PACKET, dataFlits);
-                return Math.max(1, (int) Math.round(bw / (double) flitsPerPkt));
+                long numPackets = (dataFlits + MAX_FLITS_PER_PACKET - 1L) / MAX_FLITS_PER_PACKET;
+                double txBytes = (double) numPackets * FLIT_BYTES;
+                return Math.max(1, (int) Math.round(bw * txBytes / payloadBytes));
             }
-            case READ:
-                return Math.max(0, conn.getReadBandwidth());
+            case READ: {
+                int bw = conn.getReadBandwidth();
+                if (bw <= 0) return 0;
+                int burst = Math.max(1, conn.getReadAverageBurst());
+                double payloadBytes = (double) burst * widthBits / 8.0;
+                long dataFlits = Math.max(1L, ((long) burst * widthBits + 127L) / 128L);
+                double txBytes = (double) dataFlits * FLIT_BYTES;
+                return Math.max(1, (int) Math.round(bw * txBytes / payloadBytes));
+            }
             case READ_REQUEST: {
                 int bw = conn.getReadBandwidth();
                 if (bw <= 0) return 0;
                 int burst = Math.max(1, conn.getReadAverageBurst());
+                double payloadBytes = (double) burst * widthBits / 8.0;
                 long dataFlits = Math.max(1L, ((long) burst * widthBits + 127L) / 128L);
-                int flitsPerPkt = (int) Math.min((long) MAX_FLITS_PER_PACKET, dataFlits);
-                return Math.max(1, (int) Math.round(bw / (double) flitsPerPkt));
+                long numPackets = (dataFlits + MAX_FLITS_PER_PACKET - 1L) / MAX_FLITS_PER_PACKET;
+                double txBytes = (double) numPackets * FLIT_BYTES;
+                return Math.max(1, (int) Math.round(bw * txBytes / payloadBytes));
             }
             default:
                 return 0;

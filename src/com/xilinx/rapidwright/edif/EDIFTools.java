@@ -2116,7 +2116,8 @@ public class EDIFTools {
         EDIFHierCellInst inst = net.getHierarchicalInst();
         if (inst != null) {
             EDIFCellInst[] insts = inst.getCellInstArray();
-            for (int i = 1; i < insts.length; i++) {
+            int start = (insts.length > 0 && inst.isAbsolute()) ? 1 : 0;
+            for (int i = start; i < insts.length; i++) {
                 if (insts[i].getName().indexOf('/') >= 0) {
                     return true;
                 }
@@ -2206,11 +2207,12 @@ public class EDIFTools {
         if (design == null || net == null) {
             return null;
         }
+        EDIFNetlist netlist = design.getNetlist();
         String rawName = net.getHierarchicalNetName();
         if (!hasEmbeddedHierSep(net)) {
-            return design.getNet(rawName);
+            Net raw = design.getNet(rawName);
+            return matchesLogicalNet(netlist, net, raw) ? raw : null;
         }
-        EDIFNetlist netlist = design.getNetlist();
         String safeName = getUnambiguousHierarchicalNetName(netlist, net);
         Net pn = design.getNet(safeName);
         if (matchesLogicalNet(netlist, net, pn)) {
@@ -2238,6 +2240,9 @@ public class EDIFTools {
         }
         if (candLogical == null) {
             return false;
+        }
+        if (expected.equals(candLogical)) {
+            return true;
         }
         return parentNetOrSelf(netlist, expected).equals(parentNetOrSelf(netlist, candLogical));
     }
