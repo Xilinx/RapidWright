@@ -999,6 +999,48 @@ public class FamilyArcProvider implements StaArcProvider {
             }
             addBusArcs(ca, r.getArc(), froms, tos, kind, cellType, category, role);
         }
+        if (series == Series.Versal && !slice && isNocInterfaceCell(cellType)) {
+            addNocAxiMissingEndpoints(ca, keys, ports, pinPorts);
+        }
+    }
+
+    /**
+     * @return True if {@code cellType} is a Versal / Versal Gen 2 NoC fabric interface hard block (NMU/NSU).
+     */
+    static boolean isNocInterfaceCell(String cellType) {
+        return cellType != null && (cellType.startsWith("NOC_NMU") || cellType.startsWith("NOC_NSU")
+                || cellType.startsWith("NOC2_NMU") || cellType.startsWith("NOC2_NSU"));
+    }
+
+    /**
+     * Ensures every active {@code IF_NOC_AXI_*} input pin of a Versal / Versal Gen 2 NoC interface cell is
+     * registered as a sequential endpoint against {@code CLK} even when that specific AXI sub-bus pin was not
+     * observed in the fitted cell-arc table (its check times fall back in {@link FittedCheckTimes}).
+     */
+    private static void addNocAxiMissingEndpoints(CellArcs ca, Set<ArcKey> keys, List<EDIFPortInst> ports,
+                                                  Map<String, List<Integer>> pinPorts) {
+        List<Integer> clks = pinPorts.get("CLK");
+        if (clks == null || clks.isEmpty()) {
+            return;
+        }
+        String clockPort = ports.get(clks.get(0)).getName();
+        Set<String> covered = new LinkedHashSet<>();
+        for (ArcKey key : keys) {
+            if (key.getRole().isSetupCheck() && "CLK".equals(key.getFrom())) {
+                covered.add(key.getTo());
+            }
+        }
+        for (Map.Entry<String, List<Integer>> e : pinPorts.entrySet()) {
+            String bus = e.getKey();
+            if (!bus.startsWith("IF_NOC_AXI_") || covered.contains(bus)) {
+                continue;
+            }
+            for (int to : e.getValue()) {
+                if (ports.get(to).isInput()) {
+                    ca.forceEndpoint(to, clockPort);
+                }
+            }
+        }
     }
 
     /** Marks the outputs among pins of a cell as no startpoints (an arc into them is left out for a constant). */

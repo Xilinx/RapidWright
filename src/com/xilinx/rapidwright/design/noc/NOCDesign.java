@@ -75,9 +75,24 @@ public class NOCDesign implements Serializable {
     private static final Set<SiteTypeEnum> switchSiteTypes = new HashSet<SiteTypeEnum>();
 
     static {
+        // Versal Gen 1 NoC switches / bridges / repeaters
         switchSiteTypes.add(SiteTypeEnum.NOC_NCRB);
+        switchSiteTypes.add(SiteTypeEnum.NOC_NCRB_SSIT);
+        switchSiteTypes.add(SiteTypeEnum.NOC_NIDB);
+        switchSiteTypes.add(SiteTypeEnum.NOC_NPP_RPTR);
+        switchSiteTypes.add(SiteTypeEnum.NOC_NPS4);
         switchSiteTypes.add(SiteTypeEnum.NOC_NPS5555);
+        switchSiteTypes.add(SiteTypeEnum.NOC_NPS6);
+        switchSiteTypes.add(SiteTypeEnum.NOC_NPS7575);
         switchSiteTypes.add(SiteTypeEnum.NOC_NPS_VNOC);
+        // Versal Gen 2 (NoC2) switches / crossbars / bridges
+        switchSiteTypes.add(SiteTypeEnum.NOC2_NIDBH);
+        switchSiteTypes.add(SiteTypeEnum.NOC2_NIDBV);
+        switchSiteTypes.add(SiteTypeEnum.NOC2_NPS5555);
+        switchSiteTypes.add(SiteTypeEnum.NOC2_NPS6X);
+        switchSiteTypes.add(SiteTypeEnum.NOC2_NPS7575);
+        switchSiteTypes.add(SiteTypeEnum.NOC2_XBR2X4);
+        switchSiteTypes.add(SiteTypeEnum.NOC2_XBR4X2);
     }
 
     /**
@@ -204,6 +219,15 @@ public class NOCDesign implements Serializable {
      */
     public void clearSolution() {
         this.solutionType = SolutionType.NO_SOLUTION;
+    }
+
+    /**
+     * Clears loaded component metadata before writing a freshly routed solution.
+     */
+    void resetLoadedSolutionState() {
+        switchDestIDs.clear();
+        unusedPortComponents.clear();
+        loadedClientSites.clear();
     }
 
     /**
@@ -517,8 +541,8 @@ public class NOCDesign implements Serializable {
                 phyComponents.remove(loc);
                 int numPorts = 1;
                 if (clt.isDDRC()) {
-                    // DDRMC (Gen 1) has 4 NoC ports, DDRMC5E (Gen 2) has 2
-                    numPorts = clt.getComponentType() == ComponentType.DDR5E ? 2 : 4;
+                    // DDRMC (Gen 1) has 4 NoC ports; DDRMC5* (Gen 2) has 2
+                    numPorts = clt.getComponentType() == ComponentType.DDRC ? 4 : 2;
                 }
                 for (int i = 0; i < numPorts; i++) {
                     JSONObject component = NOCJSONUtil.createOrderedJSONObject();
@@ -528,7 +552,7 @@ public class NOCDesign implements Serializable {
                     if (clt.isDDRC()) {
                         String portName = NOCJSONUtil.JSON_FIELD_PORT_PREFIX + i;
                         NOCSlave ns = (NOCSlave) clt;
-                        if (ns.getPorts().contains(portName))
+                        if (ns.getPorts().contains(portName) && ns.getPortDestIDMap().containsKey(portName))
                             destID = ns.getPortDestID(portName);
                         else
                             destID = 0;
@@ -538,7 +562,7 @@ public class NOCDesign implements Serializable {
                     nocSolution.append(NOCJSONUtil.JSON_FIELD_COMPONENTS, component);
                 }
             }
-            Device dev = design.getDevice();
+            Device dev = design != null ? design.getDevice() : null;
             Set<String> clientSites = new HashSet<String>();
             for (NOCClient clt : getClients().values()) {
                 clientSites.add(clt.getLocation());
@@ -581,14 +605,17 @@ public class NOCDesign implements Serializable {
                 nocSolution.append(NOCJSONUtil.JSON_FIELD_COMPONENTS, component);
             }
             //Write out all routing components, not just those used in the solution.
-            for (SiteTypeEnum type : switchSiteTypes) {
-                for (Site site : Arrays.asList(dev.getAllSitesOfType(type))) {
-                    if (!switchDestIDs.containsKey(site.getName())) {
-                        //phyComponents.add(site.getName());
-                        JSONObject component = NOCJSONUtil.createOrderedJSONObject();
-                        component.put(NOCJSONUtil.JSON_FIELD_NAME, site.getName());
-                        component.put(NOCJSONUtil.JSON_FIELD_DEST_ID, 0);
-                        nocSolution.append(NOCJSONUtil.JSON_FIELD_COMPONENTS, component);
+            if (dev != null) {
+                for (SiteTypeEnum type : switchSiteTypes) {
+                    Site[] sites = dev.getAllSitesOfType(type);
+                    if (sites == null) continue;
+                    for (Site site : sites) {
+                        if (!switchDestIDs.containsKey(site.getName())) {
+                            JSONObject component = NOCJSONUtil.createOrderedJSONObject();
+                            component.put(NOCJSONUtil.JSON_FIELD_NAME, site.getName());
+                            component.put(NOCJSONUtil.JSON_FIELD_DEST_ID, 0);
+                            nocSolution.append(NOCJSONUtil.JSON_FIELD_COMPONENTS, component);
+                        }
                     }
                 }
             }
