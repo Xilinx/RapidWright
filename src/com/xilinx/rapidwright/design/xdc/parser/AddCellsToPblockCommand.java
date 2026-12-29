@@ -68,7 +68,7 @@ public class AddCellsToPblockCommand<T> implements Command {
             pBlockConstraint.getCells().add("");
             return;
         }
-        DesignObject<?> cellsDO = DesignObject.requireUnwrapTclObject(interp, objv[2], cellLookup);
+        DesignObject<T> cellsDO = DesignObject.requireUnwrapTclObject(interp, objv[2], cellLookup);
 
         if (cellsDO instanceof UnsupportedCmdResult<?>) {
 

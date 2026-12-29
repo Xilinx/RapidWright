@@ -591,6 +591,7 @@ public abstract class EdifCellLookup<T> {
 
     public abstract Class<?> getCellClass();
 
+    @SuppressWarnings("unchecked") // Checked by the cast to the cell class, which is that of T
     public T castCellInst(Object obj) {
         return (T)getCellClass().cast(obj);
     }

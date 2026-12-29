@@ -168,7 +168,7 @@ public class PhysNetlistWriter {
                 PrimitiveList.Int.Builder others = physCell.initOtherBels(otherBels.size());
                 int j=0;
                 for (Cell c : otherBels) {
-                    additionalPinMappings += c.getPinMappingsP2L().size();
+                    additionalPinMappings += c.getUsedPhysicalPinsCount();
                     if (c.hasAltPinMappings()) {
                         additionalPinMappings += c.getAltPinMappings().size();
                     }
@@ -176,7 +176,7 @@ public class PhysNetlistWriter {
                     j++;
                 }
             }
-            Builder<PinMapping.Builder> pinMap = physCell.initPinMap(cell.getPinMappingsP2L().size()
+            Builder<PinMapping.Builder> pinMap = physCell.initPinMap(cell.getUsedPhysicalPinsCount()
                  + additionalPinMappings);
             int idx = addCellPinMappings(cell, strings, pinMap, 0);
             if (otherBels != null) {
@@ -203,12 +203,17 @@ public class PhysNetlistWriter {
 
     private static int addCellPinMappings(Cell cell, StringEnumerator strings,
                                             Builder<PinMapping.Builder> pinMap, Integer idx) {
-        for (Entry<String,String> e : cell.getPinMappingsP2L().entrySet()) {
+        String[] logicalPins = cell.getPhysicalPinMappings();
+        for (int i = 0; i < logicalPins.length; i++) {
+            if (logicalPins[i] == null) {
+                continue;
+            }
+            String belPin = cell.getBEL().getPin(i).getName();
             PinMapping.Builder pinMapping = pinMap.get(idx);
             pinMapping.setBel(strings.getIndex(cell.getBELName()));
-            pinMapping.setCellPin(strings.getIndex(e.getValue()));
-            pinMapping.setBelPin(strings.getIndex(e.getKey()));
-            pinMapping.setIsFixed(cell.isPinFixed(e.getKey()));
+            pinMapping.setCellPin(strings.getIndex(logicalPins[i]));
+            pinMapping.setBelPin(strings.getIndex(belPin));
+            pinMapping.setIsFixed(cell.isPinFixed(belPin));
             idx++;
         }
         if (cell.hasAltPinMappings()) {

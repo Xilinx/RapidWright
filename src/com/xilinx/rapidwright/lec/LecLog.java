@@ -133,7 +133,7 @@ public class LecLog {
     /**
      * Prints every collected warning, one line per distinct category and
      * subject, with the occurrence count and up to
-     * {@value #MAX_EXAMPLES} examples.
+     * {@code MAX_EXAMPLES} examples.
      */
     public void printWarnings(PrintStream stream) {
         if (warnings.isEmpty()) {

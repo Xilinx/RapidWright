@@ -1546,7 +1546,7 @@ public class FileTools {
      * Is fileName1 newer than fileName2?
      * @param fileName1
      * @param fileName2
-     * @return
+     * @return True if fileName1 was last modified at the same time as fileName2 or later.
      */
     public static boolean isFileNewer(Path fileName1, Path fileName2) {
         try {
@@ -1562,7 +1562,7 @@ public class FileTools {
      * Is fileName1 newer than fileName2?
      * @param fileName1
      * @param fileName2
-     * @return
+     * @return True if fileName1 was last modified at the same time as fileName2 or later.
      */
     public static boolean isFileNewer(String fileName1, String fileName2) {
         return isFileNewer(Paths.get(fileName1), Paths.get(fileName2));
@@ -2181,7 +2181,7 @@ public class FileTools {
      * Appends an extension to the file. if there is already an extension, the result will have two extensions.
      * @param path
      * @param extension
-     * @return
+     * @return The path with the extension appended.
      */
     public static Path appendExtension(Path path, String extension) {
         return path.resolveSibling(path.getFileName().toString()+extension);

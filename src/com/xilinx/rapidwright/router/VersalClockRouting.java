@@ -187,8 +187,8 @@ public class VersalClockRouting {
      * @param findCentroidHroute The flag to indicate the returned Node should be
      *                           HROUTE in the center or VROUTE going up or down.
      * @param getNodeStatus      Function to call to check if a node is available
-     * @param usedRoutingTracks  A map to keep track of which routing tracks are
-     *                           used for each region
+     * @param unavailableTracks  Routing tracks that are used by other clocks.
+     * @return The node reached, or null if the center cannot be reached.
      */
     public static Node routeToCentroid(Net clk, Node startingNode, ClockRegion targetCR,
             boolean findCentroidHroute, Function<Node, NodeStatus> getNodeStatus,

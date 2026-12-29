@@ -24,8 +24,8 @@ import java.io.Writer;
 
 /**
  * Options controlling the netlist optimizations performed by
- * {@link EDIFTools#optimizeNetlist(EDIFNetlist, EDIFOptOptions)}, modeled after Vivado's
- * opt_design -propconst and -sweep.
+ * {@link com.xilinx.rapidwright.edif.EDIFTools#optimizeNetlist(com.xilinx.rapidwright.edif.EDIFNetlist, EDIFOptOptions)},
+ * modeled after Vivado's opt_design -propconst and -sweep.
  */
 public class EDIFOptOptions {
 

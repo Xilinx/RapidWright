@@ -166,8 +166,11 @@ public class TestCodeGenerator {
 
                 Assertions.assertEquals(Arrays.toString(c.getPhysicalPinMappings()),
                         Arrays.toString(testCell.getPhysicalPinMappings()));
-                for (Entry<String, String> e : c.getPinMappingsP2L().entrySet()) {
-                    Assertions.assertEquals(e.getValue(), testCell.getLogicalPinMapping(e.getKey()));
+                String[] logicalPins = c.getPhysicalPinMappings();
+                for (int i = 0; i < logicalPins.length; i++) {
+                    if (logicalPins[i] != null) {
+                        Assertions.assertEquals(logicalPins[i], testCell.getLogicalPinMapping(bel.getPin(i).getName()));
+                    }
                 }
                 Assertions.assertEquals(c.isBELFixed(), testCell.isBELFixed());
                 Assertions.assertEquals(c.isSiteFixed(), testCell.isSiteFixed());

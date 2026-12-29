@@ -324,7 +324,7 @@ public class RouteNode implements Comparable<RouteNode> {
     }
 
     /**
-     * @return
+     * @return The wires that connect to (drive) this wire.
      */
     public ArrayList<Wire> getBackwardConnections() {
         return tile.getBackwardConnections(wire);
@@ -387,7 +387,7 @@ public class RouteNode implements Comparable<RouteNode> {
 
     /**
      * Creates a new node representing the start wire of this PIP
-     * @return
+     * @return The new node.
      */
     public RouteNode getStartNode(PIP p) {
         return new RouteNode(p.getTile(), p.getStartWireIndex());
@@ -395,7 +395,7 @@ public class RouteNode implements Comparable<RouteNode> {
 
     /**
      * Creates a new node representing the end wire of this PIP
-     * @return
+     * @return The new node.
      */
     public RouteNode getEndNode(PIP p) {
         return new RouteNode(p.getTile(), p.getEndWireIndex());

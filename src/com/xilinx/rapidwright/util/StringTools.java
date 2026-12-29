@@ -65,7 +65,7 @@ public class StringTools {
     /**
      * Removes any double quote characters from the ends of the string.
      * @param s
-     * @return
+     * @return The string without a leading and trailing double quote.
      */
     public static String removeOuterQuotes(String s) {
         if (s == null) return s;

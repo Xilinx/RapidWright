@@ -70,7 +70,7 @@ public class CreateClockCommand implements Command {
                         throw new RuntimeException("expected -name | -period | -waveform but got " + objv[i]);
                 }
             } else {
-                DesignObject obj = DesignObject.requireUnwrapTclObject(interp, objv[i], cellLookup);
+                DesignObject<?> obj = DesignObject.requireUnwrapTclObject(interp, objv[i], cellLookup);
                 if (obj instanceof UnsupportedCmdResult<?> || obj instanceof NetObject<?> || obj instanceof PinObject<?>) {
 
                     List<UnsupportedConstraintElement> constraint = UnsupportedConstraintElement.commandToUnsupportedConstraints(interp, objv, cellLookup);
@@ -82,8 +82,8 @@ public class CreateClockCommand implements Command {
                 if (obj instanceof CellObject<?> && ((CellObject<?>) obj).getCells().isEmpty()) {
                     ports = Collections.emptyList();
                 } else if (obj instanceof NameDesignObject
-                        && (((NameDesignObject) obj).getType() == ObjType.Port || ((NameDesignObject) obj).getType() == ObjType.Pin)) {
-                    ports = ((NameDesignObject) obj).getObjects();
+                        && (((NameDesignObject<?>) obj).getType() == ObjType.Port || ((NameDesignObject<?>) obj).getType() == ObjType.Pin)) {
+                    ports = ((NameDesignObject<?>) obj).getObjects();
                 } else {
                     throw new RuntimeException("expected port or pin but got " + obj.toXdc()+" (a "+obj.getClass());
                 }

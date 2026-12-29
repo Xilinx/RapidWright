@@ -110,7 +110,7 @@ public class Utils{
     /**
      * Determines if the tile type has a SLICEM site type.
      * @param type
-     * @return
+     * @return True if the tile type has a SLICEM site type.
      */
     public static boolean isCLBM(TileTypeEnum type) {
         return clbms.contains(type);

@@ -198,8 +198,8 @@ public class GlobalSignalRouting {
      * @param getNodeStatus Lambda for indicating the status of a Node: available,
      *                      in-use (preserved for same net as we're routing), or
      *                      unavailable (preserved for other net).
-     * @param A             map to keep track of which routing tracks have already
-     *                      been used for each clock region.
+     * @param usedRoutingTracks A map to keep track of which routing tracks have
+     *                      already been used for each clock region.
      */
     public static void symmetricClkRouting(Net clk, Device device,
             Function<Node, NodeStatus> getNodeStatus,
@@ -422,7 +422,7 @@ public class GlobalSignalRouting {
      *                          to pre-emptively avoid clock tracks that have
      *                          already been used in the same clock region foot
      *                          print of this clock net.
-     * @return
+     * @return The routing node found and the clock region of the centroid.
      */
     private static Pair<Node, ClockRegion> findCentroid(Net clk, Node start, ClockRegion origCentroid, 
             boolean noVrouteNeeded, Function<Node, NodeStatus> getNodeStatus, Set<Integer> unavailableTracks,

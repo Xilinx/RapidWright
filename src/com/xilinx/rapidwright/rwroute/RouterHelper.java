@@ -758,7 +758,7 @@ public class RouterHelper {
      * @param source The output pin.
      * @param sink The input pin.
      * @return true, if the sink pin's node can be reached from the source pin's node through at most
-     * {@value #MAX_DEDICATED_PATH_LENGTH} nodes, none in an INT tile.
+     * {@code MAX_DEDICATED_PATH_LENGTH} nodes, none in an INT tile.
      */
     public static boolean isDedicatedConnection(SitePinInst source, SitePinInst sink) {
         Node sourceNode = source.getConnectedNode();

@@ -446,7 +446,7 @@ final class SiteRouting {
                 return false;
             }
             if (cell.isRoutethru()) {
-                for (String physPin : cell.getPinMappingsP2L().keySet()) {
+                for (String physPin : cell.getUsedPhysicalPins()) {
                     BELPin input = bel.getPin(physPin);
                     if (input != null && input.isInput()
                             && si.getNetFromSiteWireIndex(input.getSiteWireIndex()) == net) {

@@ -26,7 +26,6 @@ package com.xilinx.rapidwright.design.tools;
 
 import java.util.ArrayList;
 import java.util.Collection;
-import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Iterator;
@@ -324,7 +323,7 @@ public class LUTTools {
      * Converts the Verilog-syntax number literal for the LUT initialization
      * to a primitive long integer.
      * @param init The LUT INIT string.
-     * @return
+     * @return The LUT initialization value.
      */
     public static long getInitValue(String init) {
         int idx = init.indexOf('\'');
@@ -533,13 +532,13 @@ public class LUTTools {
     public static String getUnmappedPhysicalLUTInputPin(Cell lut) {
         if (isCellALUT(lut) && lut.isPlaced()) {
             Cell oLUT = LUTTools.getCompanionLUTCell(lut);
-            Map<String, String> pinMap = oLUT == null ? Collections.emptyMap() : oLUT.getPinMappingsP2L();
             int start = getLUTSize(lut.getBEL());
             start = start == 6 && oLUT != null ? 5 : start;
             // Search starting at the fastest LUT inputs first
             for (int i = start; i >= 1; i--) {
                 String physName = "A" + i;
-                if (lut.getLogicalPinMapping(physName) == null && pinMap.get(physName) == null) {
+                if (lut.getLogicalPinMapping(physName) == null
+                        && (oLUT == null || oLUT.getLogicalPinMapping(physName) == null)) {
                     return physName;
                 }
             }

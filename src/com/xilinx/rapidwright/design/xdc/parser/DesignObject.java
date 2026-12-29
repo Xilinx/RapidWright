@@ -70,7 +70,9 @@ public abstract class DesignObject<T> {
         if (obj instanceof EDIFHierPortInst) {
             return new PinObject<>(Collections.singletonList(PinObject.Pin.of((EDIFHierPortInst) obj)), lookup);
         }
-        return (DesignObject<T>) obj;
+        @SuppressWarnings("unchecked") // All design objects of an interpreter have the cell class of its lookup
+        DesignObject<T> designObject = (DesignObject<T>) obj;
+        return designObject;
     }
 
     /**
@@ -175,7 +177,7 @@ public abstract class DesignObject<T> {
      * @param <T> the lookup's cell representation
      * @throws TclException
      */
-    public static <T> DesignObject<?> requireUnwrapTclObject(Interp interp, TclObject obj, EdifCellLookup<T> lookup) throws TclException {
+    public static <T> DesignObject<T> requireUnwrapTclObject(Interp interp, TclObject obj, EdifCellLookup<T> lookup) throws TclException {
         return unwrapTclObject(interp, obj, lookup)
                 .orElseThrow(()-> {
                     String moreInfo = objDebugInfo(interp, obj);

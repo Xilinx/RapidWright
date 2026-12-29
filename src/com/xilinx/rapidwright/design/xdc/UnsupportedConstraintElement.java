@@ -28,6 +28,7 @@ import java.util.Collections;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Function;
 import java.util.function.UnaryOperator;
 import java.util.stream.Collectors;
@@ -719,15 +720,15 @@ public abstract class UnsupportedConstraintElement {
             }
 
             final boolean[] startsWithCell = {false};
-            final T[] cell = (T[]) new Object[]{null};
+            final AtomicReference<T> cell = new AtomicReference<>();
 
             String s = obj.toString();
             List<UnsupportedConstraintElement> res = new ArrayList<>();
             TclHashIdentifiedObject.unpack(interp, s, partS -> {
                 res.add(new UnsupportedConstraintElement.NameConstraintElement(partS));
             }, partObj -> {
-                DesignObject<?> po = DesignObject.requireCastUnwrappedObject(partObj, lookup);
-                if (po instanceof CellObject && cell[0]==null) {
+                DesignObject<T> po = DesignObject.requireCastUnwrappedObject(partObj, lookup);
+                if (po instanceof CellObject && cell.get()==null) {
                     List<T> cells = ((CellObject<T>) po).getCells();
                     if (cells.size()!=1) {
                         throw new RuntimeException("should have one cell??");
@@ -735,16 +736,16 @@ public abstract class UnsupportedConstraintElement {
                     startsWithCell[0] = true;
 
                     T c = cells.iterator().next();
-                    cell[0] = c;
+                    cell.set(c);
                 } else {
                     po.toUnsupportedConstraintElement().forEach(res::add);
                 }
             });
 
             if (replaceProbableCells) {
-                absorbIntoCells(lookup, res, (T) cell[0], applyWildcardsChooseAny);
-            } else if (cell[0]!=null) {
-                String absName = lookup.getAbsoluteFinalName(cell[0]);
+                absorbIntoCells(lookup, res, cell.get(), applyWildcardsChooseAny);
+            } else if (cell.get()!=null) {
+                String absName = lookup.getAbsoluteFinalName(cell.get());
                 String scope = lookup.getCurrentInstanceFinalName();
                 res.add(0, new UnsupportedConstraintElement.CellConstraintElement(absName, scope));
             }

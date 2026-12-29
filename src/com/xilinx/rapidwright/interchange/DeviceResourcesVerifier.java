@@ -813,8 +813,6 @@ public class DeviceResourcesVerifier {
                         }
                     }
 
-                    pinMapping.putAll(physCell.getPinMappingsP2L());
-
                     if (!pinMapping.equals(pinMappingFromDev)) {
                         for (String belPin : pinMappingFromDev.keySet()) {
                             if (!pinMapping.containsKey(belPin)) {

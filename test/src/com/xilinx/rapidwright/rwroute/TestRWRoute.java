@@ -2187,7 +2187,7 @@ public class TestRWRoute {
      * {@link #createLutLaneDesign(String, String, char, String, String, boolean)}), in place of its default mapping.
      */
     private static void setInputPinMappings(Cell cell, String spec) {
-        for (String physicalPin : new ArrayList<>(cell.getPinMappingsP2L().keySet())) {
+        for (String physicalPin : cell.getUsedPhysicalPins()) {
             if (physicalPin.matches("A[1-6]")) {
                 cell.removePinMapping(physicalPin);
             }
@@ -2277,20 +2277,20 @@ public class TestRWRoute {
      */
     private static void assertLutInputsOnRoutedSitePins(Cell cell) {
         SiteInst si = cell.getSiteInst();
-        for (Map.Entry<String, String> e : cell.getPinMappingsP2L().entrySet()) {
-            String physicalPin = e.getKey();
+        for (String physicalPin : cell.getUsedPhysicalPins()) {
             if (!physicalPin.matches("A[1-6]")) {
                 continue;
             }
             BELPin belPin = cell.getBEL().getPin(physicalPin);
             Net net = si.getNetFromSiteWire(belPin.getSiteWireName());
             String sitePinName = belPin.getConnectedSitePinName();
-            Assertions.assertNotNull(net, cell + "." + e.getValue() + " on " + physicalPin);
+            String logicalPin = cell.getLogicalPinMapping(physicalPin);
+            Assertions.assertNotNull(net, cell + "." + logicalPin + " on " + physicalPin);
             if (net.isStaticNet()) {
                 continue;
             }
             SitePinInst spi = si.getSitePinInst(sitePinName);
-            Assertions.assertNotNull(spi, cell + "." + e.getValue() + " on " + sitePinName);
+            Assertions.assertNotNull(spi, cell + "." + logicalPin + " on " + sitePinName);
             Assertions.assertEquals(net, spi.getNet(), spi.toString());
             // (A net without a source, e.g. from a top-level port of an out-of-context design, is not routed)
             Assertions.assertTrue(spi.isRouted() || net.getSource() == null, spi.toString());

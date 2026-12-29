@@ -47,7 +47,6 @@ import com.xilinx.rapidwright.device.Node;
 import com.xilinx.rapidwright.device.PIP;
 import com.xilinx.rapidwright.router.UltraScaleClockRouting;
 import com.xilinx.rapidwright.tests.CodePerfTracker;
-import com.xilinx.rapidwright.timing.ClkRouteTiming;
 import com.xilinx.rapidwright.timing.TimingManager;
 import com.xilinx.rapidwright.timing.delayestimator.DelayEstimator;
 import com.xilinx.rapidwright.util.Pair;
@@ -213,7 +212,8 @@ public class PartialRouter extends RWRoute {
 
     @Override
     @SuppressWarnings("deprecation")
-    protected TimingManager createTimingManager(ClkRouteTiming clkTiming, Collection<Net> timingNets) {
+    protected TimingManager createTimingManager(com.xilinx.rapidwright.timing.ClkRouteTiming clkTiming,
+                                                Collection<Net> timingNets) {
         // Unless all nets are timed (see getTimingNets())
         final boolean isPartialRouting = !routerKnobs.isTimeAllNetsInPartialRouting();
         return new TimingManager(design, routerTimer, config, timingNets, isPartialRouting,

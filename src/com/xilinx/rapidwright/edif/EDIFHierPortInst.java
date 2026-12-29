@@ -75,7 +75,7 @@ public class EDIFHierPortInst implements Comparable<EDIFHierPortInst> {
     /**
      * Gets the full instance, including the instance of the EDIFPortInst.
      * 
-     * @return
+     * @return The full hierarchical cell instance.
      */
     public EDIFHierCellInst getFullHierarchicalInst() {
         return hierarchicalInst.getChild(portInst.getCellInst());
