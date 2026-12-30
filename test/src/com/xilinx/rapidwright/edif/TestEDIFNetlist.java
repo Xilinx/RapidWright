@@ -185,6 +185,38 @@ class TestEDIFNetlist {
                 willBeExpanded.getCellType());
     }
 
+    @ParameterizedTest
+    @CsvSource({
+        // Two single ended buffers
+        "xc7vx485tffg1157-1, DIFF_SSTL15_T_DCI, true",
+        "xc7vx485tffg1157-1, DIFF_HSTL_II_DCI_18, true",
+        "xcku035-fbva676-1-c, DIFF_POD12_DCI, true",
+        "xczu3eg-sbva484-1-e, DIFF_SSTL12, true",
+        "xcsu200p-nbva1089-1-e, MIPI_DPHY, true",
+        "xcsu200p-nbva1089-1-e, LVDS15, true",
+        "xcsu200p-nbva1089-1-e, DIFF_LVSTL06_12, true",
+        // One differential buffer
+        "xc7vx485tffg1157-1, LVDS, false",
+        "xcku035-fbva676-1-c, LVDS_25, false",
+        "xczu3eg-sbva484-1-e, SUB_LVDS, false",
+        "xczu3eg-sbva484-1-e, MIPI_DPHY_DCI, false",
+    })
+    void testMacroExpansionByIOStandard(String partName, IOStandard ioStandard, boolean dualBuf) {
+        Part part = PartNameTools.getPart(partName);
+        for (String prim : new String[] {"OBUFDS", "OBUFTDS", "OBUFTDS_DCIEN"}) {
+            Design design = createSamplePrimitiveDesign(prim, part);
+            EDIFNetlist netlist = design.getNetlist();
+            EDIFCellInst inst = netlist.getTopCell().getCellInst("test" + prim);
+            inst.addProperty("IOStandard", ioStandard.name());
+
+            netlist.expandMacroUnisims(part.getSeries());
+            Assertions.assertEquals(dualBuf ? prim + "_DUAL_BUF" : prim, inst.getCellName());
+
+            netlist.collapseMacroUnisims(part.getSeries());
+            Assertions.assertEquals(prim, inst.getCellName());
+        }
+    }
+
     @Test
     void testMacroExpansionPortParents() {
         final Part part = PartNameTools.getPart(Device.KCU105);
