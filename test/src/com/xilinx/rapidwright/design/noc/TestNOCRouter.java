@@ -878,6 +878,58 @@ public class TestNOCRouter {
         Design hbmDesign = new Design("hbm_check", "xcvp1902");
         hbmDesign.setNOCDesign(hbmNoc);
         Assertions.assertFalse(NOCRouter.needsRouting(hbmDesign));
+
+        // 3. The solution has the destination ID of each port of the HBMMC, also after it is read and written again.
+        hs.addPort("PORT0");
+        hs.setPortDestID("PORT0", 64);
+        hs.setPortDestID("PORT2", 2304);
+        List<String> expected = Arrays.asList("0:64", "1:0", "2:2304", "3:0");
+        ByteArrayOutputStream traffic = new ByteArrayOutputStream();
+        hbmNoc.writeTraffic(traffic);
+        JSONObject json = new JSONObject(new String(traffic.toByteArray(), StandardCharsets.UTF_8));
+        for (int i = 0; i < json.getJSONArray("LogicalInstances").length(); i++) {
+            JSONObject client = json.getJSONArray("LogicalInstances").getJSONObject(i);
+            if (client.getString("Name").equals("HBM0")) {
+                client.put("MemoryParams", new JSONObject("{\"HBM_NUM_CHNL\": \"1\", \"StackNumber\": \"0\"}"));
+            }
+        }
+        ByteArrayOutputStream solution = new ByteArrayOutputStream();
+        hbmNoc.writeSolution(solution);
+        Assertions.assertEquals(expected, portDestIDs(solution, hbmMc));
+        NOCDesign reloaded = new NOCDesign();
+        reloaded.loadTraffic(new ByteArrayInputStream(json.toString().getBytes(StandardCharsets.UTF_8)));
+        reloaded.loadSolution(new ByteArrayInputStream(solution.toByteArray()));
+        // (the ports and parameters of an HBMMC are written back as those of a DDRMC are)
+        traffic.reset();
+        reloaded.writeTraffic(traffic);
+        JSONObject again = new JSONObject(new String(traffic.toByteArray(), StandardCharsets.UTF_8));
+        Assertions.assertEquals(clientsByName(json), clientsByName(again));
+        NOCSlave hbm = reloaded.getSlaveClients().get("HBM0");
+        Assertions.assertEquals(64, hbm.getPortDestID("PORT0"));
+        Assertions.assertEquals(2304, hbm.getPortDestID("PORT2"));
+        solution.reset();
+        reloaded.writeSolution(solution);
+        Assertions.assertEquals(expected, portDestIDs(solution, hbmMc));
+    }
+
+    private static Map<String, Map<String, Object>> clientsByName(JSONObject traffic) {
+        Map<String, Map<String, Object>> clients = new HashMap<>();
+        for (Object client : traffic.getJSONArray("LogicalInstances")) {
+            clients.put(((JSONObject) client).getString("Name"), ((JSONObject) client).toMap());
+        }
+        return clients;
+    }
+
+    /** The "port index:destination ID" of each component of a solution at a site */
+    private static List<String> portDestIDs(ByteArrayOutputStream solution, String site) {
+        JSONArray components = new JSONObject(new String(solution.toByteArray(), StandardCharsets.UTF_8))
+                .getJSONArray("Components");
+        List<String> ids = new ArrayList<>();
+        for (int i = 0; i < components.length(); i++) {
+            JSONObject c = components.getJSONObject(i);
+            if (c.getString("Name").equals(site)) ids.add(c.getInt("PortIndex") + ":" + c.getInt("DestId"));
+        }
+        return ids;
     }
 
     private static Site firstConnectedSite(Device dev, SiteTypeEnum type, NOCRouter.NocGraph graph) {

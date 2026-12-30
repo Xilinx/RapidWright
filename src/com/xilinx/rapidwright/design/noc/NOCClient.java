@@ -323,6 +323,14 @@ public class NOCClient implements Serializable {
     }
 
     /**
+     * Checks if this client is a DDR or HBM memory controller, each port of which has a destination ID of its own.
+     * @return True if this is a memory controller with several NoC ports, false otherwise.
+     */
+    boolean isMultiPortMemoryController() {
+        return isDDRC() || compType.equals(ComponentType.HBMMC);
+    }
+
+    /**
      * Sets the name of this client.
      * @param name The client name to set.
      * @since 2026.1.0
