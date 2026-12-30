@@ -891,6 +891,7 @@ public class TestNOCRouter {
             JSONObject client = json.getJSONArray("LogicalInstances").getJSONObject(i);
             if (client.getString("Name").equals("HBM0")) {
                 client.put("MemoryParams", new JSONObject("{\"HBM_NUM_CHNL\": \"1\", \"StackNumber\": \"0\"}"));
+                client.put("InterleaveSize", 256);
             }
         }
         ByteArrayOutputStream solution = new ByteArrayOutputStream();
@@ -910,6 +911,17 @@ public class TestNOCRouter {
         solution.reset();
         reloaded.writeSolution(solution);
         Assertions.assertEquals(expected, portDestIDs(solution, hbmMc));
+
+        // 4. A copy of the HBMMC only differs in its name
+        reloaded.copyClient(hbm, "HBM0_copy");
+        traffic.reset();
+        reloaded.writeTraffic(traffic);
+        Map<String, Map<String, Object>> clients = clientsByName(
+                new JSONObject(new String(traffic.toByteArray(), StandardCharsets.UTF_8)));
+        Map<String, Object> copy = clients.get("HBM0_copy");
+        Assertions.assertEquals(256, copy.get("InterleaveSize"));
+        copy.put("Name", "HBM0");
+        Assertions.assertEquals(clients.get("HBM0"), copy);
     }
 
     private static Map<String, Map<String, Object>> clientsByName(JSONObject traffic) {

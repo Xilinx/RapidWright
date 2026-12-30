@@ -73,6 +73,7 @@ public class NOCSlave extends NOCClient implements Serializable {
         init();
         this.ports.addAll(ns.ports);
         this.sysAddresses.addAll(ns.sysAddresses);
+        this.interleaveSize = ns.interleaveSize;
         if (this.isMultiPortMemoryController()) {
             memParams = ns.memParams == null ? null : new TreeMap<String,String>(ns.memParams);
             this.portDestIDs.putAll(ns.portDestIDs);
