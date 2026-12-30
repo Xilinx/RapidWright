@@ -37,10 +37,12 @@ import java.util.List;
 import java.util.Set;
 
 import com.xilinx.rapidwright.design.Net;
+import com.xilinx.rapidwright.design.NetTools;
 import com.xilinx.rapidwright.design.SitePinInst;
 import com.xilinx.rapidwright.device.IntentCode;
 import com.xilinx.rapidwright.device.Node;
 import com.xilinx.rapidwright.device.PIP;
+import com.xilinx.rapidwright.device.SitePin;
 import com.xilinx.rapidwright.device.Tile;
 import com.xilinx.rapidwright.util.LongToIndexMap;
 
@@ -80,6 +82,8 @@ final class RouteGraph {
     boolean explicitGaps;
     /** The start nodes of the PIPs marking explicit gaps (PIPs to nowhere), or null */
     List<Node> gapStarts;
+    /** The nodes of the route trees that are a single node without a PIP, or null */
+    private List<Node> loneNodes;
     boolean unroutedSource;
     /** Whether an output site pin of the net was not taken as a source, as its site routing does not drive it */
     boolean undrivenSource;
@@ -123,6 +127,11 @@ final class RouteGraph {
             prevKey = edges.endKeys[e];
             prevIdx = endIdx[e];
         }
+        if (loneNodes != null) {
+            for (Node node : loneNodes) {
+                index.add(nodeKey(node));
+            }
+        }
         nodes = index.keys();
         int distinct = nodes.length;
         markStartStubs(edges, startIdx, distinct);
@@ -133,6 +142,11 @@ final class RouteGraph {
         hasForwardFanout = new boolean[distinct];
         fanoutStart = new int[distinct + 1];
         addEdges(edges, startIdx, endIdx);
+        if (loneNodes != null) {
+            for (Node node : loneNodes) {
+                nodeObjects[indexOf(node)] = node;
+            }
+        }
         for (int i = 0; i < distinct; i++) {
             fanoutStart[i + 1] += fanoutStart[i];
         }
@@ -204,7 +218,12 @@ final class RouteGraph {
                 prevEnd = end;
             }
             if (start == null || end == null) {
-                if (end == null && start != null) {
+                if (end == null && start != null && NetTools.isSingleNodeRoute(pip)) {
+                    if (loneNodes == null) {
+                        loneNodes = new ArrayList<>();
+                    }
+                    loneNodes.add(start);
+                } else if (end == null && start != null) {
                     // A PIP to nowhere marks an explicit gap after its start node
                     if (gapStarts == null) {
                         gapStarts = new ArrayList<>();
@@ -228,6 +247,11 @@ final class RouteGraph {
             }
         }
         return edges;
+    }
+
+    /** Checks whether a node is a route tree of its own, without a PIP. */
+    private boolean isLoneNode(int i) {
+        return !driven[i] && fanoutStart[i] == fanoutStart[i + 1];
     }
 
     /**
@@ -500,7 +524,7 @@ final class RouteGraph {
      */
     private void seedUnstoredSourcePins(Search search, Net net, List<Net> aliases, boolean isStatic) {
         for (int i = 0; i < nodes.length; i++) {
-            if (driven[i] || search.visited[i] || fanoutStart[i] == fanoutStart[i + 1]) {
+            if (driven[i] || search.visited[i]) {
                 continue;
             }
             Node node = nodeObjects[i];
@@ -570,10 +594,12 @@ final class RouteGraph {
                 // Leads nowhere, unless to a load. The site pins that loads of static nets are tied to
                 // are not always in their site routing. Stubs are deliberately dangling, but only on
                 // nets with loads. Routing that ends where an explicit gap follows (to some pin) leads
-                // on and so does routing to another partition.
+                // on and so does routing to another partition. (A source pin whose node is a route tree
+                // of its own is left to countReached().)
                 if (!search.isSink[i] && !(stubEnd[i] && sinks > 0) && !(isStatic && isSitePinNode(nodeObjects[i]))
                         && !gapMarkers && !(search.isPartitionPin != null && search.isPartitionPin[i])
-                        && !isLeafClockClearPin(nodeObjects[i]) && !routethruEnd[i]) {
+                        && !isLeafClockClearPin(nodeObjects[i]) && !routethruEnd[i]
+                        && (isStatic || !isLoneNode(i))) {
                     antennas = true;
                 } else if (search.isSink[i] && !isStatic && from == to && !hasStaleKeys) {
                     if (leafSinks == null) {
@@ -664,7 +690,19 @@ final class RouteGraph {
 
     /** Counts the sinks reached, and finds islands and nodes driven again. */
     private void countReached(Search search, boolean isStatic, boolean gapMarkers) {
+        boolean lonePins = false;
         for (int i = 0; i < nodes.length; i++) {
+            boolean lone = isLoneNode(i);
+            if (lone && !gapMarkers) {
+                // (static nets can start at any output site pin)
+                SitePin sitePin = nodeObjects[i].getSitePin();
+                if (search.isSink[i] || search.visited[i] || (isStatic && sitePin != null && !sitePin.isInput())) {
+                    lonePins |= !nodeObjects[i].isTied();
+                } else {
+                    // Not at a pin of the net
+                    antennas = true;
+                }
+            }
             if (!search.visited[i] && fanoutStart[i] != fanoutStart[i + 1] && !gapMarkers) {
                 // Island: routing not reachable from the source (unless through explicit gaps)
                 antennas = true;
@@ -675,13 +713,19 @@ final class RouteGraph {
                 // site pins that static nets tie, which need not be in their site routing)
                 antennas = true;
             }
-            if (search.isSink[i] && (search.visited[i] || rooted)) {
+            if (search.isSink[i] && (search.visited[i] || rooted || (lone && isStatic))) {
                 // Reached by routing (even if that routing is an island, or merely starts there,
                 // unless no routing leaves the source at all)
                 reachedSinks++;
             } else if (search.isSink[i]) {
                 islandSinks++;
             }
+        }
+        if (lonePins && reachedSinks == sinks && !unroutedSource) {
+            // All pins of the net have a node, but nothing routes these (a pin that is hard-wired, i.e.
+            // on a tied node, needs no routing). While other pins have none, the net is only partially
+            // routed
+            antennas = true;
         }
     }
 }

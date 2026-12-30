@@ -69,6 +69,17 @@ public class NetTools {
         return clkSrcSiteTypeEnums.contains(srcSpi.getSiteTypeEnum());
     }
 
+    /**
+     * Checks whether a PIP stands for a route tree that is a single node: it only has a start node (see
+     * {@link PIP#isEndWireNull()}), and is not an annotated gap or stub. A net has one for a sink site
+     * pin that is hard-wired to a constant, as that has no PIP to route it with.
+     * @param pip The PIP to check.
+     * @return True if the PIP stands for its start node alone.
+     */
+    public static boolean isSingleNodeRoute(PIP pip) {
+        return pip.isEndWireNull() && !pip.isGapArc() && !pip.isNullArc() && !pip.isStub() && !pip.isStartStub();
+    }
+
     public static class NodeTree extends Node {
         private static final long serialVersionUID = 8522818939039826954L;
         public List<NodeTree> fanouts = Collections.emptyList();

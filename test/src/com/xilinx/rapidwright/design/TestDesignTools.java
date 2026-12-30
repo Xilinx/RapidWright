@@ -67,6 +67,7 @@ import com.xilinx.rapidwright.edif.EDIFNetlist;
 import com.xilinx.rapidwright.edif.EDIFPort;
 import com.xilinx.rapidwright.edif.EDIFPortInst;
 import com.xilinx.rapidwright.edif.EDIFTools;
+import com.xilinx.rapidwright.rwroute.RouterHelper;
 import com.xilinx.rapidwright.support.ChangeTrackingAssertions;
 import com.xilinx.rapidwright.support.RapidWrightDCP;
 import com.xilinx.rapidwright.tests.CodePerfTracker;
@@ -4189,5 +4190,40 @@ public class TestDesignTools {
 
         Assertions.assertSame(cell, design.getCell("xphy"));
         Assertions.assertTrue(cell.isPlaced());
+    }
+
+    /** A site pin that is hard-wired to a constant is routed by its node alone, as a PIP with only a start node. */
+    @Test
+    public void testSingleNodeRoute() {
+        String part = "xcsu200p-nbva1089-1-e";
+        String pinName = "CLB2PHY_CTRL_DLY_TEST_IN";
+        Design src = createDesignWithSubInst(part, "sub_mod");
+        EDIFCell subCell = src.getTopEDIFCell().getCellInst("sub").getCellType();
+        EDIFCellInst inst = subCell.createChildCellInst("phy", src.getNetlist().getHDIPrimitive(Unisim.XP5PHY_HS));
+        EDIFTools.getStaticNet(NetType.GND, subCell, src.getNetlist()).createPortInst(pinName, inst);
+        Site site = src.getDevice().getSite("X5PHY_HS_X0Y15");
+        Cell phy = src.createCell("sub/phy", inst);
+        Assertions.assertTrue(src.placeCell(phy, site, site.getBEL("XP5PHY_HS"),
+                Collections.singletonMap(pinName, pinName)));
+        Net gnd = src.getGndNet();
+        phy.getSiteInst().routeIntraSiteNet(gnd, site.getBEL(pinName).getPins()[0], phy.getBEL().getPin(pinName));
+        SitePinInst pin = phy.getSiteInst().getSitePinInst(pinName);
+        if (pin == null) {
+            pin = gnd.createPin(pinName, phy.getSiteInst());
+        }
+        Node node = pin.getConnectedNode();
+        PIP route = new PIP(node.getTile(), node.getWireIndex(), PIP.NULL_END_WIRE_IDX);
+        gnd.addPIP(route);
+        Assertions.assertTrue(NetTools.isSingleNodeRoute(route));
+        Assertions.assertFalse(RouterHelper.getNodesOfNet(gnd).contains(null));
+        Assertions.assertEquals(0, DesignTools.updatePinsIsRouted(gnd));
+        Assertions.assertTrue(pin.isRouted());
+
+        Design dst = createDesignWithSubInst(part, "sub_mod_old");
+        DesignTools.copyImplementation(src, dst, true, false, false, false, Collections.singletonMap("sub", "sub"));
+        Assertions.assertEquals(Collections.singletonList(route), dst.getGndNet().getPIPs());
+
+        DesignTools.unroutePins(gnd, Collections.singletonList(pin));
+        Assertions.assertFalse(gnd.hasPIPs());
     }
 }
