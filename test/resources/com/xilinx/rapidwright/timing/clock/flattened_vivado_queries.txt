@@ -1,0 +1,170 @@
+# Object queries of an XDC file on flattened_hierarchy.edf, a small design synthesized with
+# -flatten_hierarchy full (so that names have a '/'), and the objects that Vivado 2026.1 returns for them: the format is that of
+# verilog_ethernet_vivado_queries.txt.
+Q get_cells
+R 62 md5:6120629cdf5921fd0f283bfb038906f4
+Q get_cells *
+R 62 md5:6120629cdf5921fd0f283bfb038906f4
+Q get_cells u0*
+R 24 u0/u_a/q[0]_i_1 u0/u_a/q[1]_i_1 u0/u_a/q[2]_i_1 u0/u_a/q[3]_i_1 u0/u_a/q_reg[0] u0/u_a/q_reg[1] u0/u_a/q_reg[2] u0/u_a/q_reg[3] u0/u_a/s_reg_reg[0] u0/u_a/s_reg_reg[1] u0/u_a/s_reg_reg[2] u0/u_a/s_reg_reg[3] u0/u_b/q[0]_i_1 u0/u_b/q[1]_i_1 u0/u_b/q[2]_i_1 u0/u_b/q[3]_i_1 u0/u_b/q_reg[0] u0/u_b/q_reg[1] u0/u_b/q_reg[2] u0/u_b/q_reg[3] u0/u_b/s_reg_reg[0] u0/u_b/s_reg_reg[1] u0/u_b/s_reg_reg[2] u0/u_b/s_reg_reg[3]
+Q get_cells u0/*
+R 24 u0/u_a/q[0]_i_1 u0/u_a/q[1]_i_1 u0/u_a/q[2]_i_1 u0/u_a/q[3]_i_1 u0/u_a/q_reg[0] u0/u_a/q_reg[1] u0/u_a/q_reg[2] u0/u_a/q_reg[3] u0/u_a/s_reg_reg[0] u0/u_a/s_reg_reg[1] u0/u_a/s_reg_reg[2] u0/u_a/s_reg_reg[3] u0/u_b/q[0]_i_1 u0/u_b/q[1]_i_1 u0/u_b/q[2]_i_1 u0/u_b/q[3]_i_1 u0/u_b/q_reg[0] u0/u_b/q_reg[1] u0/u_b/q_reg[2] u0/u_b/q_reg[3] u0/u_b/s_reg_reg[0] u0/u_b/s_reg_reg[1] u0/u_b/s_reg_reg[2] u0/u_b/s_reg_reg[3]
+Q get_cells u0/u_a/*
+R 12 u0/u_a/q[0]_i_1 u0/u_a/q[1]_i_1 u0/u_a/q[2]_i_1 u0/u_a/q[3]_i_1 u0/u_a/q_reg[0] u0/u_a/q_reg[1] u0/u_a/q_reg[2] u0/u_a/q_reg[3] u0/u_a/s_reg_reg[0] u0/u_a/s_reg_reg[1] u0/u_a/s_reg_reg[2] u0/u_a/s_reg_reg[3]
+Q get_cells {u0/*/*}
+R 24 u0/u_a/q[0]_i_1 u0/u_a/q[1]_i_1 u0/u_a/q[2]_i_1 u0/u_a/q[3]_i_1 u0/u_a/q_reg[0] u0/u_a/q_reg[1] u0/u_a/q_reg[2] u0/u_a/q_reg[3] u0/u_a/s_reg_reg[0] u0/u_a/s_reg_reg[1] u0/u_a/s_reg_reg[2] u0/u_a/s_reg_reg[3] u0/u_b/q[0]_i_1 u0/u_b/q[1]_i_1 u0/u_b/q[2]_i_1 u0/u_b/q[3]_i_1 u0/u_b/q_reg[0] u0/u_b/q_reg[1] u0/u_b/q_reg[2] u0/u_b/q_reg[3] u0/u_b/s_reg_reg[0] u0/u_b/s_reg_reg[1] u0/u_b/s_reg_reg[2] u0/u_b/s_reg_reg[3]
+Q get_cells {*/*}
+R 84 md5:9d3a3b86e2c0b358d0ed747aaf988039
+Q get_cells {*/*/*}
+R 72 md5:6bd05accb01943e5a66d44285b025d11
+Q get_cells {u0*reg[0]}
+R 4 u0/u_a/q_reg[0] u0/u_a/s_reg_reg[0] u0/u_b/q_reg[0] u0/u_b/s_reg_reg[0]
+Q get_cells {u?/u_a/s_reg_reg[0]}
+R 2 u0/u_a/s_reg_reg[0] u1/u_a/s_reg_reg[0]
+Q get_cells {u0/u_a/s_reg_reg[0]}
+R 1 u0/u_a/s_reg_reg[0]
+Q get_cells {u0/u_a*}
+R 12 u0/u_a/q[0]_i_1 u0/u_a/q[1]_i_1 u0/u_a/q[2]_i_1 u0/u_a/q[3]_i_1 u0/u_a/q_reg[0] u0/u_a/q_reg[1] u0/u_a/q_reg[2] u0/u_a/q_reg[3] u0/u_a/s_reg_reg[0] u0/u_a/s_reg_reg[1] u0/u_a/s_reg_reg[2] u0/u_a/s_reg_reg[3]
+Q get_cells u0
+R 0
+Q get_cells u0/u_a
+R 0
+Q get_cells k0
+R 1 k0
+Q get_cells k0/*
+R 26 k0/GND k0/VCC k0/u_in/u_a/q[0]_i_1 k0/u_in/u_a/q[1]_i_1 k0/u_in/u_a/q[2]_i_1 k0/u_in/u_a/q[3]_i_1 k0/u_in/u_a/q_reg[0] k0/u_in/u_a/q_reg[1] k0/u_in/u_a/q_reg[2] k0/u_in/u_a/q_reg[3] k0/u_in/u_a/s_reg_reg[0] k0/u_in/u_a/s_reg_reg[1] k0/u_in/u_a/s_reg_reg[2] k0/u_in/u_a/s_reg_reg[3] k0/u_in/u_b/q[0]_i_1 k0/u_in/u_b/q[1]_i_1 k0/u_in/u_b/q[2]_i_1 k0/u_in/u_b/q[3]_i_1 k0/u_in/u_b/q_reg[0] k0/u_in/u_b/q_reg[1] k0/u_in/u_b/q_reg[2] k0/u_in/u_b/q_reg[3] k0/u_in/u_b/s_reg_reg[0] k0/u_in/u_b/s_reg_reg[1] k0/u_in/u_b/s_reg_reg[2] k0/u_in/u_b/s_reg_reg[3]
+Q get_cells k0/u_in*
+R 24 k0/u_in/u_a/q[0]_i_1 k0/u_in/u_a/q[1]_i_1 k0/u_in/u_a/q[2]_i_1 k0/u_in/u_a/q[3]_i_1 k0/u_in/u_a/q_reg[0] k0/u_in/u_a/q_reg[1] k0/u_in/u_a/q_reg[2] k0/u_in/u_a/q_reg[3] k0/u_in/u_a/s_reg_reg[0] k0/u_in/u_a/s_reg_reg[1] k0/u_in/u_a/s_reg_reg[2] k0/u_in/u_a/s_reg_reg[3] k0/u_in/u_b/q[0]_i_1 k0/u_in/u_b/q[1]_i_1 k0/u_in/u_b/q[2]_i_1 k0/u_in/u_b/q[3]_i_1 k0/u_in/u_b/q_reg[0] k0/u_in/u_b/q_reg[1] k0/u_in/u_b/q_reg[2] k0/u_in/u_b/q_reg[3] k0/u_in/u_b/s_reg_reg[0] k0/u_in/u_b/s_reg_reg[1] k0/u_in/u_b/s_reg_reg[2] k0/u_in/u_b/s_reg_reg[3]
+Q get_cells k0/u_in/*
+R 24 k0/u_in/u_a/q[0]_i_1 k0/u_in/u_a/q[1]_i_1 k0/u_in/u_a/q[2]_i_1 k0/u_in/u_a/q[3]_i_1 k0/u_in/u_a/q_reg[0] k0/u_in/u_a/q_reg[1] k0/u_in/u_a/q_reg[2] k0/u_in/u_a/q_reg[3] k0/u_in/u_a/s_reg_reg[0] k0/u_in/u_a/s_reg_reg[1] k0/u_in/u_a/s_reg_reg[2] k0/u_in/u_a/s_reg_reg[3] k0/u_in/u_b/q[0]_i_1 k0/u_in/u_b/q[1]_i_1 k0/u_in/u_b/q[2]_i_1 k0/u_in/u_b/q[3]_i_1 k0/u_in/u_b/q_reg[0] k0/u_in/u_b/q_reg[1] k0/u_in/u_b/q_reg[2] k0/u_in/u_b/q_reg[3] k0/u_in/u_b/s_reg_reg[0] k0/u_in/u_b/s_reg_reg[1] k0/u_in/u_b/s_reg_reg[2] k0/u_in/u_b/s_reg_reg[3]
+Q get_cells k0/u_in/u_a/*
+R 12 k0/u_in/u_a/q[0]_i_1 k0/u_in/u_a/q[1]_i_1 k0/u_in/u_a/q[2]_i_1 k0/u_in/u_a/q[3]_i_1 k0/u_in/u_a/q_reg[0] k0/u_in/u_a/q_reg[1] k0/u_in/u_a/q_reg[2] k0/u_in/u_a/q_reg[3] k0/u_in/u_a/s_reg_reg[0] k0/u_in/u_a/s_reg_reg[1] k0/u_in/u_a/s_reg_reg[2] k0/u_in/u_a/s_reg_reg[3]
+Q get_cells {k0/*/u_a/*}
+R 12 k0/u_in/u_a/q[0]_i_1 k0/u_in/u_a/q[1]_i_1 k0/u_in/u_a/q[2]_i_1 k0/u_in/u_a/q[3]_i_1 k0/u_in/u_a/q_reg[0] k0/u_in/u_a/q_reg[1] k0/u_in/u_a/q_reg[2] k0/u_in/u_a/q_reg[3] k0/u_in/u_a/s_reg_reg[0] k0/u_in/u_a/s_reg_reg[1] k0/u_in/u_a/s_reg_reg[2] k0/u_in/u_a/s_reg_reg[3]
+Q get_cells {k0/u_in/u_a/s_reg_reg[0]}
+R 1 k0/u_in/u_a/s_reg_reg[0]
+Q get_cells -hierarchical *
+R 98 md5:8b97cd18f5548077b75bcfb2e9a47df5
+Q get_cells -hierarchical {*s_reg_reg[0]}
+R 6 k0/u_in/u_a/s_reg_reg[0] k0/u_in/u_b/s_reg_reg[0] u0/u_a/s_reg_reg[0] u0/u_b/s_reg_reg[0] u1/u_a/s_reg_reg[0] u1/u_b/s_reg_reg[0]
+Q get_cells -hierarchical {s_reg_reg[0]}
+R 0
+Q get_cells -hierarchical {u_in/u_a/s_reg_reg[0]}
+R 1 k0/u_in/u_a/s_reg_reg[0]
+Q get_cells -hierarchical {u_a/s_reg_reg[0]}
+R 0
+Q get_cells -hierarchical {u_in/*}
+R 24 k0/u_in/u_a/q[0]_i_1 k0/u_in/u_a/q[1]_i_1 k0/u_in/u_a/q[2]_i_1 k0/u_in/u_a/q[3]_i_1 k0/u_in/u_a/q_reg[0] k0/u_in/u_a/q_reg[1] k0/u_in/u_a/q_reg[2] k0/u_in/u_a/q_reg[3] k0/u_in/u_a/s_reg_reg[0] k0/u_in/u_a/s_reg_reg[1] k0/u_in/u_a/s_reg_reg[2] k0/u_in/u_a/s_reg_reg[3] k0/u_in/u_b/q[0]_i_1 k0/u_in/u_b/q[1]_i_1 k0/u_in/u_b/q[2]_i_1 k0/u_in/u_b/q[3]_i_1 k0/u_in/u_b/q_reg[0] k0/u_in/u_b/q_reg[1] k0/u_in/u_b/q_reg[2] k0/u_in/u_b/q_reg[3] k0/u_in/u_b/s_reg_reg[0] k0/u_in/u_b/s_reg_reg[1] k0/u_in/u_b/s_reg_reg[2] k0/u_in/u_b/s_reg_reg[3]
+Q get_cells -hierarchical {u0/u_a/s_reg_reg[0]}
+R 1 u0/u_a/s_reg_reg[0]
+Q get_cells -hierarchical {*/s_reg_reg[0]}
+R 6 k0/u_in/u_a/s_reg_reg[0] k0/u_in/u_b/s_reg_reg[0] u0/u_a/s_reg_reg[0] u0/u_b/s_reg_reg[0] u1/u_a/s_reg_reg[0] u1/u_b/s_reg_reg[0]
+Q get_cells -hierarchical {k0/u_in/u_a/s_reg_reg[0]}
+R 0
+Q get_cells -hierarchical -filter {NAME =~ k0/u_in/*}
+R 24 k0/u_in/u_a/q[0]_i_1 k0/u_in/u_a/q[1]_i_1 k0/u_in/u_a/q[2]_i_1 k0/u_in/u_a/q[3]_i_1 k0/u_in/u_a/q_reg[0] k0/u_in/u_a/q_reg[1] k0/u_in/u_a/q_reg[2] k0/u_in/u_a/q_reg[3] k0/u_in/u_a/s_reg_reg[0] k0/u_in/u_a/s_reg_reg[1] k0/u_in/u_a/s_reg_reg[2] k0/u_in/u_a/s_reg_reg[3] k0/u_in/u_b/q[0]_i_1 k0/u_in/u_b/q[1]_i_1 k0/u_in/u_b/q[2]_i_1 k0/u_in/u_b/q[3]_i_1 k0/u_in/u_b/q_reg[0] k0/u_in/u_b/q_reg[1] k0/u_in/u_b/q_reg[2] k0/u_in/u_b/q_reg[3] k0/u_in/u_b/s_reg_reg[0] k0/u_in/u_b/s_reg_reg[1] k0/u_in/u_b/s_reg_reg[2] k0/u_in/u_b/s_reg_reg[3]
+Q get_cells -hierarchical -filter {NAME =~ */s_reg_reg[0]}
+R 6 k0/u_in/u_a/s_reg_reg[0] k0/u_in/u_b/s_reg_reg[0] u0/u_a/s_reg_reg[0] u0/u_b/s_reg_reg[0] u1/u_a/s_reg_reg[0] u1/u_b/s_reg_reg[0]
+Q get_cells -hierarchical -filter {PARENT == k0}
+R 26 k0/GND k0/VCC k0/u_in/u_a/q[0]_i_1 k0/u_in/u_a/q[1]_i_1 k0/u_in/u_a/q[2]_i_1 k0/u_in/u_a/q[3]_i_1 k0/u_in/u_a/q_reg[0] k0/u_in/u_a/q_reg[1] k0/u_in/u_a/q_reg[2] k0/u_in/u_a/q_reg[3] k0/u_in/u_a/s_reg_reg[0] k0/u_in/u_a/s_reg_reg[1] k0/u_in/u_a/s_reg_reg[2] k0/u_in/u_a/s_reg_reg[3] k0/u_in/u_b/q[0]_i_1 k0/u_in/u_b/q[1]_i_1 k0/u_in/u_b/q[2]_i_1 k0/u_in/u_b/q[3]_i_1 k0/u_in/u_b/q_reg[0] k0/u_in/u_b/q_reg[1] k0/u_in/u_b/q_reg[2] k0/u_in/u_b/q_reg[3] k0/u_in/u_b/s_reg_reg[0] k0/u_in/u_b/s_reg_reg[1] k0/u_in/u_b/s_reg_reg[2] k0/u_in/u_b/s_reg_reg[3]
+Q get_cells -hierarchical -filter {PARENT == k0/u_in/u_a}
+R 0
+Q get_cells -hierarchical -filter {PARENT == ""}
+R 62 md5:6120629cdf5921fd0f283bfb038906f4
+Q get_cells -regexp {u0.*}
+R 24 u0/u_a/q[0]_i_1 u0/u_a/q[1]_i_1 u0/u_a/q[2]_i_1 u0/u_a/q[3]_i_1 u0/u_a/q_reg[0] u0/u_a/q_reg[1] u0/u_a/q_reg[2] u0/u_a/q_reg[3] u0/u_a/s_reg_reg[0] u0/u_a/s_reg_reg[1] u0/u_a/s_reg_reg[2] u0/u_a/s_reg_reg[3] u0/u_b/q[0]_i_1 u0/u_b/q[1]_i_1 u0/u_b/q[2]_i_1 u0/u_b/q[3]_i_1 u0/u_b/q_reg[0] u0/u_b/q_reg[1] u0/u_b/q_reg[2] u0/u_b/q_reg[3] u0/u_b/s_reg_reg[0] u0/u_b/s_reg_reg[1] u0/u_b/s_reg_reg[2] u0/u_b/s_reg_reg[3]
+Q get_cells -regexp {u0/.*}
+R 24 u0/u_a/q[0]_i_1 u0/u_a/q[1]_i_1 u0/u_a/q[2]_i_1 u0/u_a/q[3]_i_1 u0/u_a/q_reg[0] u0/u_a/q_reg[1] u0/u_a/q_reg[2] u0/u_a/q_reg[3] u0/u_a/s_reg_reg[0] u0/u_a/s_reg_reg[1] u0/u_a/s_reg_reg[2] u0/u_a/s_reg_reg[3] u0/u_b/q[0]_i_1 u0/u_b/q[1]_i_1 u0/u_b/q[2]_i_1 u0/u_b/q[3]_i_1 u0/u_b/q_reg[0] u0/u_b/q_reg[1] u0/u_b/q_reg[2] u0/u_b/q_reg[3] u0/u_b/s_reg_reg[0] u0/u_b/s_reg_reg[1] u0/u_b/s_reg_reg[2] u0/u_b/s_reg_reg[3]
+Q get_cells -regexp {u0/u_a/.*}
+R 12 u0/u_a/q[0]_i_1 u0/u_a/q[1]_i_1 u0/u_a/q[2]_i_1 u0/u_a/q[3]_i_1 u0/u_a/q_reg[0] u0/u_a/q_reg[1] u0/u_a/q_reg[2] u0/u_a/q_reg[3] u0/u_a/s_reg_reg[0] u0/u_a/s_reg_reg[1] u0/u_a/s_reg_reg[2] u0/u_a/s_reg_reg[3]
+Q get_cells -regexp {k0/.*}
+R 26 k0/GND k0/VCC k0/u_in/u_a/q[0]_i_1 k0/u_in/u_a/q[1]_i_1 k0/u_in/u_a/q[2]_i_1 k0/u_in/u_a/q[3]_i_1 k0/u_in/u_a/q_reg[0] k0/u_in/u_a/q_reg[1] k0/u_in/u_a/q_reg[2] k0/u_in/u_a/q_reg[3] k0/u_in/u_a/s_reg_reg[0] k0/u_in/u_a/s_reg_reg[1] k0/u_in/u_a/s_reg_reg[2] k0/u_in/u_a/s_reg_reg[3] k0/u_in/u_b/q[0]_i_1 k0/u_in/u_b/q[1]_i_1 k0/u_in/u_b/q[2]_i_1 k0/u_in/u_b/q[3]_i_1 k0/u_in/u_b/q_reg[0] k0/u_in/u_b/q_reg[1] k0/u_in/u_b/q_reg[2] k0/u_in/u_b/q_reg[3] k0/u_in/u_b/s_reg_reg[0] k0/u_in/u_b/s_reg_reg[1] k0/u_in/u_b/s_reg_reg[2] k0/u_in/u_b/s_reg_reg[3]
+Q get_cells -regexp {k0/u_in/u_a/.*}
+R 12 k0/u_in/u_a/q[0]_i_1 k0/u_in/u_a/q[1]_i_1 k0/u_in/u_a/q[2]_i_1 k0/u_in/u_a/q[3]_i_1 k0/u_in/u_a/q_reg[0] k0/u_in/u_a/q_reg[1] k0/u_in/u_a/q_reg[2] k0/u_in/u_a/q_reg[3] k0/u_in/u_a/s_reg_reg[0] k0/u_in/u_a/s_reg_reg[1] k0/u_in/u_a/s_reg_reg[2] k0/u_in/u_a/s_reg_reg[3]
+Q get_cells -hierarchical -regexp {.*/s_reg_reg\[0\]}
+R 6 k0/u_in/u_a/s_reg_reg[0] k0/u_in/u_b/s_reg_reg[0] u0/u_a/s_reg_reg[0] u0/u_b/s_reg_reg[0] u1/u_a/s_reg_reg[0] u1/u_b/s_reg_reg[0]
+Q get_nets
+R 70 md5:67db35e9262acbf11a7d5795c539b333
+Q get_nets *
+R 70 md5:67db35e9262acbf11a7d5795c539b333
+Q get_nets u0/*
+R 21 u0/m[0] u0/m[1] u0/m[2] u0/u_a/q[0]_i_1_n_0 u0/u_a/q[1]_i_1_n_0 u0/u_a/q[2]_i_1_n_0 u0/u_a/q[3]_i_1_n_0 u0/u_a/q_reg_n_0_[3] u0/u_a/s_reg[0] u0/u_a/s_reg[1] u0/u_a/s_reg[2] u0/u_a/s_reg[3] u0/u_b/q[0]_i_1_n_0 u0/u_b/q[1]_i_1_n_0 u0/u_b/q[2]_i_1_n_0 u0/u_b/q[3]_i_1_n_0 u0/u_b/q_reg_n_0_[3] u0/u_b/s_reg[0] u0/u_b/s_reg[1] u0/u_b/s_reg[2] u0/u_b/s_reg[3]
+Q get_nets u0/u_a/*
+R 9 u0/u_a/q[0]_i_1_n_0 u0/u_a/q[1]_i_1_n_0 u0/u_a/q[2]_i_1_n_0 u0/u_a/q[3]_i_1_n_0 u0/u_a/q_reg_n_0_[3] u0/u_a/s_reg[0] u0/u_a/s_reg[1] u0/u_a/s_reg[2] u0/u_a/s_reg[3]
+Q get_nets {u0/*/*}
+R 18 u0/u_a/q[0]_i_1_n_0 u0/u_a/q[1]_i_1_n_0 u0/u_a/q[2]_i_1_n_0 u0/u_a/q[3]_i_1_n_0 u0/u_a/q_reg_n_0_[3] u0/u_a/s_reg[0] u0/u_a/s_reg[1] u0/u_a/s_reg[2] u0/u_a/s_reg[3] u0/u_b/q[0]_i_1_n_0 u0/u_b/q[1]_i_1_n_0 u0/u_b/q[2]_i_1_n_0 u0/u_b/q[3]_i_1_n_0 u0/u_b/q_reg_n_0_[3] u0/u_b/s_reg[0] u0/u_b/s_reg[1] u0/u_b/s_reg[2] u0/u_b/s_reg[3]
+Q get_nets {*/*}
+R 87 md5:832fc0406b538ce731ed1854cacbd2fd
+Q get_nets k0/*
+R 31 k0/<const0> k0/<const1> k0/clk k0/d[0] k0/d[1] k0/d[2] k0/d[3] k0/q[0] k0/q[1] k0/q[2] k0/q[3] k0/u_in/m[0] k0/u_in/m[1] k0/u_in/m[2] k0/u_in/u_a/q[0]_i_1_n_0 k0/u_in/u_a/q[1]_i_1_n_0 k0/u_in/u_a/q[2]_i_1_n_0 k0/u_in/u_a/q[3]_i_1_n_0 k0/u_in/u_a/q_reg_n_0_[3] k0/u_in/u_a/s_reg[0] k0/u_in/u_a/s_reg[1] k0/u_in/u_a/s_reg[2] k0/u_in/u_a/s_reg[3] k0/u_in/u_b/q[0]_i_1_n_0 k0/u_in/u_b/q[1]_i_1_n_0 k0/u_in/u_b/q[2]_i_1_n_0 k0/u_in/u_b/q[3]_i_1_n_0 k0/u_in/u_b/s_reg[0] k0/u_in/u_b/s_reg[1] k0/u_in/u_b/s_reg[2] k0/u_in/u_b/s_reg[3]
+Q get_nets k0/u_in/*
+R 20 k0/u_in/m[0] k0/u_in/m[1] k0/u_in/m[2] k0/u_in/u_a/q[0]_i_1_n_0 k0/u_in/u_a/q[1]_i_1_n_0 k0/u_in/u_a/q[2]_i_1_n_0 k0/u_in/u_a/q[3]_i_1_n_0 k0/u_in/u_a/q_reg_n_0_[3] k0/u_in/u_a/s_reg[0] k0/u_in/u_a/s_reg[1] k0/u_in/u_a/s_reg[2] k0/u_in/u_a/s_reg[3] k0/u_in/u_b/q[0]_i_1_n_0 k0/u_in/u_b/q[1]_i_1_n_0 k0/u_in/u_b/q[2]_i_1_n_0 k0/u_in/u_b/q[3]_i_1_n_0 k0/u_in/u_b/s_reg[0] k0/u_in/u_b/s_reg[1] k0/u_in/u_b/s_reg[2] k0/u_in/u_b/s_reg[3]
+Q get_nets k0/u_in/u_a/*
+R 9 k0/u_in/u_a/q[0]_i_1_n_0 k0/u_in/u_a/q[1]_i_1_n_0 k0/u_in/u_a/q[2]_i_1_n_0 k0/u_in/u_a/q[3]_i_1_n_0 k0/u_in/u_a/q_reg_n_0_[3] k0/u_in/u_a/s_reg[0] k0/u_in/u_a/s_reg[1] k0/u_in/u_a/s_reg[2] k0/u_in/u_a/s_reg[3]
+Q get_nets -hierarchical {u_in/*}
+R 20 k0/u_in/m[0] k0/u_in/m[1] k0/u_in/m[2] k0/u_in/u_a/q[0]_i_1_n_0 k0/u_in/u_a/q[1]_i_1_n_0 k0/u_in/u_a/q[2]_i_1_n_0 k0/u_in/u_a/q[3]_i_1_n_0 k0/u_in/u_a/q_reg_n_0_[3] k0/u_in/u_a/s_reg[0] k0/u_in/u_a/s_reg[1] k0/u_in/u_a/s_reg[2] k0/u_in/u_a/s_reg[3] k0/u_in/u_b/q[0]_i_1_n_0 k0/u_in/u_b/q[1]_i_1_n_0 k0/u_in/u_b/q[2]_i_1_n_0 k0/u_in/u_b/q[3]_i_1_n_0 k0/u_in/u_b/s_reg[0] k0/u_in/u_b/s_reg[1] k0/u_in/u_b/s_reg[2] k0/u_in/u_b/s_reg[3]
+Q get_nets -hierarchical {s_reg[0]}
+R 0
+Q get_nets -hierarchical {*s_reg[0]}
+R 6 k0/u_in/u_a/s_reg[0] k0/u_in/u_b/s_reg[0] u0/u_a/s_reg[0] u0/u_b/s_reg[0] u1/u_a/s_reg[0] u1/u_b/s_reg[0]
+Q get_nets -hierarchical {u0/u_a/s_reg[0]}
+R 1 u0/u_a/s_reg[0]
+Q get_nets -regexp {u0/.*}
+R 21 u0/m[0] u0/m[1] u0/m[2] u0/u_a/q[0]_i_1_n_0 u0/u_a/q[1]_i_1_n_0 u0/u_a/q[2]_i_1_n_0 u0/u_a/q[3]_i_1_n_0 u0/u_a/q_reg_n_0_[3] u0/u_a/s_reg[0] u0/u_a/s_reg[1] u0/u_a/s_reg[2] u0/u_a/s_reg[3] u0/u_b/q[0]_i_1_n_0 u0/u_b/q[1]_i_1_n_0 u0/u_b/q[2]_i_1_n_0 u0/u_b/q[3]_i_1_n_0 u0/u_b/q_reg_n_0_[3] u0/u_b/s_reg[0] u0/u_b/s_reg[1] u0/u_b/s_reg[2] u0/u_b/s_reg[3]
+Q get_pins *
+R 241 md5:68441152dbd2e8d01810119c167d4e86
+Q get_pins */C
+R 32 u0/u_a/q_reg[0]/C u0/u_a/q_reg[1]/C u0/u_a/q_reg[2]/C u0/u_a/q_reg[3]/C u0/u_a/s_reg_reg[0]/C u0/u_a/s_reg_reg[1]/C u0/u_a/s_reg_reg[2]/C u0/u_a/s_reg_reg[3]/C u0/u_b/q_reg[0]/C u0/u_b/q_reg[1]/C u0/u_b/q_reg[2]/C u0/u_b/q_reg[3]/C u0/u_b/s_reg_reg[0]/C u0/u_b/s_reg_reg[1]/C u0/u_b/s_reg_reg[2]/C u0/u_b/s_reg_reg[3]/C u1/u_a/q_reg[0]/C u1/u_a/q_reg[1]/C u1/u_a/q_reg[2]/C u1/u_a/q_reg[3]/C u1/u_a/s_reg_reg[0]/C u1/u_a/s_reg_reg[1]/C u1/u_a/s_reg_reg[2]/C u1/u_a/s_reg_reg[3]/C u1/u_b/q_reg[0]/C u1/u_b/q_reg[1]/C u1/u_b/q_reg[2]/C u1/u_b/q_reg[3]/C u1/u_b/s_reg_reg[0]/C u1/u_b/s_reg_reg[1]/C u1/u_b/s_reg_reg[2]/C u1/u_b/s_reg_reg[3]/C
+Q get_pins */*/*/C
+R 48 k0/u_in/u_a/q_reg[0]/C k0/u_in/u_a/q_reg[1]/C k0/u_in/u_a/q_reg[2]/C k0/u_in/u_a/q_reg[3]/C k0/u_in/u_a/s_reg_reg[0]/C k0/u_in/u_a/s_reg_reg[1]/C k0/u_in/u_a/s_reg_reg[2]/C k0/u_in/u_a/s_reg_reg[3]/C k0/u_in/u_b/q_reg[0]/C k0/u_in/u_b/q_reg[1]/C k0/u_in/u_b/q_reg[2]/C k0/u_in/u_b/q_reg[3]/C k0/u_in/u_b/s_reg_reg[0]/C k0/u_in/u_b/s_reg_reg[1]/C k0/u_in/u_b/s_reg_reg[2]/C k0/u_in/u_b/s_reg_reg[3]/C u0/u_a/q_reg[0]/C u0/u_a/q_reg[1]/C u0/u_a/q_reg[2]/C u0/u_a/q_reg[3]/C u0/u_a/s_reg_reg[0]/C u0/u_a/s_reg_reg[1]/C u0/u_a/s_reg_reg[2]/C u0/u_a/s_reg_reg[3]/C u0/u_b/q_reg[0]/C u0/u_b/q_reg[1]/C u0/u_b/q_reg[2]/C u0/u_b/q_reg[3]/C u0/u_b/s_reg_reg[0]/C u0/u_b/s_reg_reg[1]/C u0/u_b/s_reg_reg[2]/C u0/u_b/s_reg_reg[3]/C u1/u_a/q_reg[0]/C u1/u_a/q_reg[1]/C u1/u_a/q_reg[2]/C u1/u_a/q_reg[3]/C u1/u_a/s_reg_reg[0]/C u1/u_a/s_reg_reg[1]/C u1/u_a/s_reg_reg[2]/C u1/u_a/s_reg_reg[3]/C u1/u_b/q_reg[0]/C u1/u_b/q_reg[1]/C u1/u_b/q_reg[2]/C u1/u_b/q_reg[3]/C u1/u_b/s_reg_reg[0]/C u1/u_b/s_reg_reg[1]/C u1/u_b/s_reg_reg[2]/C u1/u_b/s_reg_reg[3]/C
+Q get_pins u0/u_a/*/C
+R 8 u0/u_a/q_reg[0]/C u0/u_a/q_reg[1]/C u0/u_a/q_reg[2]/C u0/u_a/q_reg[3]/C u0/u_a/s_reg_reg[0]/C u0/u_a/s_reg_reg[1]/C u0/u_a/s_reg_reg[2]/C u0/u_a/s_reg_reg[3]/C
+Q get_pins {u0/u_a/s_reg_reg[0]/C}
+R 1 u0/u_a/s_reg_reg[0]/C
+Q get_pins {u0/u_a/s_reg_reg[0]/*}
+R 5 u0/u_a/s_reg_reg[0]/C u0/u_a/s_reg_reg[0]/CE u0/u_a/s_reg_reg[0]/D u0/u_a/s_reg_reg[0]/Q u0/u_a/s_reg_reg[0]/R
+Q get_pins {k0/u_in/u_a/s_reg_reg[0]/*}
+R 5 k0/u_in/u_a/s_reg_reg[0]/C k0/u_in/u_a/s_reg_reg[0]/CE k0/u_in/u_a/s_reg_reg[0]/D k0/u_in/u_a/s_reg_reg[0]/Q k0/u_in/u_a/s_reg_reg[0]/R
+Q get_pins {k0/*/*/*/C}
+R 16 k0/u_in/u_a/q_reg[0]/C k0/u_in/u_a/q_reg[1]/C k0/u_in/u_a/q_reg[2]/C k0/u_in/u_a/q_reg[3]/C k0/u_in/u_a/s_reg_reg[0]/C k0/u_in/u_a/s_reg_reg[1]/C k0/u_in/u_a/s_reg_reg[2]/C k0/u_in/u_a/s_reg_reg[3]/C k0/u_in/u_b/q_reg[0]/C k0/u_in/u_b/q_reg[1]/C k0/u_in/u_b/q_reg[2]/C k0/u_in/u_b/q_reg[3]/C k0/u_in/u_b/s_reg_reg[0]/C k0/u_in/u_b/s_reg_reg[1]/C k0/u_in/u_b/s_reg_reg[2]/C k0/u_in/u_b/s_reg_reg[3]/C
+Q get_pins {k0/*/C}
+R 16 k0/u_in/u_a/q_reg[0]/C k0/u_in/u_a/q_reg[1]/C k0/u_in/u_a/q_reg[2]/C k0/u_in/u_a/q_reg[3]/C k0/u_in/u_a/s_reg_reg[0]/C k0/u_in/u_a/s_reg_reg[1]/C k0/u_in/u_a/s_reg_reg[2]/C k0/u_in/u_a/s_reg_reg[3]/C k0/u_in/u_b/q_reg[0]/C k0/u_in/u_b/q_reg[1]/C k0/u_in/u_b/q_reg[2]/C k0/u_in/u_b/q_reg[3]/C k0/u_in/u_b/s_reg_reg[0]/C k0/u_in/u_b/s_reg_reg[1]/C k0/u_in/u_b/s_reg_reg[2]/C k0/u_in/u_b/s_reg_reg[3]/C
+Q get_pins k0/*
+R 9 k0/clk k0/d[0] k0/d[1] k0/d[2] k0/d[3] k0/q[0] k0/q[1] k0/q[2] k0/q[3]
+Q get_pins -hierarchical {s_reg_reg[0]/C}
+R 0
+Q get_pins -hierarchical {*s_reg_reg[0]/C}
+R 6 k0/u_in/u_a/s_reg_reg[0]/C k0/u_in/u_b/s_reg_reg[0]/C u0/u_a/s_reg_reg[0]/C u0/u_b/s_reg_reg[0]/C u1/u_a/s_reg_reg[0]/C u1/u_b/s_reg_reg[0]/C
+Q get_pins -hierarchical {u0/u_a/s_reg_reg[0]/C}
+R 1 u0/u_a/s_reg_reg[0]/C
+Q get_pins -hierarchical {u_in/u_a/s_reg_reg[0]/C}
+R 1 k0/u_in/u_a/s_reg_reg[0]/C
+Q get_pins -hierarchical {*/C}
+R 48 k0/u_in/u_a/q_reg[0]/C k0/u_in/u_a/q_reg[1]/C k0/u_in/u_a/q_reg[2]/C k0/u_in/u_a/q_reg[3]/C k0/u_in/u_a/s_reg_reg[0]/C k0/u_in/u_a/s_reg_reg[1]/C k0/u_in/u_a/s_reg_reg[2]/C k0/u_in/u_a/s_reg_reg[3]/C k0/u_in/u_b/q_reg[0]/C k0/u_in/u_b/q_reg[1]/C k0/u_in/u_b/q_reg[2]/C k0/u_in/u_b/q_reg[3]/C k0/u_in/u_b/s_reg_reg[0]/C k0/u_in/u_b/s_reg_reg[1]/C k0/u_in/u_b/s_reg_reg[2]/C k0/u_in/u_b/s_reg_reg[3]/C u0/u_a/q_reg[0]/C u0/u_a/q_reg[1]/C u0/u_a/q_reg[2]/C u0/u_a/q_reg[3]/C u0/u_a/s_reg_reg[0]/C u0/u_a/s_reg_reg[1]/C u0/u_a/s_reg_reg[2]/C u0/u_a/s_reg_reg[3]/C u0/u_b/q_reg[0]/C u0/u_b/q_reg[1]/C u0/u_b/q_reg[2]/C u0/u_b/q_reg[3]/C u0/u_b/s_reg_reg[0]/C u0/u_b/s_reg_reg[1]/C u0/u_b/s_reg_reg[2]/C u0/u_b/s_reg_reg[3]/C u1/u_a/q_reg[0]/C u1/u_a/q_reg[1]/C u1/u_a/q_reg[2]/C u1/u_a/q_reg[3]/C u1/u_a/s_reg_reg[0]/C u1/u_a/s_reg_reg[1]/C u1/u_a/s_reg_reg[2]/C u1/u_a/s_reg_reg[3]/C u1/u_b/q_reg[0]/C u1/u_b/q_reg[1]/C u1/u_b/q_reg[2]/C u1/u_b/q_reg[3]/C u1/u_b/s_reg_reg[0]/C u1/u_b/s_reg_reg[1]/C u1/u_b/s_reg_reg[2]/C u1/u_b/s_reg_reg[3]/C
+Q get_pins -hierarchical -filter {NAME =~ k0/*/C}
+R 16 k0/u_in/u_a/q_reg[0]/C k0/u_in/u_a/q_reg[1]/C k0/u_in/u_a/q_reg[2]/C k0/u_in/u_a/q_reg[3]/C k0/u_in/u_a/s_reg_reg[0]/C k0/u_in/u_a/s_reg_reg[1]/C k0/u_in/u_a/s_reg_reg[2]/C k0/u_in/u_a/s_reg_reg[3]/C k0/u_in/u_b/q_reg[0]/C k0/u_in/u_b/q_reg[1]/C k0/u_in/u_b/q_reg[2]/C k0/u_in/u_b/q_reg[3]/C k0/u_in/u_b/s_reg_reg[0]/C k0/u_in/u_b/s_reg_reg[1]/C k0/u_in/u_b/s_reg_reg[2]/C k0/u_in/u_b/s_reg_reg[3]/C
+Q get_pins -regexp {.*/C}
+R 32 u0/u_a/q_reg[0]/C u0/u_a/q_reg[1]/C u0/u_a/q_reg[2]/C u0/u_a/q_reg[3]/C u0/u_a/s_reg_reg[0]/C u0/u_a/s_reg_reg[1]/C u0/u_a/s_reg_reg[2]/C u0/u_a/s_reg_reg[3]/C u0/u_b/q_reg[0]/C u0/u_b/q_reg[1]/C u0/u_b/q_reg[2]/C u0/u_b/q_reg[3]/C u0/u_b/s_reg_reg[0]/C u0/u_b/s_reg_reg[1]/C u0/u_b/s_reg_reg[2]/C u0/u_b/s_reg_reg[3]/C u1/u_a/q_reg[0]/C u1/u_a/q_reg[1]/C u1/u_a/q_reg[2]/C u1/u_a/q_reg[3]/C u1/u_a/s_reg_reg[0]/C u1/u_a/s_reg_reg[1]/C u1/u_a/s_reg_reg[2]/C u1/u_a/s_reg_reg[3]/C u1/u_b/q_reg[0]/C u1/u_b/q_reg[1]/C u1/u_b/q_reg[2]/C u1/u_b/q_reg[3]/C u1/u_b/s_reg_reg[0]/C u1/u_b/s_reg_reg[1]/C u1/u_b/s_reg_reg[2]/C u1/u_b/s_reg_reg[3]/C
+Q get_pins -regexp {k0/.*/C}
+R 16 k0/u_in/u_a/q_reg[0]/C k0/u_in/u_a/q_reg[1]/C k0/u_in/u_a/q_reg[2]/C k0/u_in/u_a/q_reg[3]/C k0/u_in/u_a/s_reg_reg[0]/C k0/u_in/u_a/s_reg_reg[1]/C k0/u_in/u_a/s_reg_reg[2]/C k0/u_in/u_a/s_reg_reg[3]/C k0/u_in/u_b/q_reg[0]/C k0/u_in/u_b/q_reg[1]/C k0/u_in/u_b/q_reg[2]/C k0/u_in/u_b/q_reg[3]/C k0/u_in/u_b/s_reg_reg[0]/C k0/u_in/u_b/s_reg_reg[1]/C k0/u_in/u_b/s_reg_reg[2]/C k0/u_in/u_b/s_reg_reg[3]/C
+S current_instance k0
+Q get_cells
+R 26 k0/GND k0/VCC k0/u_in/u_a/q[0]_i_1 k0/u_in/u_a/q[1]_i_1 k0/u_in/u_a/q[2]_i_1 k0/u_in/u_a/q[3]_i_1 k0/u_in/u_a/q_reg[0] k0/u_in/u_a/q_reg[1] k0/u_in/u_a/q_reg[2] k0/u_in/u_a/q_reg[3] k0/u_in/u_a/s_reg_reg[0] k0/u_in/u_a/s_reg_reg[1] k0/u_in/u_a/s_reg_reg[2] k0/u_in/u_a/s_reg_reg[3] k0/u_in/u_b/q[0]_i_1 k0/u_in/u_b/q[1]_i_1 k0/u_in/u_b/q[2]_i_1 k0/u_in/u_b/q[3]_i_1 k0/u_in/u_b/q_reg[0] k0/u_in/u_b/q_reg[1] k0/u_in/u_b/q_reg[2] k0/u_in/u_b/q_reg[3] k0/u_in/u_b/s_reg_reg[0] k0/u_in/u_b/s_reg_reg[1] k0/u_in/u_b/s_reg_reg[2] k0/u_in/u_b/s_reg_reg[3]
+Q get_cells *
+R 26 k0/GND k0/VCC k0/u_in/u_a/q[0]_i_1 k0/u_in/u_a/q[1]_i_1 k0/u_in/u_a/q[2]_i_1 k0/u_in/u_a/q[3]_i_1 k0/u_in/u_a/q_reg[0] k0/u_in/u_a/q_reg[1] k0/u_in/u_a/q_reg[2] k0/u_in/u_a/q_reg[3] k0/u_in/u_a/s_reg_reg[0] k0/u_in/u_a/s_reg_reg[1] k0/u_in/u_a/s_reg_reg[2] k0/u_in/u_a/s_reg_reg[3] k0/u_in/u_b/q[0]_i_1 k0/u_in/u_b/q[1]_i_1 k0/u_in/u_b/q[2]_i_1 k0/u_in/u_b/q[3]_i_1 k0/u_in/u_b/q_reg[0] k0/u_in/u_b/q_reg[1] k0/u_in/u_b/q_reg[2] k0/u_in/u_b/q_reg[3] k0/u_in/u_b/s_reg_reg[0] k0/u_in/u_b/s_reg_reg[1] k0/u_in/u_b/s_reg_reg[2] k0/u_in/u_b/s_reg_reg[3]
+Q get_cells u_in/*
+R 24 k0/u_in/u_a/q[0]_i_1 k0/u_in/u_a/q[1]_i_1 k0/u_in/u_a/q[2]_i_1 k0/u_in/u_a/q[3]_i_1 k0/u_in/u_a/q_reg[0] k0/u_in/u_a/q_reg[1] k0/u_in/u_a/q_reg[2] k0/u_in/u_a/q_reg[3] k0/u_in/u_a/s_reg_reg[0] k0/u_in/u_a/s_reg_reg[1] k0/u_in/u_a/s_reg_reg[2] k0/u_in/u_a/s_reg_reg[3] k0/u_in/u_b/q[0]_i_1 k0/u_in/u_b/q[1]_i_1 k0/u_in/u_b/q[2]_i_1 k0/u_in/u_b/q[3]_i_1 k0/u_in/u_b/q_reg[0] k0/u_in/u_b/q_reg[1] k0/u_in/u_b/q_reg[2] k0/u_in/u_b/q_reg[3] k0/u_in/u_b/s_reg_reg[0] k0/u_in/u_b/s_reg_reg[1] k0/u_in/u_b/s_reg_reg[2] k0/u_in/u_b/s_reg_reg[3]
+Q get_cells u_in/u_a/*
+R 12 k0/u_in/u_a/q[0]_i_1 k0/u_in/u_a/q[1]_i_1 k0/u_in/u_a/q[2]_i_1 k0/u_in/u_a/q[3]_i_1 k0/u_in/u_a/q_reg[0] k0/u_in/u_a/q_reg[1] k0/u_in/u_a/q_reg[2] k0/u_in/u_a/q_reg[3] k0/u_in/u_a/s_reg_reg[0] k0/u_in/u_a/s_reg_reg[1] k0/u_in/u_a/s_reg_reg[2] k0/u_in/u_a/s_reg_reg[3]
+Q get_cells {u_in/u_a/s_reg_reg[0]}
+R 1 k0/u_in/u_a/s_reg_reg[0]
+Q get_nets u_in/*
+R 20 k0/u_in/m[0] k0/u_in/m[1] k0/u_in/m[2] k0/u_in/u_a/q[0]_i_1_n_0 k0/u_in/u_a/q[1]_i_1_n_0 k0/u_in/u_a/q[2]_i_1_n_0 k0/u_in/u_a/q[3]_i_1_n_0 k0/u_in/u_a/q_reg_n_0_[3] k0/u_in/u_a/s_reg[0] k0/u_in/u_a/s_reg[1] k0/u_in/u_a/s_reg[2] k0/u_in/u_a/s_reg[3] k0/u_in/u_b/q[0]_i_1_n_0 k0/u_in/u_b/q[1]_i_1_n_0 k0/u_in/u_b/q[2]_i_1_n_0 k0/u_in/u_b/q[3]_i_1_n_0 k0/u_in/u_b/s_reg[0] k0/u_in/u_b/s_reg[1] k0/u_in/u_b/s_reg[2] k0/u_in/u_b/s_reg[3]
+S current_instance u_in
+S current_instance k0/u_in
+S current_instance
+S current_instance u0
+Q get_cells u_a/*
+R 0
+S current_instance u0/u_a
+S current_instance

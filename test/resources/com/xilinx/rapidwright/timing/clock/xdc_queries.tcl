@@ -39,6 +39,18 @@ set queries {
   {get_cells -hierarchical -filter {PRIMITIVE_LEVEL != INTERNAL && PARENT == sync_reset_inst}}
   {get_cells -hierarchical -filter {REF_NAME == BUFG garbage}}
   {get_cells -hierarchical -filter {(REF_NAME == BUFG}}
+  {get_cells -hierarchical -filter {NOSUCH == 1 || NAME =~ clk_bufg*}}
+  {get_cells -regexp {([a-z])[a-z]*_\1.*}}
+  {get_cells -hierarchical -regexp {.*/([a-z]+)_\1.*}}
+  {get_nets -hierarchical -filter {BUS_NAME =~ *tdata*}}
+  {get_nets -hierarchical -filter {BUS_NAME == ""}}
+  {get_nets core_inst/* -filter {PARENT_CELL == core_inst}}
+  {get_pins -hierarchical -filter {NAME == clk_mmcm_inst/DI}}
+  {get_pins -hierarchical -filter {NAME =~ clk_mmcm_inst/DI}}
+  {get_pins -hierarchical -filter {NAME =~ clk_mmcm_inst/D?}}
+  {get_pins -hierarchical -filter {NAME =~ clk_mmcm_inst/DI*}}
+  {get_ports led[7:0]}
+  {get_ports {*}{led[0]}}
   {get_cells -hierarchical -filter {REF_NAME == BUFG)}}
   {get_cells -of_objects [get_pins clk_bufg_inst/O]}
   {get_cells -of_objects [get_pins clk_bufg_inst/O] clk*}

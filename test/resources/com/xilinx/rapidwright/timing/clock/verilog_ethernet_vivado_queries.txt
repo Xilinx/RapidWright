@@ -1,9 +1,9 @@
 # Object queries of an XDC file on the public design verilog_ethernet.dcp (test/RapidWrightDCP) and the
 # objects that Vivado 2026.1 returns for them, as printed by xdc_queries.tcl (in this directory):
 #   Q <query>
-#   R <number of objects> <their names, sorted>, or for more than 50 objects (except pins)
+#   R <number of objects> <their names, sorted>, or for more than 50 objects
 #   R <number of objects> md5:<MD5 of the sorted names joined by newlines>
-#   E <the error Vivado gives>
+#   E [the error Vivado gives]
 # and S <command> for the commands between the queries that set the current instance.
 Q get_cells clk*
 R 5 clk90_bufg_inst clk_200_bufg_inst clk_bufg_inst clk_ibufg_inst clk_mmcm_inst
@@ -174,3 +174,737 @@ S current_instance sync_reset_inst
 Q get_cells -hierarchical *
 R 10 sync_reset_inst/GND sync_reset_inst/VCC sync_reset_inst/phy_reset_n_OBUF_inst_i_1 sync_reset_inst/rd_ptr_reg_rep[11]_i_1__0 sync_reset_inst/sync_reg[3]_i_1 sync_reset_inst/sync_reg_reg[0] sync_reset_inst/sync_reg_reg[1] sync_reset_inst/sync_reg_reg[2] sync_reset_inst/sync_reg_reg[3] sync_reset_inst/wr_ptr_cur_reg[11]_i_1
 S current_instance
+Q get_cells -of_objects [get_nets clk_int]
+R 12 clk_bufg_inst core_inst ip_addr_mem_reg_i_11 ip_addr_mem_reg_i_12 ip_addr_mem_reg_i_13 ip_addr_mem_reg_i_15 ip_addr_mem_reg_i_17 ip_addr_mem_reg_i_18 ip_addr_mem_reg_i_19 ip_addr_mem_reg_i_20 ip_addr_mem_reg_i_21 sync_reset_inst
+Q get_cells -of_objects [get_nets core_inst/clk_int]
+R 16 core_inst/eth_axis_rx_inst core_inst/eth_axis_tx_inst core_inst/eth_mac_inst core_inst/led_reg_reg[0] core_inst/led_reg_reg[1] core_inst/led_reg_reg[2] core_inst/led_reg_reg[3] core_inst/led_reg_reg[4] core_inst/led_reg_reg[5] core_inst/led_reg_reg[6] core_inst/led_reg_reg[7] core_inst/match_cond_reg_reg core_inst/no_match_reg_reg core_inst/udp_complete_inst core_inst/udp_payload_fifo core_inst/valid_last_reg
+Q get_cells -of_objects [get_ports clk]
+E
+Q get_cells -of_objects [get_cells sync_reset_inst]
+E
+Q get_nets -of_objects [get_cells sync_reset_inst]
+R 8 clk_int eth_mac_inst/rx_fifo/fifo_inst/m_rst_sync3_reg eth_mac_inst/rx_fifo/fifo_inst/rd_ptr_gray_reg eth_mac_inst/tx_fifo/fifo_inst/s_rst_sync3_reg eth_mac_inst/tx_fifo/fifo_inst/wr_ptr_gray_reg mmcm_locked phy_reset_n_OBUF rst_int
+Q get_nets -of_objects [get_pins sync_reset_inst/clk_int]
+R 1 clk_int
+Q get_nets -of_objects [get_pins sync_reset_inst/clk_int] -boundary_type lower
+R 1 sync_reset_inst/clk_int
+Q get_nets -of_objects [get_pins sync_reset_inst/clk_int] -boundary_type both
+R 2 clk_int sync_reset_inst/clk_int
+Q get_nets -of_objects [get_ports clk]
+R 1 clk
+Q get_nets -segments clk_int
+R 59 md5:c00481a66d02ea2c3df7950ad39786ba
+Q get_nets -segments sync_reset_inst/clk_int
+R 59 md5:c00481a66d02ea2c3df7950ad39786ba
+Q get_nets -segments -of_objects [get_pins clk_bufg_inst/O]
+R 59 md5:c00481a66d02ea2c3df7950ad39786ba
+Q get_nets -parent_net sync_reset_inst/clk_int
+R 1 clk_int
+Q get_nets -top_net_of_hierarchical_group sync_reset_inst/clk_int
+R 1 sync_reset_inst/clk_int
+Q get_nets -top_net_of_hierarchical_group -segments sync_reset_inst/clk_int
+R 1 clk_int
+Q get_nets -hierarchical -top_net_of_hierarchical_group {sync_reg_reg_n_0_[*]}
+R 3 sync_reset_inst/sync_reg_reg_n_0_[0] sync_reset_inst/sync_reg_reg_n_0_[1] sync_reset_inst/sync_reg_reg_n_0_[2]
+Q get_nets -hierarchical -regexp {sync_reset_inst/clk.*}
+R 1 sync_reset_inst/clk_int
+Q get_nets -regexp {sync_reset_inst/clk.*}
+R 1 sync_reset_inst/clk_int
+Q get_nets -regexp {clk_i.*}
+R 2 clk_ibufg clk_int
+Q get_nets -hierarchical -filter {NAME =~ sync_reset_inst/sync*}
+R 3 sync_reset_inst/sync_reg_reg_n_0_[0] sync_reset_inst/sync_reg_reg_n_0_[1] sync_reset_inst/sync_reg_reg_n_0_[2]
+Q get_nets -hierarchical -filter {PARENT_CELL == sync_reset_inst}
+R 14 sync_reset_inst/<const0> sync_reset_inst/<const1> sync_reset_inst/Q[0] sync_reset_inst/SR[0] sync_reset_inst/clk_int sync_reset_inst/m_rst_sync3_reg sync_reset_inst/mmcm_locked sync_reset_inst/phy_reset_n_OBUF sync_reset_inst/rd_ptr_gray_reg sync_reset_inst/rst0 sync_reset_inst/s_rst_sync3_reg sync_reset_inst/sync_reg_reg_n_0_[0] sync_reset_inst/sync_reg_reg_n_0_[1] sync_reset_inst/sync_reg_reg_n_0_[2]
+Q get_nets no_such_net
+R 0
+Q get_nets clk_bufg_inst/O
+R 0
+Q get_nets {clk_int clk clk_int}
+R 3 clk clk_int clk_int
+Q get_cells {clk_mmcm_inst clk_bufg_inst clk_mmcm_inst}
+R 3 clk_bufg_inst clk_mmcm_inst clk_mmcm_inst
+Q get_cells {clk_bufg* clk*_inst}
+R 6 clk90_bufg_inst clk_200_bufg_inst clk_bufg_inst clk_bufg_inst clk_ibufg_inst clk_mmcm_inst
+Q get_cells {sync_reset_inst/sync_reg_reg\[0\]}
+R 0
+Q get_cells sync_reset_inst/sync_reg_reg\[0\]
+R 1 sync_reset_inst/sync_reg_reg[0]
+Q get_cells {sync_reset_inst/sync_reg_reg\[*\]}
+R 0
+Q get_cells -hierarchical {sync_reg_reg\[0\]}
+R 0
+Q get_cells {sync_reset_inst/sync_reg_reg[0-1]}
+R 0
+Q get_cells -hierarchical -filter {NAME =~ sync_reset_inst/sync_reg_reg\[0\]}
+R 0
+Q get_cells -hierarchical -filter {NAME =~ "sync_reset_inst/sync_reg_reg[0-1]"}
+R 0
+Q get_cells -hierarchical -filter {NAME == sync_reset_inst/sync_reg_reg\[0\]}
+R 0
+Q get_cells -hierarchical -filter {NAME =~ sync_reset_inst/* && REF_NAME == FDPE || REF_NAME == BUFG}
+R 7 clk90_bufg_inst clk_200_bufg_inst clk_bufg_inst sync_reset_inst/sync_reg_reg[0] sync_reset_inst/sync_reg_reg[1] sync_reset_inst/sync_reg_reg[2] sync_reset_inst/sync_reg_reg[3]
+Q get_cells -hierarchical -filter {REF_NAME == BUFG || REF_NAME == FDPE && NAME =~ sync_reset_inst/*}
+R 4 sync_reset_inst/sync_reg_reg[0] sync_reset_inst/sync_reg_reg[1] sync_reset_inst/sync_reg_reg[2] sync_reset_inst/sync_reg_reg[3]
+Q get_cells -hierarchical -filter {REF_NAME == BUFG || (REF_NAME == FDPE && NAME =~ sync_reset_inst/*)}
+R 7 clk90_bufg_inst clk_200_bufg_inst clk_bufg_inst sync_reset_inst/sync_reg_reg[0] sync_reset_inst/sync_reg_reg[1] sync_reset_inst/sync_reg_reg[2] sync_reset_inst/sync_reg_reg[3]
+Q get_cells -hierarchical -filter {NOSUCH_PROP == x || REF_NAME == BUFG}
+R 3 clk90_bufg_inst clk_200_bufg_inst clk_bufg_inst
+Q get_cells -hierarchical -filter {REF_NAME == BUFG || NOSUCH_PROP == x}
+R 3 clk90_bufg_inst clk_200_bufg_inst clk_bufg_inst
+Q get_cells -hierarchical -filter {!(NOSUCH_PROP == x) && REF_NAME == BUFG}
+E
+Q get_cells -hierarchical -filter {ORIG_REF_NAME == sync_reset}
+R 1 sync_reset_inst
+Q get_cells -hierarchical -filter {ORIG_REF_NAME == BUFG}
+R 3 clk90_bufg_inst clk_200_bufg_inst clk_bufg_inst
+Q get_cells -hierarchical -filter {ORIG_REF_NAME == FDPE && PARENT == sync_reset_inst}
+R 4 sync_reset_inst/sync_reg_reg[0] sync_reset_inst/sync_reg_reg[1] sync_reset_inst/sync_reg_reg[2] sync_reset_inst/sync_reg_reg[3]
+Q get_cells -hierarchical -filter {REF_NAME == sync_reset}
+R 1 sync_reset_inst
+Q get_cells -hierarchical -filter {REF_NAME =~ sync_reset*}
+R 1 sync_reset_inst
+Q get_cells -hierarchical -filter {IS_PRIMITIVE == 1 && PARENT == sync_reset_inst}
+R 10 sync_reset_inst/GND sync_reset_inst/VCC sync_reset_inst/phy_reset_n_OBUF_inst_i_1 sync_reset_inst/rd_ptr_reg_rep[11]_i_1__0 sync_reset_inst/sync_reg[3]_i_1 sync_reset_inst/sync_reg_reg[0] sync_reset_inst/sync_reg_reg[1] sync_reset_inst/sync_reg_reg[2] sync_reset_inst/sync_reg_reg[3] sync_reset_inst/wr_ptr_cur_reg[11]_i_1
+Q get_cells -hierarchical -filter {IS_PRIMITIVE == true && PARENT == sync_reset_inst}
+R 10 sync_reset_inst/GND sync_reset_inst/VCC sync_reset_inst/phy_reset_n_OBUF_inst_i_1 sync_reset_inst/rd_ptr_reg_rep[11]_i_1__0 sync_reset_inst/sync_reg[3]_i_1 sync_reset_inst/sync_reg_reg[0] sync_reset_inst/sync_reg_reg[1] sync_reset_inst/sync_reg_reg[2] sync_reset_inst/sync_reg_reg[3] sync_reset_inst/wr_ptr_cur_reg[11]_i_1
+Q get_cells -hierarchical -filter {IS_PRIMITIVE == TRUE && PARENT == sync_reset_inst}
+R 10 sync_reset_inst/GND sync_reset_inst/VCC sync_reset_inst/phy_reset_n_OBUF_inst_i_1 sync_reset_inst/rd_ptr_reg_rep[11]_i_1__0 sync_reset_inst/sync_reg[3]_i_1 sync_reset_inst/sync_reg_reg[0] sync_reset_inst/sync_reg_reg[1] sync_reset_inst/sync_reg_reg[2] sync_reset_inst/sync_reg_reg[3] sync_reset_inst/wr_ptr_cur_reg[11]_i_1
+Q get_cells -hierarchical -filter {PARENT == ""  && REF_NAME == BUFG}
+R 3 clk90_bufg_inst clk_200_bufg_inst clk_bufg_inst
+Q get_cells -hierarchical -filter {INIT == 1'b1 && PARENT == sync_reset_inst}
+R 6 sync_reset_inst/phy_reset_n_OBUF_inst_i_1 sync_reset_inst/sync_reg[3]_i_1 sync_reset_inst/sync_reg_reg[0] sync_reset_inst/sync_reg_reg[1] sync_reset_inst/sync_reg_reg[2] sync_reset_inst/sync_reg_reg[3]
+Q get_cells -hierarchical -filter {INIT == 1 && PARENT == sync_reset_inst}
+R 6 sync_reset_inst/phy_reset_n_OBUF_inst_i_1 sync_reset_inst/sync_reg[3]_i_1 sync_reset_inst/sync_reg_reg[0] sync_reset_inst/sync_reg_reg[1] sync_reset_inst/sync_reg_reg[2] sync_reset_inst/sync_reg_reg[3]
+Q get_cells -hierarchical -filter {REF_NAME != FDPE && PARENT == sync_reset_inst}
+R 6 sync_reset_inst/GND sync_reset_inst/VCC sync_reset_inst/phy_reset_n_OBUF_inst_i_1 sync_reset_inst/rd_ptr_reg_rep[11]_i_1__0 sync_reset_inst/sync_reg[3]_i_1 sync_reset_inst/wr_ptr_cur_reg[11]_i_1
+Q get_cells -hierarchical -filter "REF_NAME == BUFG"
+R 3 clk90_bufg_inst clk_200_bufg_inst clk_bufg_inst
+Q get_cells -hierarchical -filter {REF_NAME==BUFG}
+R 3 clk90_bufg_inst clk_200_bufg_inst clk_bufg_inst
+Q get_cells -hierarchical -filter {REF_NAME=~BUF*&&NAME=~clk90*}
+R 1 clk90_bufg_inst
+Q get_cells -hierarchical -filter {REF_NAME =~ BUF? && NAME =~ {clk90*}}
+R 1 clk90_bufg_inst
+Q get_cells -hierarchical -filter REF_NAME==BUFG
+R 3 clk90_bufg_inst clk_200_bufg_inst clk_bufg_inst
+Q get_cells -hierarchical -filter {name =~ clk90*}
+R 1 clk90_bufg_inst
+Q get_cells -hierarchical -filter {NAME =~ CLK90*}
+R 0
+Q get_cells -hierarchical -filter {NAME =~ clk90* && IS_SEQUENTIAL}
+R 0
+Q get_cells -hierarchical -regexp {sync_reset_inst/sync.*}
+R 5 sync_reset_inst/sync_reg[3]_i_1 sync_reset_inst/sync_reg_reg[0] sync_reset_inst/sync_reg_reg[1] sync_reset_inst/sync_reg_reg[2] sync_reset_inst/sync_reg_reg[3]
+Q get_cells -hierarchical -regexp {sync_reg_reg.*}
+R 0
+Q get_cells -hierarchical -regexp {.*sync_reg_reg\[0\]}
+R 1 sync_reset_inst/sync_reg_reg[0]
+Q get_cells -regexp {sync_reset_inst/sync.*}
+R 5 sync_reset_inst/sync_reg[3]_i_1 sync_reset_inst/sync_reg_reg[0] sync_reset_inst/sync_reg_reg[1] sync_reset_inst/sync_reg_reg[2] sync_reset_inst/sync_reg_reg[3]
+Q get_cells -regexp {sync_reset}
+R 0
+Q get_cells -regexp {.*reset_inst}
+R 1 sync_reset_inst
+Q get_cells -hierarchical -regexp -nocase {SYNC_RESET_INST/SYNC.*0.*}
+R 1 sync_reset_inst/sync_reg_reg[0]
+Q get_cells -hierarchical -regexp -filter {NAME =~ sync_reset_inst/.*0.*}
+R 2 sync_reset_inst/rd_ptr_reg_rep[11]_i_1__0 sync_reset_inst/sync_reg_reg[0]
+Q get_cells -hier clk_bufg_inst
+R 1 clk_bufg_inst
+Q get_cells -quiet nosuch
+R 0
+Q get_cells nosuch
+R 0
+Q get_cells sync_reset_inst/*/*
+R 0
+Q get_cells */sync_reg_reg[0]
+R 1 sync_reset_inst/sync_reg_reg[0]
+Q get_cells *sync_reg_reg[0]
+R 0
+Q get_cells -include_replicated_objects clk_bufg_inst
+R 1 clk_bufg_inst
+Q get_pins clk_bufg_inst*
+R 0
+Q get_pins clk_bufg_inst*O
+R 0
+Q get_pins *
+R 328 md5:2df906b46bf7da8177aba5fedee9da47
+Q get_pins */O
+R 27 clk90_bufg_inst/O clk_200_bufg_inst/O clk_bufg_inst/O clk_ibufg_inst/O led_OBUF[0]_inst/O led_OBUF[1]_inst/O led_OBUF[2]_inst/O led_OBUF[3]_inst/O led_OBUF[4]_inst/O led_OBUF[5]_inst/O led_OBUF[6]_inst/O led_OBUF[7]_inst/O phy_reset_n_OBUF_inst/O phy_rx_clk_IBUF_inst/O phy_rx_ctl_IBUF_inst/O phy_rxd_IBUF[0]_inst/O phy_rxd_IBUF[1]_inst/O phy_rxd_IBUF[2]_inst/O phy_rxd_IBUF[3]_inst/O phy_tx_clk_OBUF_inst/O phy_tx_ctl_OBUF_inst/O phy_txd_OBUF[0]_inst/O phy_txd_OBUF[1]_inst/O phy_txd_OBUF[2]_inst/O phy_txd_OBUF[3]_inst/O reset_n_IBUF_inst/O uart_txd_OBUF_inst/O
+Q get_pins sync_reset_inst/*
+R 8 sync_reset_inst/Q[0] sync_reset_inst/SR[0] sync_reset_inst/clk_int sync_reset_inst/m_rst_sync3_reg sync_reset_inst/mmcm_locked sync_reset_inst/phy_reset_n_OBUF sync_reset_inst/rd_ptr_gray_reg sync_reset_inst/s_rst_sync3_reg
+Q get_pins sync_reset_inst/sync_reg_reg[0]/*
+R 5 sync_reset_inst/sync_reg_reg[0]/C sync_reset_inst/sync_reg_reg[0]/CE sync_reset_inst/sync_reg_reg[0]/D sync_reset_inst/sync_reg_reg[0]/PRE sync_reset_inst/sync_reg_reg[0]/Q
+Q get_pins sync_reset_inst/*/C
+R 4 sync_reset_inst/sync_reg_reg[0]/C sync_reset_inst/sync_reg_reg[1]/C sync_reset_inst/sync_reg_reg[2]/C sync_reset_inst/sync_reg_reg[3]/C
+Q get_pins clk_mmcm_inst/*
+R 69 md5:c8a914378c424183957c18cfd4ad0a9b
+Q get_pins -of_objects [get_cells clk_mmcm_inst]
+R 69 md5:c8a914378c424183957c18cfd4ad0a9b
+Q get_pins -of_objects [get_cells clk_mmcm_inst] -filter {!IS_CONNECTED}
+R 29 clk_mmcm_inst/CLKFBOUTB clk_mmcm_inst/CLKFBSTOPPED clk_mmcm_inst/CLKINSTOPPED clk_mmcm_inst/CLKOUT0B clk_mmcm_inst/CLKOUT1B clk_mmcm_inst/CLKOUT2B clk_mmcm_inst/CLKOUT3 clk_mmcm_inst/CLKOUT3B clk_mmcm_inst/CLKOUT4 clk_mmcm_inst/CLKOUT5 clk_mmcm_inst/CLKOUT6 clk_mmcm_inst/DO[0] clk_mmcm_inst/DO[10] clk_mmcm_inst/DO[11] clk_mmcm_inst/DO[12] clk_mmcm_inst/DO[13] clk_mmcm_inst/DO[14] clk_mmcm_inst/DO[15] clk_mmcm_inst/DO[1] clk_mmcm_inst/DO[2] clk_mmcm_inst/DO[3] clk_mmcm_inst/DO[4] clk_mmcm_inst/DO[5] clk_mmcm_inst/DO[6] clk_mmcm_inst/DO[7] clk_mmcm_inst/DO[8] clk_mmcm_inst/DO[9] clk_mmcm_inst/DRDY clk_mmcm_inst/PSDONE
+Q get_pins -of_objects [get_cells clk_mmcm_inst] -filter {IS_CONNECTED == 0}
+R 29 clk_mmcm_inst/CLKFBOUTB clk_mmcm_inst/CLKFBSTOPPED clk_mmcm_inst/CLKINSTOPPED clk_mmcm_inst/CLKOUT0B clk_mmcm_inst/CLKOUT1B clk_mmcm_inst/CLKOUT2B clk_mmcm_inst/CLKOUT3 clk_mmcm_inst/CLKOUT3B clk_mmcm_inst/CLKOUT4 clk_mmcm_inst/CLKOUT5 clk_mmcm_inst/CLKOUT6 clk_mmcm_inst/DO[0] clk_mmcm_inst/DO[10] clk_mmcm_inst/DO[11] clk_mmcm_inst/DO[12] clk_mmcm_inst/DO[13] clk_mmcm_inst/DO[14] clk_mmcm_inst/DO[15] clk_mmcm_inst/DO[1] clk_mmcm_inst/DO[2] clk_mmcm_inst/DO[3] clk_mmcm_inst/DO[4] clk_mmcm_inst/DO[5] clk_mmcm_inst/DO[6] clk_mmcm_inst/DO[7] clk_mmcm_inst/DO[8] clk_mmcm_inst/DO[9] clk_mmcm_inst/DRDY clk_mmcm_inst/PSDONE
+Q get_pins -of_objects [get_cells sync_reset_inst]
+R 8 sync_reset_inst/Q[0] sync_reset_inst/SR[0] sync_reset_inst/clk_int sync_reset_inst/m_rst_sync3_reg sync_reset_inst/mmcm_locked sync_reset_inst/phy_reset_n_OBUF sync_reset_inst/rd_ptr_gray_reg sync_reset_inst/s_rst_sync3_reg
+Q get_pins -leaf -of_objects [get_cells sync_reset_inst]
+R 8 sync_reset_inst/Q[0] sync_reset_inst/SR[0] sync_reset_inst/clk_int sync_reset_inst/m_rst_sync3_reg sync_reset_inst/mmcm_locked sync_reset_inst/phy_reset_n_OBUF sync_reset_inst/rd_ptr_gray_reg sync_reset_inst/s_rst_sync3_reg
+Q get_pins -of_objects [get_ports clk]
+E
+Q get_pins -leaf -of_objects [get_nets clk_int] -filter {DIRECTION == OUT}
+R 1 clk_bufg_inst/O
+Q get_pins -leaf -of_objects [get_nets sync_reset_inst/clk_int] -filter {DIRECTION == OUT}
+R 1 clk_bufg_inst/O
+Q get_pins -of_objects [get_nets sync_reset_inst/clk_int]
+R 5 sync_reset_inst/clk_int sync_reset_inst/sync_reg_reg[0]/C sync_reset_inst/sync_reg_reg[1]/C sync_reset_inst/sync_reg_reg[2]/C sync_reset_inst/sync_reg_reg[3]/C
+Q get_pins -hierarchical clk_bufg_inst/O
+R 1 clk_bufg_inst/O
+Q get_pins -hierarchical *bufg_inst/O
+R 4 clk90_bufg_inst/O clk_200_bufg_inst/O clk_bufg_inst/O clk_ibufg_inst/O
+Q get_pins -hierarchical clk_bufg_inst
+R 0
+Q get_pins -hierarchical CLKFBOUTB
+R 0
+Q get_pins -hierarchical CLKFB*
+R 0
+Q get_pins -hierarchical */CLKFB*
+R 4 clk_mmcm_inst/CLKFBIN clk_mmcm_inst/CLKFBOUT clk_mmcm_inst/CLKFBOUTB clk_mmcm_inst/CLKFBSTOPPED
+Q get_pins -hierarchical {sync_reg_reg[?]/C}
+R 4 sync_reset_inst/sync_reg_reg[0]/C sync_reset_inst/sync_reg_reg[1]/C sync_reset_inst/sync_reg_reg[2]/C sync_reset_inst/sync_reg_reg[3]/C
+Q get_pins -hierarchical {*[0]/PRE}
+R 3 core_inst/eth_mac_inst/eth_mac_1g_rgmii_inst/rgmii_phy_if_inst/rx_rst_reg_reg[0]/PRE core_inst/eth_mac_inst/eth_mac_1g_rgmii_inst/rgmii_phy_if_inst/tx_rst_reg_reg[0]/PRE sync_reset_inst/sync_reg_reg[0]/PRE
+Q get_pins -hierarchical -regexp {sync_reset_inst/.*/C}
+R 4 sync_reset_inst/sync_reg_reg[0]/C sync_reset_inst/sync_reg_reg[1]/C sync_reset_inst/sync_reg_reg[2]/C sync_reset_inst/sync_reg_reg[3]/C
+Q get_pins -hierarchical -regexp {.*sync_reg_reg\[0\]/C}
+R 1 sync_reset_inst/sync_reg_reg[0]/C
+Q get_pins -regexp {clk_bufg_inst/.*}
+R 2 clk_bufg_inst/I clk_bufg_inst/O
+Q get_pins -regexp {sync_reset_inst/sync_reg_reg\[0\]/C}
+R 1 sync_reset_inst/sync_reg_reg[0]/C
+Q get_pins -hierarchical -filter {NAME =~ clk_bufg_inst/*}
+R 2 clk_bufg_inst/I clk_bufg_inst/O
+Q get_pins -hierarchical -filter {REF_PIN_NAME == CLKFBOUTB}
+R 1 clk_mmcm_inst/CLKFBOUTB
+Q get_pins -filter {NAME =~ clk_bufg_inst/*}
+R 2 clk_bufg_inst/I clk_bufg_inst/O
+Q get_pins -filter {REF_PIN_NAME == O && NAME =~ clk*}
+R 4 clk90_bufg_inst/O clk_200_bufg_inst/O clk_bufg_inst/O clk_ibufg_inst/O
+Q get_pins clk_bufg_inst/* -filter {IS_LEAF}
+R 2 clk_bufg_inst/I clk_bufg_inst/O
+Q get_pins sync_reset_inst/* -filter {IS_LEAF}
+R 0
+Q get_pins sync_reset_inst/* -filter {!IS_LEAF && DIRECTION == IN}
+R 4 sync_reset_inst/clk_int sync_reset_inst/m_rst_sync3_reg sync_reset_inst/mmcm_locked sync_reset_inst/s_rst_sync3_reg
+Q get_pins -hierarchical -filter {PARENT_CELL == clk_bufg_inst}
+R 2 clk_bufg_inst/I clk_bufg_inst/O
+Q get_pins clk_mmcm_inst/DO
+R 16 clk_mmcm_inst/DO[0] clk_mmcm_inst/DO[10] clk_mmcm_inst/DO[11] clk_mmcm_inst/DO[12] clk_mmcm_inst/DO[13] clk_mmcm_inst/DO[14] clk_mmcm_inst/DO[15] clk_mmcm_inst/DO[1] clk_mmcm_inst/DO[2] clk_mmcm_inst/DO[3] clk_mmcm_inst/DO[4] clk_mmcm_inst/DO[5] clk_mmcm_inst/DO[6] clk_mmcm_inst/DO[7] clk_mmcm_inst/DO[8] clk_mmcm_inst/DO[9]
+Q get_pins clk_mmcm_inst/DO*
+R 16 clk_mmcm_inst/DO[0] clk_mmcm_inst/DO[10] clk_mmcm_inst/DO[11] clk_mmcm_inst/DO[12] clk_mmcm_inst/DO[13] clk_mmcm_inst/DO[14] clk_mmcm_inst/DO[15] clk_mmcm_inst/DO[1] clk_mmcm_inst/DO[2] clk_mmcm_inst/DO[3] clk_mmcm_inst/DO[4] clk_mmcm_inst/DO[5] clk_mmcm_inst/DO[6] clk_mmcm_inst/DO[7] clk_mmcm_inst/DO[8] clk_mmcm_inst/DO[9]
+Q get_pins clk_mmcm_inst/DO[*]
+R 16 clk_mmcm_inst/DO[0] clk_mmcm_inst/DO[10] clk_mmcm_inst/DO[11] clk_mmcm_inst/DO[12] clk_mmcm_inst/DO[13] clk_mmcm_inst/DO[14] clk_mmcm_inst/DO[15] clk_mmcm_inst/DO[1] clk_mmcm_inst/DO[2] clk_mmcm_inst/DO[3] clk_mmcm_inst/DO[4] clk_mmcm_inst/DO[5] clk_mmcm_inst/DO[6] clk_mmcm_inst/DO[7] clk_mmcm_inst/DO[8] clk_mmcm_inst/DO[9]
+Q get_pins -of_objects [get_cells clk_mmcm_inst] -filter {BUS_NAME == DO}
+R 16 clk_mmcm_inst/DO[0] clk_mmcm_inst/DO[10] clk_mmcm_inst/DO[11] clk_mmcm_inst/DO[12] clk_mmcm_inst/DO[13] clk_mmcm_inst/DO[14] clk_mmcm_inst/DO[15] clk_mmcm_inst/DO[1] clk_mmcm_inst/DO[2] clk_mmcm_inst/DO[3] clk_mmcm_inst/DO[4] clk_mmcm_inst/DO[5] clk_mmcm_inst/DO[6] clk_mmcm_inst/DO[7] clk_mmcm_inst/DO[8] clk_mmcm_inst/DO[9]
+Q get_pins -of_objects [get_cells clk_mmcm_inst] -filter {REF_PIN_NAME == DO}
+R 0
+Q get_nets -hierarchical -filter {BUS_NAME =~ *tdata*}
+R 467 md5:54259ebf14a13e82aeda56475a89f6ed
+Q get_nets -hierarchical -filter {BUS_NAME == ""}
+R 4372 md5:70b283e9c50c78518451ab6b853172fb
+Q get_nets core_inst/* -filter {PARENT_CELL == core_inst}
+R 292 md5:1b223b5f28ecc69a1deec1c30b94ab03
+Q get_pins -hierarchical -filter {NAME == clk_mmcm_inst/DI}
+R 0
+Q get_pins -hierarchical -filter {NAME =~ clk_mmcm_inst/DI}
+R 0
+Q get_pins -hierarchical -filter {NAME =~ clk_mmcm_inst/D?}
+R 0
+Q get_pins -hierarchical -filter {NAME =~ clk_mmcm_inst/DI*}
+R 16 clk_mmcm_inst/DI[0] clk_mmcm_inst/DI[10] clk_mmcm_inst/DI[11] clk_mmcm_inst/DI[12] clk_mmcm_inst/DI[13] clk_mmcm_inst/DI[14] clk_mmcm_inst/DI[15] clk_mmcm_inst/DI[1] clk_mmcm_inst/DI[2] clk_mmcm_inst/DI[3] clk_mmcm_inst/DI[4] clk_mmcm_inst/DI[5] clk_mmcm_inst/DI[6] clk_mmcm_inst/DI[7] clk_mmcm_inst/DI[8] clk_mmcm_inst/DI[9]
+Q get_cells -regexp {([a-z])[a-z]*_\1.*}
+R 1 idelayctrl_inst
+Q get_cells -hierarchical -regexp {.*/([a-z]+)_\1.*}
+R 12 core_inst/eth_axis_rx_inst/s_select_none_reg_i_1 core_inst/s_select_ip_reg_i_1 core_inst/s_select_udp_reg_i_1 core_inst/udp_complete_inst/ip_complete_inst/ip_inst/ip_eth_rx_inst/s_select_arp_reg_i_1 core_inst/udp_complete_inst/ip_complete_inst/ip_inst/ip_eth_rx_inst/s_select_ip_reg_i_1__0 core_inst/udp_complete_inst/ip_complete_inst/ip_inst/ip_eth_rx_inst/s_select_none_reg_i_2 core_inst/udp_complete_inst/ip_complete_inst/ip_inst/ip_eth_rx_inst/s_select_udp_reg_i_2 core_inst/udp_complete_inst/ip_complete_inst/s_select_arp_reg_reg core_inst/udp_complete_inst/ip_complete_inst/s_select_ip_reg_reg core_inst/udp_complete_inst/ip_complete_inst/s_select_none_reg_reg core_inst/udp_complete_inst/s_select_ip_reg_reg core_inst/udp_complete_inst/s_select_udp_reg_reg
+Q get_ports led[7:0]
+R 0
+Q get_ports {*}{led[0]}
+R 1 led[0]
+Q get_cells -hierarchical -filter {NOSUCH == 1 || NAME =~ clk_bufg*}
+R 1 clk_bufg_inst
+Q get_pins {clk_bufg_inst/O nosuch/O clk_bufg_inst/I clk_bufg_inst/O}
+R 3 clk_bufg_inst/I clk_bufg_inst/O clk_bufg_inst/O
+Q get_pins sync_reset_inst
+R 0
+Q get_ports led*
+R 8 led[0] led[1] led[2] led[3] led[4] led[5] led[6] led[7]
+Q get_ports {led[*]}
+R 8 led[0] led[1] led[2] led[3] led[4] led[5] led[6] led[7]
+Q get_ports {led[0] clk led[0]}
+R 3 clk led[0] led[0]
+Q get_ports -regexp {led.*}
+R 8 led[0] led[1] led[2] led[3] led[4] led[5] led[6] led[7]
+Q get_ports -regexp {led}
+R 8 led[0] led[1] led[2] led[3] led[4] led[5] led[6] led[7]
+Q get_ports -regexp -nocase {LED\[1\]}
+R 1 led[1]
+Q get_ports -quiet nosuch
+R 0
+Q get_ports nosuch
+R 0
+Q get_ports -filter {NAME == led}
+R 0
+Q get_ports -filter {BUS_NAME == led}
+R 8 led[0] led[1] led[2] led[3] led[4] led[5] led[6] led[7]
+Q get_ports -of_objects [get_pins clk_bufg_inst/O]
+E
+Q get_ports -scoped_to_current_instance clk
+R 1 clk
+Q all_inputs
+R 24 btnc btnd btnl btnr btnu clk phy_int_n phy_pme_n phy_rx_clk phy_rx_ctl phy_rxd[0] phy_rxd[1] phy_rxd[2] phy_rxd[3] reset_n sw[0] sw[1] sw[2] sw[3] sw[4] sw[5] sw[6] sw[7] uart_rxd
+Q all_outputs
+R 16 led[0] led[1] led[2] led[3] led[4] led[5] led[6] led[7] phy_reset_n phy_tx_clk phy_tx_ctl phy_txd[0] phy_txd[1] phy_txd[2] phy_txd[3] uart_txd
+Q all_clocks
+R 6 clk clk90_mmcm_out clk_200_mmcm_out clk_mmcm_out mmcm_clkfb phy_rx_clk
+Q get_clocks clk*
+R 4 clk clk90_mmcm_out clk_200_mmcm_out clk_mmcm_out
+Q get_clocks -regexp {c.k}
+R 1 clk
+Q all_fanin -flat -startpoints_only [get_pins sync_reset_inst/sync_reg_reg[0]/PRE]
+R 1 clk_mmcm_inst/LOCKED
+Q all_fanout -flat -endpoints_only [get_pins clk_mmcm_inst/LOCKED]
+R 4 sync_reset_inst/sync_reg_reg[0]/PRE sync_reset_inst/sync_reg_reg[1]/PRE sync_reset_inst/sync_reg_reg[2]/PRE sync_reset_inst/sync_reg_reg[3]/PRE
+Q all_fanout -flat -endpoints_only -only_cells [get_pins clk_mmcm_inst/LOCKED]
+R 4 sync_reset_inst/sync_reg_reg[0] sync_reset_inst/sync_reg_reg[1] sync_reset_inst/sync_reg_reg[2] sync_reset_inst/sync_reg_reg[3]
+Q filter [get_cells -hierarchical] {REF_NAME == BUFG}
+R 3 clk90_bufg_inst clk_200_bufg_inst clk_bufg_inst
+Q filter -regexp [get_cells -hierarchical] {REF_NAME =~ BU.G}
+R 3 clk90_bufg_inst clk_200_bufg_inst clk_bufg_inst
+Q lsort [get_cells clk*]
+R 5 clk90_bufg_inst clk_200_bufg_inst clk_bufg_inst clk_ibufg_inst clk_mmcm_inst
+Q llength [get_cells clk*]
+R 1 5
+Q llength [get_cells nosuch]
+R 1 0
+Q get_cells "clk_bufg_inst [get_cells clk90_bufg_inst]"
+R 2 clk90_bufg_inst clk_bufg_inst
+Q get_cells [list clk_bufg_inst [get_cells clk90_bufg_inst]]
+R 2 clk90_bufg_inst clk_bufg_inst
+Q get_pins [get_cells clk_bufg_inst]/O
+R 1 clk_bufg_inst/O
+Q get_pins -of_objects [get_cells nosuch]
+R 0
+Q get_pins -of_objects {}
+E
+Q get_cells -of_objects clk_bufg_inst/O
+E
+Q get_pins -of_objects clk_bufg_inst
+E
+Q get_nets -of_objects clk_bufg_inst/O
+E
+S current_instance sync_reset_inst
+Q get_cells
+R 10 sync_reset_inst/GND sync_reset_inst/VCC sync_reset_inst/phy_reset_n_OBUF_inst_i_1 sync_reset_inst/rd_ptr_reg_rep[11]_i_1__0 sync_reset_inst/sync_reg[3]_i_1 sync_reset_inst/sync_reg_reg[0] sync_reset_inst/sync_reg_reg[1] sync_reset_inst/sync_reg_reg[2] sync_reset_inst/sync_reg_reg[3] sync_reset_inst/wr_ptr_cur_reg[11]_i_1
+Q get_cells *
+R 10 sync_reset_inst/GND sync_reset_inst/VCC sync_reset_inst/phy_reset_n_OBUF_inst_i_1 sync_reset_inst/rd_ptr_reg_rep[11]_i_1__0 sync_reset_inst/sync_reg[3]_i_1 sync_reset_inst/sync_reg_reg[0] sync_reset_inst/sync_reg_reg[1] sync_reset_inst/sync_reg_reg[2] sync_reset_inst/sync_reg_reg[3] sync_reset_inst/wr_ptr_cur_reg[11]_i_1
+Q get_cells sync_reg_reg[0]
+R 1 sync_reset_inst/sync_reg_reg[0]
+Q get_cells sync_reset_inst/sync_reg_reg[0]
+R 0
+Q get_cells clk_bufg_inst
+R 0
+Q get_cells ../clk_bufg_inst
+R 1 clk_bufg_inst
+Q get_cells /clk_bufg_inst
+R 0
+Q get_cells -hierarchical -filter {NAME =~ sync_reset_inst/*[0]}
+R 1 sync_reset_inst/sync_reg_reg[0]
+Q get_cells -hierarchical -filter {NAME =~ sync_reg_reg[0]}
+R 0
+Q get_cells -hierarchical -filter {NAME =~ clk*}
+R 0
+Q get_cells -hierarchical -regexp {sync_reg_reg\[0\]}
+R 1 sync_reset_inst/sync_reg_reg[0]
+Q get_cells -hierarchical -regexp {sync_reset_inst/sync_reg_reg\[0\]}
+R 0
+Q get_cells -hierarchical -regexp -filter {NAME =~ sync_reset_inst/.*0.*}
+R 2 sync_reset_inst/rd_ptr_reg_rep[11]_i_1__0 sync_reset_inst/sync_reg_reg[0]
+Q get_pins
+R 32 sync_reset_inst/GND/G sync_reset_inst/VCC/P sync_reset_inst/phy_reset_n_OBUF_inst_i_1/I0 sync_reset_inst/phy_reset_n_OBUF_inst_i_1/O sync_reset_inst/rd_ptr_reg_rep[11]_i_1__0/I0 sync_reset_inst/rd_ptr_reg_rep[11]_i_1__0/I1 sync_reset_inst/rd_ptr_reg_rep[11]_i_1__0/O sync_reset_inst/sync_reg[3]_i_1/I0 sync_reset_inst/sync_reg[3]_i_1/O sync_reset_inst/sync_reg_reg[0]/C sync_reset_inst/sync_reg_reg[0]/CE sync_reset_inst/sync_reg_reg[0]/D sync_reset_inst/sync_reg_reg[0]/PRE sync_reset_inst/sync_reg_reg[0]/Q sync_reset_inst/sync_reg_reg[1]/C sync_reset_inst/sync_reg_reg[1]/CE sync_reset_inst/sync_reg_reg[1]/D sync_reset_inst/sync_reg_reg[1]/PRE sync_reset_inst/sync_reg_reg[1]/Q sync_reset_inst/sync_reg_reg[2]/C sync_reset_inst/sync_reg_reg[2]/CE sync_reset_inst/sync_reg_reg[2]/D sync_reset_inst/sync_reg_reg[2]/PRE sync_reset_inst/sync_reg_reg[2]/Q sync_reset_inst/sync_reg_reg[3]/C sync_reset_inst/sync_reg_reg[3]/CE sync_reset_inst/sync_reg_reg[3]/D sync_reset_inst/sync_reg_reg[3]/PRE sync_reset_inst/sync_reg_reg[3]/Q sync_reset_inst/wr_ptr_cur_reg[11]_i_1/I0 sync_reset_inst/wr_ptr_cur_reg[11]_i_1/I1 sync_reset_inst/wr_ptr_cur_reg[11]_i_1/O
+Q get_pins *
+R 32 sync_reset_inst/GND/G sync_reset_inst/VCC/P sync_reset_inst/phy_reset_n_OBUF_inst_i_1/I0 sync_reset_inst/phy_reset_n_OBUF_inst_i_1/O sync_reset_inst/rd_ptr_reg_rep[11]_i_1__0/I0 sync_reset_inst/rd_ptr_reg_rep[11]_i_1__0/I1 sync_reset_inst/rd_ptr_reg_rep[11]_i_1__0/O sync_reset_inst/sync_reg[3]_i_1/I0 sync_reset_inst/sync_reg[3]_i_1/O sync_reset_inst/sync_reg_reg[0]/C sync_reset_inst/sync_reg_reg[0]/CE sync_reset_inst/sync_reg_reg[0]/D sync_reset_inst/sync_reg_reg[0]/PRE sync_reset_inst/sync_reg_reg[0]/Q sync_reset_inst/sync_reg_reg[1]/C sync_reset_inst/sync_reg_reg[1]/CE sync_reset_inst/sync_reg_reg[1]/D sync_reset_inst/sync_reg_reg[1]/PRE sync_reset_inst/sync_reg_reg[1]/Q sync_reset_inst/sync_reg_reg[2]/C sync_reset_inst/sync_reg_reg[2]/CE sync_reset_inst/sync_reg_reg[2]/D sync_reset_inst/sync_reg_reg[2]/PRE sync_reset_inst/sync_reg_reg[2]/Q sync_reset_inst/sync_reg_reg[3]/C sync_reset_inst/sync_reg_reg[3]/CE sync_reset_inst/sync_reg_reg[3]/D sync_reset_inst/sync_reg_reg[3]/PRE sync_reset_inst/sync_reg_reg[3]/Q sync_reset_inst/wr_ptr_cur_reg[11]_i_1/I0 sync_reset_inst/wr_ptr_cur_reg[11]_i_1/I1 sync_reset_inst/wr_ptr_cur_reg[11]_i_1/O
+Q get_pins sync_reg_reg[0]/C
+R 1 sync_reset_inst/sync_reg_reg[0]/C
+Q get_pins -hierarchical sync_reg_reg[0]/C
+R 1 sync_reset_inst/sync_reg_reg[0]/C
+Q get_pins -hierarchical *
+R 32 sync_reset_inst/GND/G sync_reset_inst/VCC/P sync_reset_inst/phy_reset_n_OBUF_inst_i_1/I0 sync_reset_inst/phy_reset_n_OBUF_inst_i_1/O sync_reset_inst/rd_ptr_reg_rep[11]_i_1__0/I0 sync_reset_inst/rd_ptr_reg_rep[11]_i_1__0/I1 sync_reset_inst/rd_ptr_reg_rep[11]_i_1__0/O sync_reset_inst/sync_reg[3]_i_1/I0 sync_reset_inst/sync_reg[3]_i_1/O sync_reset_inst/sync_reg_reg[0]/C sync_reset_inst/sync_reg_reg[0]/CE sync_reset_inst/sync_reg_reg[0]/D sync_reset_inst/sync_reg_reg[0]/PRE sync_reset_inst/sync_reg_reg[0]/Q sync_reset_inst/sync_reg_reg[1]/C sync_reset_inst/sync_reg_reg[1]/CE sync_reset_inst/sync_reg_reg[1]/D sync_reset_inst/sync_reg_reg[1]/PRE sync_reset_inst/sync_reg_reg[1]/Q sync_reset_inst/sync_reg_reg[2]/C sync_reset_inst/sync_reg_reg[2]/CE sync_reset_inst/sync_reg_reg[2]/D sync_reset_inst/sync_reg_reg[2]/PRE sync_reset_inst/sync_reg_reg[2]/Q sync_reset_inst/sync_reg_reg[3]/C sync_reset_inst/sync_reg_reg[3]/CE sync_reset_inst/sync_reg_reg[3]/D sync_reset_inst/sync_reg_reg[3]/PRE sync_reset_inst/sync_reg_reg[3]/Q sync_reset_inst/wr_ptr_cur_reg[11]_i_1/I0 sync_reset_inst/wr_ptr_cur_reg[11]_i_1/I1 sync_reset_inst/wr_ptr_cur_reg[11]_i_1/O
+Q get_nets
+R 14 sync_reset_inst/<const0> sync_reset_inst/<const1> sync_reset_inst/Q[0] sync_reset_inst/SR[0] sync_reset_inst/clk_int sync_reset_inst/m_rst_sync3_reg sync_reset_inst/mmcm_locked sync_reset_inst/phy_reset_n_OBUF sync_reset_inst/rd_ptr_gray_reg sync_reset_inst/rst0 sync_reset_inst/s_rst_sync3_reg sync_reset_inst/sync_reg_reg_n_0_[0] sync_reset_inst/sync_reg_reg_n_0_[1] sync_reset_inst/sync_reg_reg_n_0_[2]
+Q get_nets clk_int
+R 1 sync_reset_inst/clk_int
+Q get_nets -hierarchical clk_int
+R 1 sync_reset_inst/clk_int
+Q get_nets -hierarchical -regexp {clk_int}
+R 1 sync_reset_inst/clk_int
+Q get_nets -segments clk_int
+R 59 md5:c00481a66d02ea2c3df7950ad39786ba
+Q get_nets -of_objects [get_pins sync_reg_reg[0]/C]
+R 1 sync_reset_inst/clk_int
+Q get_ports clk*
+R 1 clk
+Q get_ports -scoped_to_current_instance
+R 8 sync_reset_inst/Q[0] sync_reset_inst/SR[0] sync_reset_inst/clk_int sync_reset_inst/m_rst_sync3_reg sync_reset_inst/mmcm_locked sync_reset_inst/phy_reset_n_OBUF sync_reset_inst/rd_ptr_gray_reg sync_reset_inst/s_rst_sync3_reg
+Q get_ports -scoped_to_current_instance clk_int
+R 1 sync_reset_inst/clk_int
+Q get_ports -scoped_to_current_instance -no_traverse clk_int
+R 1 sync_reset_inst/clk_int
+Q get_ports -no_traverse clk_int
+R 0
+Q get_ports clk_int
+R 0
+Q get_pins -of_objects [get_ports -scoped_to_current_instance clk_int]
+E
+Q get_nets -of_objects [get_ports -scoped_to_current_instance clk_int]
+R 1 clk_int
+Q all_inputs
+R 24 btnc btnd btnl btnr btnu clk phy_int_n phy_pme_n phy_rx_clk phy_rx_ctl phy_rxd[0] phy_rxd[1] phy_rxd[2] phy_rxd[3] reset_n sw[0] sw[1] sw[2] sw[3] sw[4] sw[5] sw[6] sw[7] uart_rxd
+Q all_registers
+R 4 sync_reset_inst/sync_reg_reg[0] sync_reset_inst/sync_reg_reg[1] sync_reset_inst/sync_reg_reg[2] sync_reset_inst/sync_reg_reg[3]
+S current_instance ..
+S current_instance ..
+Q get_cells clk_bufg_inst
+R 1 clk_bufg_inst
+S current_instance core_inst/eth_mac_inst
+S current_instance ../../sync_reset_inst
+Q get_cells sync_reg_reg[0]
+R 1 sync_reset_inst/sync_reg_reg[0]
+S current_instance /
+Q get_cells clk_bufg_inst
+R 0
+S current_instance sync_reset_inst
+S current_instance -quiet nosuch
+Q get_cells sync_reg_reg[0]
+R 1 sync_reset_inst/sync_reg_reg[0]
+S current_instance [get_cells sync_reg_reg[0]]
+Q get_cells
+R 10 sync_reset_inst/GND sync_reset_inst/VCC sync_reset_inst/phy_reset_n_OBUF_inst_i_1 sync_reset_inst/rd_ptr_reg_rep[11]_i_1__0 sync_reset_inst/sync_reg[3]_i_1 sync_reset_inst/sync_reg_reg[0] sync_reset_inst/sync_reg_reg[1] sync_reset_inst/sync_reg_reg[2] sync_reset_inst/sync_reg_reg[3] sync_reset_inst/wr_ptr_cur_reg[11]_i_1
+S current_instance
+S current_instance [get_cells sync_reset_inst]
+Q get_cells sync_reg_reg[0]
+R 1 sync_reset_inst/sync_reg_reg[0]
+S current_instance .
+Q get_cells sync_reg_reg[0]
+R 1 sync_reset_inst/sync_reg_reg[0]
+S current_instance
+S current_instance clk_bufg_inst
+Q get_pins
+R 328 md5:2df906b46bf7da8177aba5fedee9da47
+S current_instance
+S current_instance core_inst eth_mac_inst
+S current_instance
+Q get_cells -hierarchical *bufg_inst -filter {REF_NAME == BUFG} clk90*
+E
+Q get_cells -of [get_pins clk_bufg_inst/O]
+R 1 clk_bufg_inst
+Q get_cells -of_object [get_pins clk_bufg_inst/O]
+R 1 clk_bufg_inst
+Q get_cells -of_obj [get_pins clk_bufg_inst/O]
+R 1 clk_bufg_inst
+Q get_cells -h clk_bufg_inst
+E
+Q get_cells -nosuchopt clk_bufg_inst
+E
+Q get_cells -filter {REF_NAME == BUFG} -hier
+R 3 clk90_bufg_inst clk_200_bufg_inst clk_bufg_inst
+Q get_cells -hier -filter
+E
+Q get_cells -hierarchical -filter {REF_NAME = BUFG}
+E
+Q get_cells -hierarchical -filter {}
+R 5531 md5:5427141e1290a2e3360b4bab3da45c89
+Q get_cells -hierarchical -regexp {[}
+E
+S current_instance
+Q get_pins -hierarchical *O
+R 4536 md5:33dd79ae96a4cd386bd96d6e2877fc38
+Q get_pins -hierarchical clk_bufg_inst*O
+R 1 clk_bufg_inst/O
+Q get_pins -hierarchical sync_reset_inst/sync_reg_reg[0]/C
+R 0
+Q get_pins -hierarchical {sync_reset_inst/*/C}
+R 0
+Q get_cells -hierarchical sync_reset_inst/sync_reg_reg[0]
+R 0
+Q get_cells -hierarchical */sync_reg_reg[0]
+R 0
+Q get_nets -hierarchical sync_reset_inst/clk_int
+R 0
+Q get_nets -hierarchical */clk_int
+R 0
+Q get_nets */clk_int
+R 2 core_inst/clk_int sync_reset_inst/clk_int
+Q get_nets {eth_mac_inst/tx_fifo/fifo_inst/*}
+R 2 eth_mac_inst/tx_fifo/fifo_inst/s_rst_sync3_reg eth_mac_inst/tx_fifo/fifo_inst/wr_ptr_gray_reg
+Q get_nets {eth_mac_inst/*}
+R 4 eth_mac_inst/rx_fifo/fifo_inst/m_rst_sync3_reg eth_mac_inst/rx_fifo/fifo_inst/rd_ptr_gray_reg eth_mac_inst/tx_fifo/fifo_inst/s_rst_sync3_reg eth_mac_inst/tx_fifo/fifo_inst/wr_ptr_gray_reg
+Q get_nets {eth_mac_inst*}
+R 4 eth_mac_inst/rx_fifo/fifo_inst/m_rst_sync3_reg eth_mac_inst/rx_fifo/fifo_inst/rd_ptr_gray_reg eth_mac_inst/tx_fifo/fifo_inst/s_rst_sync3_reg eth_mac_inst/tx_fifo/fifo_inst/wr_ptr_gray_reg
+Q get_nets eth_mac_inst/tx_fifo/fifo_inst/s_rst_sync3_reg
+R 1 eth_mac_inst/tx_fifo/fifo_inst/s_rst_sync3_reg
+Q get_nets -hierarchical {eth_mac_inst/tx_fifo/fifo_inst/s_*}
+R 1 eth_mac_inst/tx_fifo/fifo_inst/s_rst_sync3_reg
+Q get_cells -regexp {.*/sync_reg_reg\[0\]}
+R 1 sync_reset_inst/sync_reg_reg[0]
+Q get_cells -regexp {core_inst/.*}
+R 20 core_inst/GND core_inst/VCC core_inst/eth_axis_rx_inst core_inst/eth_axis_tx_inst core_inst/eth_mac_inst core_inst/led_reg_reg[0] core_inst/led_reg_reg[1] core_inst/led_reg_reg[2] core_inst/led_reg_reg[3] core_inst/led_reg_reg[4] core_inst/led_reg_reg[5] core_inst/led_reg_reg[6] core_inst/led_reg_reg[7] core_inst/match_cond_reg_reg core_inst/no_match_reg_reg core_inst/s_select_ip_reg_i_1 core_inst/s_select_udp_reg_i_1 core_inst/udp_complete_inst core_inst/udp_payload_fifo core_inst/valid_last_reg
+Q get_cells -regexp {core_inst/.*/.*}
+R 398 md5:42f2220c9166e9d86b42e1b91f71702c
+Q get_cells -regexp {sync_reset_inst.sync_reg_reg\[0\]}
+R 0
+Q get_cells -regexp {sync_reset_inst\/sync_reg_reg\[0\]}
+R 1 sync_reset_inst/sync_reg_reg[0]
+Q get_cells -regexp -nocase {CLK90_BUFG_INS.}
+R 1 clk90_bufg_inst
+Q get_cells -regexp {^clk90.*$}
+R 1 clk90_bufg_inst
+Q get_cells -regexp {clk(90|_200)_bufg_inst($|_.*)}
+R 2 clk90_bufg_inst clk_200_bufg_inst
+Q get_cells -regexp {clk\d+_bufg_ins(?:t|x)}
+R 1 clk90_bufg_inst
+Q get_pins -regexp {.*bufg_inst/O}
+R 4 clk90_bufg_inst/O clk_200_bufg_inst/O clk_bufg_inst/O clk_ibufg_inst/O
+Q get_pins -regexp {.*/O}
+R 27 clk90_bufg_inst/O clk_200_bufg_inst/O clk_bufg_inst/O clk_ibufg_inst/O led_OBUF[0]_inst/O led_OBUF[1]_inst/O led_OBUF[2]_inst/O led_OBUF[3]_inst/O led_OBUF[4]_inst/O led_OBUF[5]_inst/O led_OBUF[6]_inst/O led_OBUF[7]_inst/O phy_reset_n_OBUF_inst/O phy_rx_clk_IBUF_inst/O phy_rx_ctl_IBUF_inst/O phy_rxd_IBUF[0]_inst/O phy_rxd_IBUF[1]_inst/O phy_rxd_IBUF[2]_inst/O phy_rxd_IBUF[3]_inst/O phy_tx_clk_OBUF_inst/O phy_tx_ctl_OBUF_inst/O phy_txd_OBUF[0]_inst/O phy_txd_OBUF[1]_inst/O phy_txd_OBUF[2]_inst/O phy_txd_OBUF[3]_inst/O reset_n_IBUF_inst/O uart_txd_OBUF_inst/O
+Q get_pins -regexp {.*O}
+R 0
+Q get_pins -hierarchical -regexp {.*bufg_inst/O}
+R 4 clk90_bufg_inst/O clk_200_bufg_inst/O clk_bufg_inst/O clk_ibufg_inst/O
+Q get_nets -regexp {.*clk_int}
+R 1 clk_int
+Q get_nets -hierarchical -regexp {.*clk_int}
+R 34 clk_int core_inst/clk_int core_inst/eth_axis_rx_inst/clk_int core_inst/eth_axis_tx_inst/clk_int core_inst/eth_mac_inst/clk_int core_inst/eth_mac_inst/eth_mac_1g_rgmii_inst/clk_int core_inst/eth_mac_inst/eth_mac_1g_rgmii_inst/eth_mac_1g_inst/axis_gmii_tx_inst/clk_int core_inst/eth_mac_inst/eth_mac_1g_rgmii_inst/eth_mac_1g_inst/clk_int core_inst/eth_mac_inst/eth_mac_1g_rgmii_inst/rgmii_phy_if_inst/clk_int core_inst/eth_mac_inst/eth_mac_1g_rgmii_inst/rgmii_phy_if_inst/data_oddr_inst/clk_int core_inst/eth_mac_inst/rx_fifo/clk_int core_inst/eth_mac_inst/rx_fifo/fifo_inst/clk_int core_inst/eth_mac_inst/tx_fifo/clk_int core_inst/eth_mac_inst/tx_fifo/fifo_inst/clk_int core_inst/udp_complete_inst/clk_int core_inst/udp_complete_inst/ip_arb_mux_inst/arb_inst/clk_int core_inst/udp_complete_inst/ip_arb_mux_inst/clk_int core_inst/udp_complete_inst/ip_complete_inst/arp_inst/arp_cache_inst/clk_int core_inst/udp_complete_inst/ip_complete_inst/arp_inst/arp_eth_rx_inst/clk_int core_inst/udp_complete_inst/ip_complete_inst/arp_inst/arp_eth_tx_inst/clk_int core_inst/udp_complete_inst/ip_complete_inst/arp_inst/clk_int core_inst/udp_complete_inst/ip_complete_inst/clk_int core_inst/udp_complete_inst/ip_complete_inst/eth_arb_mux_inst/arb_inst/clk_int core_inst/udp_complete_inst/ip_complete_inst/eth_arb_mux_inst/clk_int core_inst/udp_complete_inst/ip_complete_inst/ip_inst/clk_int core_inst/udp_complete_inst/ip_complete_inst/ip_inst/ip_eth_rx_inst/clk_int core_inst/udp_complete_inst/ip_complete_inst/ip_inst/ip_eth_tx_inst/clk_int core_inst/udp_complete_inst/udp_inst/clk_int core_inst/udp_complete_inst/udp_inst/udp_checksum_gen_inst/clk_int core_inst/udp_complete_inst/udp_inst/udp_checksum_gen_inst/payload_fifo/clk_int core_inst/udp_complete_inst/udp_inst/udp_ip_rx_inst/clk_int core_inst/udp_complete_inst/udp_inst/udp_ip_tx_inst/clk_int core_inst/udp_payload_fifo/clk_int sync_reset_inst/clk_int
+Q get_cells -hierarchical -filter {SCOPED_NAME =~ sync_reset_inst/sync*}
+R 5 sync_reset_inst/sync_reg[3]_i_1 sync_reset_inst/sync_reg_reg[0] sync_reset_inst/sync_reg_reg[1] sync_reset_inst/sync_reg_reg[2] sync_reset_inst/sync_reg_reg[3]
+Q get_pins -hierarchical -filter {SCOPED_NAME =~ sync_reset_inst/*/C}
+R 4 sync_reset_inst/sync_reg_reg[0]/C sync_reset_inst/sync_reg_reg[1]/C sync_reset_inst/sync_reg_reg[2]/C sync_reset_inst/sync_reg_reg[3]/C
+Q get_cells -hierarchical -filter {NOSUCH_PROP != x}
+R 0
+Q get_cells -hierarchical -filter {NOSUCH_PROP !~ x*}
+R 0
+Q get_cells -hierarchical -filter {INIT =~ * && PARENT == sync_reset_inst}
+R 8 sync_reset_inst/phy_reset_n_OBUF_inst_i_1 sync_reset_inst/rd_ptr_reg_rep[11]_i_1__0 sync_reset_inst/sync_reg[3]_i_1 sync_reset_inst/sync_reg_reg[0] sync_reset_inst/sync_reg_reg[1] sync_reset_inst/sync_reg_reg[2] sync_reset_inst/sync_reg_reg[3] sync_reset_inst/wr_ptr_cur_reg[11]_i_1
+Q get_cells -hierarchical -filter {INIT =~ 1* && PARENT == sync_reset_inst}
+R 4 sync_reset_inst/sync_reg_reg[0] sync_reset_inst/sync_reg_reg[1] sync_reset_inst/sync_reg_reg[2] sync_reset_inst/sync_reg_reg[3]
+Q get_cells -hierarchical -filter {INIT == 1'h1 && PARENT == sync_reset_inst}
+R 6 sync_reset_inst/phy_reset_n_OBUF_inst_i_1 sync_reset_inst/sync_reg[3]_i_1 sync_reset_inst/sync_reg_reg[0] sync_reset_inst/sync_reg_reg[1] sync_reset_inst/sync_reg_reg[2] sync_reset_inst/sync_reg_reg[3]
+Q get_cells -hierarchical -filter {IS_SEQUENTIAL == "1" && PARENT == sync_reset_inst}
+R 4 sync_reset_inst/sync_reg_reg[0] sync_reset_inst/sync_reg_reg[1] sync_reset_inst/sync_reg_reg[2] sync_reset_inst/sync_reg_reg[3]
+Q get_cells -hierarchical -filter {IS_SEQUENTIAL != 1 && PARENT == sync_reset_inst}
+R 6 sync_reset_inst/GND sync_reset_inst/VCC sync_reset_inst/phy_reset_n_OBUF_inst_i_1 sync_reset_inst/rd_ptr_reg_rep[11]_i_1__0 sync_reset_inst/sync_reg[3]_i_1 sync_reset_inst/wr_ptr_cur_reg[11]_i_1
+Q get_cells -hierarchical -filter {IS_SEQUENTIAL == 2 && PARENT == sync_reset_inst}
+R 0
+Q get_cells -hierarchical -filter {PRIMITIVE_TYPE =~ * && PARENT == sync_reset_inst}
+R 10 sync_reset_inst/GND sync_reset_inst/VCC sync_reset_inst/phy_reset_n_OBUF_inst_i_1 sync_reset_inst/rd_ptr_reg_rep[11]_i_1__0 sync_reset_inst/sync_reg[3]_i_1 sync_reset_inst/sync_reg_reg[0] sync_reset_inst/sync_reg_reg[1] sync_reset_inst/sync_reg_reg[2] sync_reset_inst/sync_reg_reg[3] sync_reset_inst/wr_ptr_cur_reg[11]_i_1
+Q get_cells -hierarchical -filter {PRIMITIVE_SUBGROUP =~ * && PARENT == sync_reset_inst}
+R 10 sync_reset_inst/GND sync_reset_inst/VCC sync_reset_inst/phy_reset_n_OBUF_inst_i_1 sync_reset_inst/rd_ptr_reg_rep[11]_i_1__0 sync_reset_inst/sync_reg[3]_i_1 sync_reset_inst/sync_reg_reg[0] sync_reset_inst/sync_reg_reg[1] sync_reset_inst/sync_reg_reg[2] sync_reset_inst/sync_reg_reg[3] sync_reset_inst/wr_ptr_cur_reg[11]_i_1
+Q get_cells -hierarchical -filter {PRIMITIVE_GROUP == "" && NAME =~ *_inst}
+R 33 core_inst core_inst/eth_axis_rx_inst core_inst/eth_axis_tx_inst core_inst/eth_mac_inst core_inst/eth_mac_inst/eth_mac_1g_rgmii_inst core_inst/eth_mac_inst/eth_mac_1g_rgmii_inst/eth_mac_1g_inst core_inst/eth_mac_inst/eth_mac_1g_rgmii_inst/eth_mac_1g_inst/axis_gmii_rx_inst core_inst/eth_mac_inst/eth_mac_1g_rgmii_inst/eth_mac_1g_inst/axis_gmii_tx_inst core_inst/eth_mac_inst/eth_mac_1g_rgmii_inst/rgmii_phy_if_inst core_inst/eth_mac_inst/eth_mac_1g_rgmii_inst/rgmii_phy_if_inst/clk_oddr_inst core_inst/eth_mac_inst/eth_mac_1g_rgmii_inst/rgmii_phy_if_inst/data_oddr_inst core_inst/eth_mac_inst/eth_mac_1g_rgmii_inst/rgmii_phy_if_inst/rx_ssio_ddr_inst core_inst/eth_mac_inst/eth_mac_1g_rgmii_inst/rgmii_phy_if_inst/rx_ssio_ddr_inst/data_iddr_inst core_inst/eth_mac_inst/rx_fifo/fifo_inst core_inst/eth_mac_inst/tx_fifo/fifo_inst core_inst/udp_complete_inst core_inst/udp_complete_inst/ip_arb_mux_inst core_inst/udp_complete_inst/ip_arb_mux_inst/arb_inst core_inst/udp_complete_inst/ip_complete_inst core_inst/udp_complete_inst/ip_complete_inst/arp_inst core_inst/udp_complete_inst/ip_complete_inst/arp_inst/arp_cache_inst core_inst/udp_complete_inst/ip_complete_inst/arp_inst/arp_eth_rx_inst core_inst/udp_complete_inst/ip_complete_inst/arp_inst/arp_eth_tx_inst core_inst/udp_complete_inst/ip_complete_inst/eth_arb_mux_inst core_inst/udp_complete_inst/ip_complete_inst/eth_arb_mux_inst/arb_inst core_inst/udp_complete_inst/ip_complete_inst/ip_inst core_inst/udp_complete_inst/ip_complete_inst/ip_inst/ip_eth_rx_inst core_inst/udp_complete_inst/ip_complete_inst/ip_inst/ip_eth_tx_inst core_inst/udp_complete_inst/udp_inst core_inst/udp_complete_inst/udp_inst/udp_checksum_gen_inst core_inst/udp_complete_inst/udp_inst/udp_ip_rx_inst core_inst/udp_complete_inst/udp_inst/udp_ip_tx_inst sync_reset_inst
+Q get_cells -hierarchical -filter {LIB_CELL == BUFG}
+R 3 clk90_bufg_inst clk_200_bufg_inst clk_bufg_inst
+Q get_cells -hierarchical -filter {(REF_NAME == BUFG)}
+R 3 clk90_bufg_inst clk_200_bufg_inst clk_bufg_inst
+Q get_cells -hierarchical -filter {((REF_NAME == BUFG) || (REF_NAME == FDPE)) && (NAME =~ sync_reset_inst/* || NAME =~ clk90*)}
+R 5 clk90_bufg_inst sync_reset_inst/sync_reg_reg[0] sync_reset_inst/sync_reg_reg[1] sync_reset_inst/sync_reg_reg[2] sync_reset_inst/sync_reg_reg[3]
+Q get_cells -hierarchical -filter {NAME =~ *sync_reg_reg* && !IS_PRIMITIVE}
+R 0
+Q get_cells -hierarchical -filter "NAME =~ \"clk90*\" && REF_NAME==BUFG"
+R 1 clk90_bufg_inst
+Q get_cells -hierarchical -filter {REF_NAME == "BUFG"&&NAME =~ "clk90*"}
+R 1 clk90_bufg_inst
+Q get_cells -hierarchical -filter {REF_NAME == BUFG and NAME =~ clk90*}
+E
+Q get_cells -hierarchical -filter {REF_NAME == BUFG & NAME =~ clk90*}
+E
+Q get_cells -hierarchical -filter {REF_NAME == BUFG AND NAME =~ clk90*}
+E
+Q get_cells -hierarchical -filter {REF_NAME == {BUFG}}
+R 3 clk90_bufg_inst clk_200_bufg_inst clk_bufg_inst
+Q get_cells -hierarchical -filter {REF_NAME =~ BUFG|FDPE && PARENT == sync_reset_inst}
+E
+Q get_cells -hierarchical -filter {NAME =~ sync_reset_inst*[0]}
+R 1 sync_reset_inst/sync_reg_reg[0]
+Q get_cells -hierarchical -filter {IS_BLACKBOX}
+R 0
+Q get_cells -hierarchical -filter {IS_LEAF && PARENT == sync_reset_inst}
+R 0
+Q get_pins -of_objects [get_cells sync_reset_inst/sync_reg_reg[0]] -filter {IS_INVERTED}
+R 0
+Q get_pins -of_objects [get_cells sync_reset_inst/sync_reg_reg[0]] -filter {IS_INVERTED == 0}
+R 5 sync_reset_inst/sync_reg_reg[0]/C sync_reset_inst/sync_reg_reg[0]/CE sync_reset_inst/sync_reg_reg[0]/D sync_reset_inst/sync_reg_reg[0]/PRE sync_reset_inst/sync_reg_reg[0]/Q
+Q get_pins -of_objects [get_cells sync_reset_inst/sync_reg_reg[0]] -filter {IS_PRESET || IS_RESET}
+R 1 sync_reset_inst/sync_reg_reg[0]/PRE
+Q get_pins -of_objects [get_cells sync_reset_inst/sync_reg_reg[0]] -filter {IS_SETRESET || IS_CLEAR || IS_PRESET}
+R 1 sync_reset_inst/sync_reg_reg[0]/PRE
+Q get_pins -of_objects [get_cells sync_reset_inst/sync_reg_reg[0]] -filter {IS_CLOCK}
+R 1 sync_reset_inst/sync_reg_reg[0]/C
+Q get_pins -of_objects [get_cells sync_reset_inst/sync_reg_reg[0]] -filter {IS_ENABLE}
+R 1 sync_reset_inst/sync_reg_reg[0]/CE
+Q get_pins -of_objects [get_cells sync_reset_inst/sync_reg_reg[0]] -filter {REF_NAME == FDPE}
+R 5 sync_reset_inst/sync_reg_reg[0]/C sync_reset_inst/sync_reg_reg[0]/CE sync_reset_inst/sync_reg_reg[0]/D sync_reset_inst/sync_reg_reg[0]/PRE sync_reset_inst/sync_reg_reg[0]/Q
+Q get_pins -of_objects [get_cells sync_reset_inst/sync_reg_reg[0]] -filter {LIB_PIN_NAME == C}
+R 0
+Q get_pins -of_objects [get_cells sync_reset_inst/sync_reg_reg[0]] -filter {PARENT_CELL =~ *reg[0]}
+R 5 sync_reset_inst/sync_reg_reg[0]/C sync_reset_inst/sync_reg_reg[0]/CE sync_reset_inst/sync_reg_reg[0]/D sync_reset_inst/sync_reg_reg[0]/PRE sync_reset_inst/sync_reg_reg[0]/Q
+Q get_pins -of_objects [get_cells sync_reset_inst/sync_reg_reg[0]] -filter {DIRECTION == "IN"}
+R 4 sync_reset_inst/sync_reg_reg[0]/C sync_reset_inst/sync_reg_reg[0]/CE sync_reset_inst/sync_reg_reg[0]/D sync_reset_inst/sync_reg_reg[0]/PRE
+Q get_pins -of_objects [get_cells sync_reset_inst/sync_reg_reg[0]] -filter {DIRECTION == in}
+R 4 sync_reset_inst/sync_reg_reg[0]/C sync_reset_inst/sync_reg_reg[0]/CE sync_reset_inst/sync_reg_reg[0]/D sync_reset_inst/sync_reg_reg[0]/PRE
+Q get_pins -of_objects [get_cells {sync_reset_inst/sync_reg_reg[0] sync_reset_inst/sync_reg_reg[0]}]
+R 5 sync_reset_inst/sync_reg_reg[0]/C sync_reset_inst/sync_reg_reg[0]/CE sync_reset_inst/sync_reg_reg[0]/D sync_reset_inst/sync_reg_reg[0]/PRE sync_reset_inst/sync_reg_reg[0]/Q
+Q get_cells -of_objects [get_pins {clk_bufg_inst/O clk_bufg_inst/I}]
+R 1 clk_bufg_inst
+Q get_nets -of_objects [get_pins {sync_reset_inst/sync_reg_reg[0]/C sync_reset_inst/sync_reg_reg[1]/C}]
+R 1 sync_reset_inst/clk_int
+Q get_nets -of_objects [get_nets clk_int]
+E
+Q get_cells -of_objects [get_nets -segments clk_int] -filter {REF_NAME == BUFG}
+R 1 clk_bufg_inst
+Q get_pins -of_objects [get_nets -segments clk_int] -filter {DIRECTION == OUT}
+R 1 clk_bufg_inst/O
+Q get_pins -of_objects [get_nets clk_int] -filter {DIRECTION == OUT}
+R 1 clk_bufg_inst/O
+Q get_ports -of_objects [get_cells clk_ibufg_inst]
+R 1 clk
+Q get_ports -of_objects [get_nets clk_ibufg]
+R 0
+Q get_nets -of_objects [get_ports {clk btnu}]
+R 1 clk
+Q get_ports -filter {DIRECTION == IN && NAME =~ phy*}
+R 8 phy_int_n phy_pme_n phy_rx_clk phy_rx_ctl phy_rxd[0] phy_rxd[1] phy_rxd[2] phy_rxd[3]
+Q get_ports {clk nosuch btnu}
+R 2 btnu clk
+Q get_ports {phy_rxd}
+R 4 phy_rxd[0] phy_rxd[1] phy_rxd[2] phy_rxd[3]
+Q get_ports {phy_rxd[0] phy_rxd[3]}
+R 2 phy_rxd[0] phy_rxd[3]
+Q get_ports {phy_rxd[4]}
+R 0
+Q get_ports phy_rxd[?]
+E
+Q get_ports -regexp {phy_rxd\[[0-2]\]}
+R 3 phy_rxd[0] phy_rxd[1] phy_rxd[2]
+Q get_pins clk_mmcm_inst/DI[*]
+R 16 clk_mmcm_inst/DI[0] clk_mmcm_inst/DI[10] clk_mmcm_inst/DI[11] clk_mmcm_inst/DI[12] clk_mmcm_inst/DI[13] clk_mmcm_inst/DI[14] clk_mmcm_inst/DI[15] clk_mmcm_inst/DI[1] clk_mmcm_inst/DI[2] clk_mmcm_inst/DI[3] clk_mmcm_inst/DI[4] clk_mmcm_inst/DI[5] clk_mmcm_inst/DI[6] clk_mmcm_inst/DI[7] clk_mmcm_inst/DI[8] clk_mmcm_inst/DI[9]
+Q get_pins {clk_mmcm_inst/DI[3]}
+R 1 clk_mmcm_inst/DI[3]
+Q get_pins clk_mmcm_inst/D?
+R 32 clk_mmcm_inst/DI[0] clk_mmcm_inst/DI[10] clk_mmcm_inst/DI[11] clk_mmcm_inst/DI[12] clk_mmcm_inst/DI[13] clk_mmcm_inst/DI[14] clk_mmcm_inst/DI[15] clk_mmcm_inst/DI[1] clk_mmcm_inst/DI[2] clk_mmcm_inst/DI[3] clk_mmcm_inst/DI[4] clk_mmcm_inst/DI[5] clk_mmcm_inst/DI[6] clk_mmcm_inst/DI[7] clk_mmcm_inst/DI[8] clk_mmcm_inst/DI[9] clk_mmcm_inst/DO[0] clk_mmcm_inst/DO[10] clk_mmcm_inst/DO[11] clk_mmcm_inst/DO[12] clk_mmcm_inst/DO[13] clk_mmcm_inst/DO[14] clk_mmcm_inst/DO[15] clk_mmcm_inst/DO[1] clk_mmcm_inst/DO[2] clk_mmcm_inst/DO[3] clk_mmcm_inst/DO[4] clk_mmcm_inst/DO[5] clk_mmcm_inst/DO[6] clk_mmcm_inst/DO[7] clk_mmcm_inst/DO[8] clk_mmcm_inst/DO[9]
+Q get_pins -hierarchical clk_mmcm_inst/DI
+R 16 clk_mmcm_inst/DI[0] clk_mmcm_inst/DI[10] clk_mmcm_inst/DI[11] clk_mmcm_inst/DI[12] clk_mmcm_inst/DI[13] clk_mmcm_inst/DI[14] clk_mmcm_inst/DI[15] clk_mmcm_inst/DI[1] clk_mmcm_inst/DI[2] clk_mmcm_inst/DI[3] clk_mmcm_inst/DI[4] clk_mmcm_inst/DI[5] clk_mmcm_inst/DI[6] clk_mmcm_inst/DI[7] clk_mmcm_inst/DI[8] clk_mmcm_inst/DI[9]
+Q get_pins -regexp {clk_mmcm_inst/DI}
+R 16 clk_mmcm_inst/DI[0] clk_mmcm_inst/DI[10] clk_mmcm_inst/DI[11] clk_mmcm_inst/DI[12] clk_mmcm_inst/DI[13] clk_mmcm_inst/DI[14] clk_mmcm_inst/DI[15] clk_mmcm_inst/DI[1] clk_mmcm_inst/DI[2] clk_mmcm_inst/DI[3] clk_mmcm_inst/DI[4] clk_mmcm_inst/DI[5] clk_mmcm_inst/DI[6] clk_mmcm_inst/DI[7] clk_mmcm_inst/DI[8] clk_mmcm_inst/DI[9]
+Q get_pins -regexp {clk_mmcm_inst/DI\[1\d\]}
+R 6 clk_mmcm_inst/DI[10] clk_mmcm_inst/DI[11] clk_mmcm_inst/DI[12] clk_mmcm_inst/DI[13] clk_mmcm_inst/DI[14] clk_mmcm_inst/DI[15]
+Q get_cells [get_cells clk_bufg_inst]
+R 1 clk_bufg_inst
+Q get_cells [get_pins clk_bufg_inst/O]
+R 0
+Q get_pins [get_pins clk_bufg_inst/O]
+R 1 clk_bufg_inst/O
+Q get_cells -hierarchical [get_cells clk_bufg_inst]
+R 1 clk_bufg_inst
+Q get_cells [get_cells -hierarchical sync_reg_reg[0]]
+R 1 sync_reset_inst/sync_reg_reg[0]
+Q get_cells [list]
+R 0
+Q get_cells ""
+R 0
+Q get_cells " clk_bufg_inst  clk90_bufg_inst "
+R 2 clk90_bufg_inst clk_bufg_inst
+Q get_cells {{clk_bufg_inst} clk90_bufg_inst}
+R 2 clk90_bufg_inst clk_bufg_inst
+Q get_cells sync_reset_inst/
+R 0
+Q get_cells /sync_reset_inst
+R 0
+Q get_cells sync_reset_inst//sync_reg_reg[0]
+R 0
+S current_instance sync_reset_inst
+Q get_cells -hierarchical -filter {SCOPED_NAME =~ sync_reg_reg*}
+R 4 sync_reset_inst/sync_reg_reg[0] sync_reset_inst/sync_reg_reg[1] sync_reset_inst/sync_reg_reg[2] sync_reset_inst/sync_reg_reg[3]
+Q get_cells -hierarchical -filter {SCOPED_NAME =~ sync_reset_inst/*}
+R 0
+Q get_pins -hierarchical -filter {SCOPED_NAME == sync_reg_reg[0]/C}
+R 1 sync_reset_inst/sync_reg_reg[0]/C
+Q get_pins -filter {SCOPED_NAME =~ sync_reg_reg[?]/C}
+R 4 sync_reset_inst/sync_reg_reg[0]/C sync_reset_inst/sync_reg_reg[1]/C sync_reset_inst/sync_reg_reg[2]/C sync_reset_inst/sync_reg_reg[3]/C
+Q get_nets -hierarchical -filter {SCOPED_NAME =~ clk*}
+R 1 sync_reset_inst/clk_int
+Q get_cells [get_cells sync_reg_reg[0]]
+R 1 sync_reset_inst/sync_reg_reg[0]
+Q get_pins [get_pins sync_reg_reg[0]/C]
+R 1 sync_reset_inst/sync_reg_reg[0]/C
+Q get_pins [get_cells sync_reg_reg[0]]/C
+R 0
+Q get_cells -regexp {sync_reg.*}
+R 5 sync_reset_inst/sync_reg[3]_i_1 sync_reset_inst/sync_reg_reg[0] sync_reset_inst/sync_reg_reg[1] sync_reset_inst/sync_reg_reg[2] sync_reset_inst/sync_reg_reg[3]
+Q get_pins -regexp {sync_reg_reg.*/C}
+R 4 sync_reset_inst/sync_reg_reg[0]/C sync_reset_inst/sync_reg_reg[1]/C sync_reset_inst/sync_reg_reg[2]/C sync_reset_inst/sync_reg_reg[3]/C
+Q get_pins -hierarchical -regexp {sync_reg_reg.*/C}
+R 4 sync_reset_inst/sync_reg_reg[0]/C sync_reset_inst/sync_reg_reg[1]/C sync_reset_inst/sync_reg_reg[2]/C sync_reset_inst/sync_reg_reg[3]/C
+Q get_nets -regexp {clk.*}
+R 1 sync_reset_inst/clk_int
+Q get_cells ../core_inst/*
+R 20 core_inst/GND core_inst/VCC core_inst/eth_axis_rx_inst core_inst/eth_axis_tx_inst core_inst/eth_mac_inst core_inst/led_reg_reg[0] core_inst/led_reg_reg[1] core_inst/led_reg_reg[2] core_inst/led_reg_reg[3] core_inst/led_reg_reg[4] core_inst/led_reg_reg[5] core_inst/led_reg_reg[6] core_inst/led_reg_reg[7] core_inst/match_cond_reg_reg core_inst/no_match_reg_reg core_inst/s_select_ip_reg_i_1 core_inst/s_select_udp_reg_i_1 core_inst/udp_complete_inst core_inst/udp_payload_fifo core_inst/valid_last_reg
+Q get_cells ../*bufg_inst
+R 4 clk90_bufg_inst clk_200_bufg_inst clk_bufg_inst clk_ibufg_inst
+Q get_cells -hierarchical ../clk_bufg_inst
+R 0
+Q get_nets ../clk_int
+R 1 clk_int
+Q get_pins ../clk_bufg_inst/O
+R 1 clk_bufg_inst/O
+Q get_ports clk
+R 1 clk
+S current_instance -quiet
+Q get_cells clk_bufg_inst
+R 1 clk_bufg_inst
+S current_instance sync_reset_inst
+S current_instance -quiet ..
+Q get_cells clk_bufg_inst
+R 1 clk_bufg_inst
+Q expr 1/2
+R 1 0
+Q expr 1.0/2
+R 1 0.5
+Q expr 3*0.5
+R 1 1.5
+Q expr {4.000*2}
+R 1 8.0
+Q expr 10/4+1
+R 1 3
+Q expr 2**3
+R 1 8
+Q expr {5 > 3 ? "a" : "b"}
+R 1 a
+Q expr 1e3
+R 1 1000.0
+Q expr 6.4/2
+R 1 3.2
+Q expr 0x10+1
+R 1 17
+Q expr {(1 << 3) * 1.25}
+R 1 10.0
+Q expr {5 & 3 | 8}
+R 1 9
+Q expr {6 ^ 3 & 1}
+R 1 7
+Q expr {~5 >> 1}
+R 1 -3
+Q expr {1 < 2 << 1}
+R 1 1
+Q expr {round(2.6)}
+R 1 3
+Q expr {max(1.5,2)}
+R 1 2

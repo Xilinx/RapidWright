@@ -21,7 +21,7 @@
  *
  */
 
-package com.xilinx.rapidwright.timing.clock;
+package com.xilinx.rapidwright.design.xdc;
 
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -45,10 +45,10 @@ import com.xilinx.rapidwright.edif.EDIFNetlist;
 import com.xilinx.rapidwright.edif.EDIFTools;
 
 /**
- * The object queries of the XDC reader (XdcObjectFinder, with its netlist index, and the query cache of
- * XdcInterpreter): one test per query form on a hierarchical netlist, and the same results whatever the parallelism.
+ * The object queries of the XDC reader: one test per query form on a hierarchical netlist, and the same results
+ * whatever the parallelism of the index of the netlist.
  */
-public class TestXdcObjectFinder {
+public class TestXdcInterpreter {
 
     /** Groups and flip-flops per group of the large block: more cells than the parallel scan threshold */
     private static final int GROUPS = 40;
@@ -101,22 +101,28 @@ public class TestXdcObjectFinder {
     }
 
     /** The names of the objects each "probe" command of a script gets, and the warnings */
-    private static final class Probe {
+    private static final class Probe implements XdcInterpreter.Handler {
         final List<List<String>> results = new ArrayList<>();
         final Map<String, Integer> warnings = new LinkedHashMap<>();
 
         Probe(EDIFNetlist netlist, String... lines) {
-            XdcInterpreter interp = new XdcInterpreter(new XdcObjectFinder(netlist), (name, args, index) -> {
-                if (!name.equals("probe")) {
-                    return;
-                }
-                List<String> names = new ArrayList<>();
-                for (Object o : (List<?>) args.get(0)) {
-                    names.add(((XdcObject) o).getName());
-                }
-                results.add(names);
-            }, warnings);
-            interp.evalScript(String.join("\n", lines));
+            new XdcInterpreter(netlist, warnings, this).read(Arrays.asList(lines));
+        }
+
+        @Override
+        public boolean reads(String command, String property) {
+            return command.equals("probe");
+        }
+
+        @Override
+        public void handle(XdcInterpreter.Command command) {
+            List<Object> args = command.evaluate();
+            if (!command.getName().equals("probe") || args == null) return;
+            List<String> names = new ArrayList<>();
+            for (Object o : args.get(0) instanceof List ? (List<?>) args.get(0) : args) {
+                names.add(XdcInterpreter.toText(o));
+            }
+            results.add(names);
         }
     }
 
@@ -130,14 +136,6 @@ public class TestXdcObjectFinder {
         List<String> e = new ArrayList<>(Arrays.asList(expected));
         Collections.sort(e);
         Assertions.assertEquals(e, sorted(actual));
-    }
-
-    /**
-     * Checks results in order: cells are listed by local name, the local names in the order a depth-first traversal
-     * meets them (see XdcObjectFinder.Index)
-     */
-    private static void assertOrdered(List<String> actual, String... expected) {
-        Assertions.assertEquals(Arrays.asList(expected), actual);
     }
 
     /** One query per line, as "probe [query]", with current_instance lines in between */
@@ -192,7 +190,7 @@ public class TestXdcObjectFinder {
 
     private static void checkResults(List<List<String>> r) {
         Assertions.assertEquals(31, r.size());
-        assertOrdered(r.get(0), "r0", "u1/r0", "u2/r0", "u0/r0");
+        assertNames(r.get(0), "r0", "u1/r0", "u2/r0", "u0/r0");
         // As in Vivado, a -hierarchical pattern does not match a path across levels
         assertNames(r.get(1));
         // A literal local name with '/'
@@ -204,11 +202,11 @@ public class TestXdcObjectFinder {
         assertNames(r.get(6), "u0/sub/flat/x_reg", "u1/sub/flat/x_reg", "u2/sub/flat/x_reg");
         assertNames(r.get(7), "u0/r0", "u0/r1", "u1/r0", "u1/r1", "u2/r0");
         assertNames(r.get(8), "u0/sub/flat/x_reg");
-        // Without -hierarchical, -regexp matches the children of the current instance only
-        assertNames(r.get(9));
-        assertOrdered(r.get(10), "u1/r0", "u0/r0", "u1/r1", "u0/r1");
+        // Without -hierarchical, -regexp matches level by level too
+        assertNames(r.get(9), "u0/r0", "u0/r1", "u1/r0", "u1/r1");
+        assertNames(r.get(10), "u1/r0", "u0/r0", "u1/r1", "u0/r1");
         assertNames(r.get(11), "u0/r0", "u0/r1");
-        assertOrdered(r.get(12), "u1/sub/flat/x_reg", "u2/sub/flat/x_reg", "u0/sub/flat/x_reg", "u1/sub/q_reg",
+        assertNames(r.get(12), "u1/sub/flat/x_reg", "u2/sub/flat/x_reg", "u0/sub/flat/x_reg", "u1/sub/q_reg",
                 "u2/sub/q_reg", "u0/sub/q_reg");
         List<String> g = new ArrayList<>();
         for (int i = 0; i < GROUPS; i++) {
@@ -221,7 +219,7 @@ public class TestXdcObjectFinder {
         Assertions.assertEquals(ALL_FLOPS + 2, r.get(14).size());
         Assertions.assertTrue(r.get(14).contains("u0/sub") && r.get(14).contains("big/g39/f511_reg"));
         Assertions.assertEquals(ALL_FLOPS, r.get(15).size());
-        assertOrdered(r.get(16), "u0/r0/D", "u0/r1/D", "u0/d_reg[0]/D", "u0/sub/flat/x_reg/D", "u0/sub/q_reg/D");
+        assertNames(r.get(16), "u0/r0/D", "u0/r1/D", "u0/d_reg[0]/D", "u0/sub/flat/x_reg/D", "u0/sub/q_reg/D");
         assertNames(r.get(17), "u0/r0/C");
         assertNames(r.get(18), "u0/sub/q_reg/D", "u1/sub/q_reg/D", "u2/sub/q_reg/D");
         assertNames(r.get(19), "u0/sub/q_reg/D", "u1/sub/q_reg/D", "u2/sub/q_reg/D");
@@ -253,7 +251,7 @@ public class TestXdcObjectFinder {
 
     /**
      * The index and the scans run in the pool of the caller: the same results, in the same order, at 1 to N threads.
-     * It takes seconds; the timeout makes a hang in a pool of one thread (see XdcObjectFinder.sort) a failure.
+     * The timeout makes a hang in a pool of one thread a failure.
      */
     @Test
     @Timeout(120)
@@ -292,7 +290,7 @@ public class TestXdcObjectFinder {
                 "probe [get_cells r0]");
         Assertions.assertEquals(2, p.warnings.get("get_cells with an unknown or ambiguous option -bogus (not valid)"));
         Assertions.assertEquals(2, p.warnings.get("probe with an object query that is not valid (ignored)"));
-        Assertions.assertEquals(2, p.warnings.get("-filter property NOSUCH not in the netlist (empty result)"));
+        Assertions.assertEquals(2, p.warnings.get("-filter property NOSUCH not in the netlist (no object has it)"));
         Assertions.assertEquals(4, p.results.size());
         assertNames(p.results.get(0));
         Assertions.assertEquals(p.results.get(0), p.results.get(1));
@@ -321,7 +319,7 @@ public class TestXdcObjectFinder {
 
     /**
      * A bus name stands for the bits of the bus, as in Vivado: get_pins of a leaf cell's bus (CARRY8 S[7:0], O[7:0],
-     * bits 7..4 connected) or of a hierarchical cell's bus port gives its connected bit pins
+     * bits 7..4 connected) or of a hierarchical cell's bus port gives its bit pins, connected or not
      */
     @Test
     public void testBusNamePins() {
@@ -351,11 +349,14 @@ public class TestXdcObjectFinder {
                 "probe [get_pins -hierarchical */st]",
                 "probe [get_pins c0/D]",
                 "probe [get_pins u_ip/en]");
-        assertNames(p.results.get(0), "c0/S[4]", "c0/S[5]", "c0/S[6]", "c0/S[7]");
+        String[] bits = new String[8];
+        for (int i = 0; i < 8; i++) bits[i] = "c0/S[" + i + "]";
+        assertNames(p.results.get(0), bits);
         assertNames(p.results.get(1), "u_ip/st[0]", "u_ip/st[1]", "u_ip/st[2]", "u_ip/st[3]");
         assertNames(p.results.get(2), "c0/S[5]");
         assertNames(p.results.get(3), "c0/CI");
-        assertNames(p.results.get(4), "c0/O[4]", "c0/O[5]", "c0/O[6]", "c0/O[7]");
+        for (int i = 0; i < 8; i++) bits[i] = "c0/O[" + i + "]";
+        assertNames(p.results.get(4), bits);
         assertNames(p.results.get(5), "u_ip/st[0]", "u_ip/st[1]", "u_ip/st[2]", "u_ip/st[3]");
         assertNames(p.results.get(6));
         assertNames(p.results.get(7), "u_ip/en");
@@ -407,8 +408,7 @@ public class TestXdcObjectFinder {
         assertNames(p.results.get(0), "clk", "dn");
         List<String> topPins = new ArrayList<>();
         for (String c : new String[]{"r0", "u0x"}) {
-            topPins.add(c + "/C");
-            topPins.add(c + "/D");
+            for (String pin : new String[]{"C", "CE", "D", "Q", "R"}) topPins.add(c + "/" + pin);
         }
         assertNames(p.results.get(1), topPins.toArray(new String[0]));
         Assertions.assertEquals(p.results.get(1), p.results.get(2));
@@ -416,7 +416,9 @@ public class TestXdcObjectFinder {
             assertNames(p.results.get(i));
         }
         assertNames(p.results.get(6), "u0/clk", "u0/sub/clk");
-        assertNames(p.results.get(7), "u0/r0/C", "u0/r0/D", "u0/r1/C", "u0/r1/D", "u0/d_reg[0]/C", "u0/d_reg[0]/D");
+        // (the hierarchical cell u0/sub has no pins)
+        Assertions.assertEquals(15, p.results.get(7).size());
+        Assertions.assertTrue(p.results.get(7).contains("u0/d_reg[0]/CE"));
     }
 
     /**
@@ -446,6 +448,51 @@ public class TestXdcObjectFinder {
         Assertions.assertEquals(2, p.warnings.get("current_instance of a cell that is not found (unchanged)"));
     }
 
+    /** A filter that names the instance the cells are in finds what searching all of the netlist does */
+    @Test
+    public void testCellsOfParent() {
+        List<String> lines = new ArrayList<>();
+        for (String instance : new String[]{"", "u0", "u0/sub"}) {
+            if (!instance.isEmpty()) lines.add("current_instance -quiet; current_instance " + instance);
+            for (String pattern : new String[]{"", "*", "r?", "*x_reg", "flat/x_reg", "nosuch", "-regexp {.*/r[01]}",
+                    "-regexp {.*q_reg}", "-regexp {(sub/)?flat/.*}", "-regexp -nocase {.*/F1._REG}"}) {
+                for (String parent : new String[]{"u0", "u1/sub", "u0/sub", "big/g3", "u0/sub/", "u?", "r0", "nosuch",
+                        "\"\""}) {
+                    String get = "probe [get_cells -quiet -hierarchical " + pattern + " -filter {";
+                    lines.add(get + "PARENT == " + parent + "}]");
+                    lines.add(get + "REF_NAME == FDRE && PARENT == " + parent + "}]");
+                    // (either of two is not known to name one instance)
+                    lines.add(get + "PARENT == " + parent + " || PARENT == " + parent + "}]");
+                }
+            }
+        }
+        Probe p = new Probe(hierNetlist(), lines.toArray(new String[0]));
+        int found = 0;
+        for (int i = 0; i < p.results.size(); i += 3) {
+            List<String> all = p.results.get(i + 2);
+            Assertions.assertEquals(all, p.results.get(i));
+            List<String> flops = new ArrayList<>(all);
+            flops.removeAll(Arrays.asList("u0", "u1", "u2", "big", "u0/sub", "u1/sub", "u2/sub"));
+            Assertions.assertEquals(flops, p.results.get(i + 1));
+            if (!all.isEmpty()) found++;
+        }
+        Assertions.assertEquals(3 * 3 * 10 * 9, p.results.size());
+        Assertions.assertTrue(found > 30, found + " queries with results");
+        assertNames(p.results.get(0), "u0/r0", "u0/r1", "u0/d_reg[0]", "u0/sub");
+
+        // An instance of a flattened hierarchy beside the current instance, not in it
+        EDIFNetlist netlist = hierNetlist();
+        netlist.getTopCell().createChildCellInst("u0/v", netlist.getTopCell().getCellInst("u2").getCellType());
+        p = new Probe(netlist,
+                "probe [get_cells -hierarchical r0 -filter {PARENT == u0/v}]",
+                "current_instance u0",
+                "probe [get_cells -hierarchical r0 -filter {PARENT == u0/v}]",
+                "probe [get_cells -hierarchical -regexp {.*r0} -filter {PARENT == u0/v}]");
+        assertNames(p.results.get(0), "u0/v/r0");
+        assertNames(p.results.get(1));
+        assertNames(p.results.get(2));
+    }
+
     /**
      * -filter: a trailing token or an unbalanced parenthesis is a syntax error; == is case-sensitive; a property that
      * no cell of the netlist has (e.g. one that Vivado computes) matches nothing, also when negated; all as in Vivado
@@ -459,19 +506,21 @@ public class TestXdcObjectFinder {
                 "probe [get_cells -hierarchical -filter {REF_NAME == fdre}]",
                 "probe [get_cells -hierarchical -filter {PRIMITIVE_LEVEL != INTERNAL}]",
                 "probe [get_cells -hierarchical -filter {IS_SEQUENTIAL && CLASS != cell}]",
-                "probe [get_cells -hierarchical -filter {NAME =~ u0/* && !(NOSUCH_PROP == x)}]",
+                "probe [get_cells -hierarchical -filter {NAME =~ u0/* && !NOSUCH_PROP}]",
+                "probe [get_cells -hierarchical -filter {NAME =~ u0/* && !(REF_NAME == x)}]",
                 "probe [get_cells u0/* -filter {ref_name == blk2 || REF_NAME == inner}]");
-        // A syntax error is an error of the query: the command using it is not applied
+        // A syntax error (also a '!' that is not before a property) is an error of the query: the command using it is
+        // not applied
         Assertions.assertEquals(5, p.results.size());
         for (int i = 0; i < 4; i++) {
             assertNames(p.results.get(i));
         }
         assertNames(p.results.get(4), "u0/sub");
-        Assertions.assertEquals(3, p.warnings.get("get_cells -filter with a syntax error (not valid)"));
-        Assertions.assertEquals(3, p.warnings.get("probe with an object query that is not valid (ignored)"));
-        Assertions.assertEquals(1, p.warnings.get("-filter property PRIMITIVE_LEVEL not in the netlist (empty result)"));
-        Assertions.assertEquals(1, p.warnings.get("-filter property CLASS not in the netlist (empty result)"));
-        Assertions.assertEquals(1, p.warnings.get("-filter property NOSUCH_PROP not in the netlist (empty result)"));
+        Assertions.assertEquals(4, p.warnings.get("get_cells -filter with a syntax error (not valid)"));
+        Assertions.assertEquals(4, p.warnings.get("probe with an object query that is not valid (ignored)"));
+        Assertions.assertEquals(1, p.warnings.get("-filter property PRIMITIVE_LEVEL not in the netlist (no object has it)"));
+        Assertions.assertEquals(1, p.warnings.get("-filter property CLASS not in the netlist (no object has it)"));
+        Assertions.assertEquals(1, p.warnings.get("-filter property NOSUCH_PROP not in the netlist (no object has it)"));
     }
 
     /**
@@ -521,14 +570,40 @@ public class TestXdcObjectFinder {
                 "probe [get_pins -hierarchical *INT]",
                 "probe [get_pins {ps/*INT[0]}]",
                 "probe [get_pins -of_objects [get_cells u0/r0] -filter {REF_PIN_NAME =~ *INT}]",
-                "probe [get_pins -of_objects [get_cells u0/r0] -filter {REF_PIN_NAME != CINT}]");
+                "probe [get_pins -of_objects [get_cells u0/r0] -filter {REF_PIN_NAME != CINT}]",
+                "probe [get_pins -hierarchical {ps/PMCRCLKCLKINT[0]}]");
         assertNames(p.results.get(0), "ps/PMCRCLKCLK[0]");
         assertNames(p.results.get(1), "ps/PMCRCLKCLK[0]", "ps/PMCRCLKCLK[1]");
         assertNames(p.results.get(2), "ps/PMCRCLKCLK[1]");
         for (int i = 3; i <= 7; i++) {
             assertNames(p.results.get(i));
         }
-        assertNames(p.results.get(8), "u0/r0/C", "u0/r0/D");
+        assertNames(p.results.get(8), "u0/r0/C", "u0/r0/CE", "u0/r0/D", "u0/r0/Q", "u0/r0/R");
+        assertNames(p.results.get(9), "ps/PMCRCLKCLK[0]");
+    }
+
+    @Test
+    public void testTclWordsAndVariables() {
+        Probe p = new Probe(hierNetlist(), "set l {u0 u1}\nprobe {*}$l", "probe {*}{a {b c}}", "probe {*}",
+                "proc p {} {global x; set x 5; q}", "proc q {} {global x; incr x}", "set x 1", "p", "probe $x",
+                "foreach {} {x} {}", "probe [get_cells -regexp {u0\nu1}]", "probe [get_cells -regexp u0 u1]", "probe end",
+                "{*}{probe f}", "set ::z 7", "proc r {} {global a; set a(1) $::z; set ::a(2) 8}", "r", "probe \"$a(1) $a(2)\"");
+        Assertions.assertEquals(Arrays.asList(Arrays.asList("u0", "u1"), Arrays.asList("a", "b c"), Arrays.asList("*"),
+                Arrays.asList("6"), Arrays.asList("u0", "u1"), Arrays.asList("end"), Arrays.asList("f"),
+                Arrays.asList("7 8")), p.results);
+        Assertions.assertEquals(3, p.warnings.size(), p.warnings.toString());
+    }
+
+    /** What a list has of a query: its objects after concat and lappend to it, else one element */
+    @Test
+    public void testListElements() {
+        Probe p = new Probe(hierNetlist(), "set l [get_cells u0/r*]", "lappend l [get_cells u1/r*]", "probe [llength $l]",
+                "probe [lindex $l 1]", "probe [llength [lindex $l 2]]", "probe [llength [concat $l [get_cells u?]]]",
+                "probe [llength [list $l [get_cells u?]]]", "probe $l", "probe [expr {1 << 3}]", "probe [expr {1 << -1}]",
+                "probe [expr {3 << 62}]", "probe [get_cells -regexp {(u)0\\10}]");
+        Assertions.assertEquals(Arrays.asList(Arrays.asList("3"), Arrays.asList("u0/r1"), Arrays.asList("2"), Arrays.asList("6"),
+                Arrays.asList("2"), Arrays.asList("u0/r0", "u0/r1", "u1/r0", "u1/r1"), Arrays.asList("8")), p.results);
+        Assertions.assertEquals(6, p.warnings.values().stream().mapToInt(i -> i).sum(), p.warnings.toString());
     }
 
     /** [list ...] of object queries is one list of the objects; an unquoted [*] in a name is a bus index */
@@ -558,7 +633,7 @@ public class TestXdcObjectFinder {
                 "probe [get_cells -nocase U0]",
                 "probe [get_cells -hierarchical $undefined]",
                 "probe [get_cells -hierarchical [lindex $regs 0]]",
-                "probe [get_cells -hierarchical [all_registers]]",
+                "probe [get_cells -hierarchical [get_pblocks]]",
                 "probe [get_cells -hierarchical [get_cells $undefined; get_cells *]]",
                 "probe [get_cells \"u0/$undefined\"]",
                 "set x [get_cells $undefined]",
@@ -573,6 +648,193 @@ public class TestXdcObjectFinder {
         Assertions.assertEquals(5, p.warnings.get("probe with an undefined Tcl variable (ignored)"));
         Assertions.assertEquals(1, p.warnings.get("set with an undefined Tcl variable (ignored)"));
         Assertions.assertEquals(1, p.warnings.get("probe with an unsupported nested command (ignored)"));
-        Assertions.assertEquals(1, p.warnings.get("unsupported nested command all_registers"));
+        Assertions.assertEquals(1, p.warnings.get("unsupported nested command get_pblocks"));
+    }
+
+    /** The properties that the netlist holds of cells and nets, whichever case their names have, in all instances */
+    @Test
+    public void testPropertiesOfTheNetlist() {
+        EDIFNetlist netlist = hierNetlist();
+        EDIFCell inner = netlist.getCell("inner");
+        inner.getNet("clk").addProperty("tig", "TRUE");
+        inner.getCellInst("q_reg").addProperty("ASYNC_REG", "TRUE");
+        netlist.getTopCell().getNet("dn").addProperty("OTHER", "1");
+        Probe p = new Probe(netlist,
+                "probe [get_nets -hierarchical -filter {TIG == TRUE}]",
+                "probe [get_nets -hierarchical -filter {TIG != TRUE && NAME =~ u0/*}]",
+                "probe [get_nets -hierarchical -filter {TIG == TRUE && PARENT_CELL == u1/sub}]",
+                "probe [get_nets -hierarchical -filter {tig || OTHER == 1}]",
+                "probe [get_cells -hierarchical -filter {ASYNC_REG == 1}]",
+                "probe [get_cells -hierarchical -filter {ASYNC_REG && NAME =~ u2/*}]",
+                "probe [filter [get_nets u0/sub/*] {TIG}]");
+        assertNames(p.results.get(0), "u0/sub/clk", "u1/sub/clk", "u2/sub/clk");
+        assertNames(p.results.get(1), "u0/clk", "u0/dn", "u0/sub/dn");
+        assertNames(p.results.get(2), "u1/sub/clk");
+        assertNames(p.results.get(3), "u0/sub/clk", "u1/sub/clk", "u2/sub/clk", "dn");
+        assertNames(p.results.get(4), "u0/sub/q_reg", "u1/sub/q_reg", "u2/sub/q_reg");
+        assertNames(p.results.get(5), "u2/sub/q_reg");
+        assertNames(p.results.get(6), "u0/sub/clk");
+        Assertions.assertTrue(p.warnings.isEmpty(), p.warnings.toString());
+    }
+
+    /** Names that a filter gives alternatives of are searched for at once: what testing each object gives */
+    @Test
+    public void testFilterAlternativeNames() {
+        String[] filters = {"NAME =~ u0/*/q_reg || NAME =~ */g7/f1?_reg || NAME == r0",
+                "NAME =~ *r0 && REF_NAME == FDRE || NAME =~ u1/*1", "(NAME =~ */sub || NAME =~ u*) && IS_PRIMITIVE == 0",
+                "NAME =~ u0/r0 || SCOPED_NAME =~ r1", "NAME =~ u0/r0 || REF_NAME == inner",
+                "NAME =~ */*0/C || NAME =~ */d_reg*/D || NAME =~ */nosuch"};
+        for (String kind : new String[]{"get_cells", "get_pins"}) {
+            for (String in : new String[]{"", "u0"}) {
+                for (String filter : filters) {
+                    Probe p = new Probe(hierNetlist(), "current_instance " + in,
+                            "probe [" + kind + " -hierarchical -filter {" + filter + "}]",
+                            "probe [filter [" + kind + " -hierarchical *] {" + filter + "}]");
+                    Assertions.assertEquals(p.results.get(1), p.results.get(0), kind + " " + filter);
+                    if (kind.equals("get_cells") == !filter.contains("/C")) Assertions.assertFalse(p.results.get(0).isEmpty());
+                }
+            }
+        }
+    }
+
+    /** Look-around in a regular expression matches what it does in Java's. */
+    @Test
+    public void testRegexpLookAround() {
+        String[] patterns = {".*/(?!r0|d_reg).*", "(?!u0/).*r[01](/C)?", ".*/r(?=0).*", ".*(?<!sub)/[qr].*"};
+        for (String query : new String[]{"get_cells", "get_pins", "get_nets"}) {
+            for (String in : new String[]{"", "u0"}) {
+                String prefix = in.isEmpty() ? "" : in + "/";
+                for (String pattern : patterns) {
+                    Probe p = new Probe(hierNetlist(), "current_instance " + in,
+                            "probe [" + query + " -hierarchical -regexp {" + pattern + "}]",
+                            "probe [" + query + " -hierarchical -regexp -filter {SCOPED_NAME =~ \"" + pattern + "\"} .*]",
+                            "probe [" + query + " -hierarchical *]");
+                    List<String> expected = new ArrayList<>();
+                    for (String name : p.results.get(2)) {
+                        if (name.substring(prefix.length()).matches(pattern)) expected.add(name);
+                    }
+                    Assertions.assertEquals(expected, p.results.get(0), query + " " + pattern);
+                    Assertions.assertEquals(expected, p.results.get(1), query + " " + pattern);
+                }
+            }
+        }
+        EDIFNetlist netlist = hierNetlist();
+        netlist.getTopCell().createPort("ck", EDIFDirection.INPUT, 1);
+        netlist.getTopCell().createPort("data[1:0]", EDIFDirection.INPUT, 2);
+        Probe p = new Probe(netlist, "probe [get_cells -regexp {u0/(?!r0|d_|sub).*}]", "probe [get_cells -regexp {(?!u).*}]",
+                "probe [get_ports -regexp {(?!ck).*}]", "probe [get_ports -regexp {(?!x).*ta}]");
+        assertNames(p.results.get(0), "u0/r1");
+        assertNames(p.results.get(1), "big", "r0");
+        assertNames(p.results.get(2), "data[0]", "data[1]");
+        assertNames(p.results.get(3), "data[0]", "data[1]");
+        Assertions.assertTrue(p.warnings.isEmpty());
+    }
+
+    /** Pins of wide buses: by bus name, bit and wildcards, with a descending and an ascending range */
+    @Test
+    public void testWideBusPins() {
+        EDIFNetlist netlist = EDIFTools.createNewNetlist("top");
+        EDIFCell ip = new EDIFCell(netlist.getWorkLibrary(), "ip");
+        ip.createPort("data_in[299:0]", EDIFDirection.INPUT, 300);
+        ip.createPort("up[4:15]", EDIFDirection.INPUT, 12);
+        ip.createChildCellInst("r", Design.getUnisimCell(Unisim.FDRE));
+        netlist.getTopCell().createChildCellInst("u_ip", ip);
+        Probe p = new Probe(netlist,
+                "probe [get_pins {u_ip/data_in[29?]}]",
+                "probe [get_pins -hierarchical {*_in[12]}]",
+                "probe [get_pins -hierarchical {*/data_in[*]}]",
+                "probe [get_pins -hierarchical */*_in]",
+                "probe [get_pins {u_ip/up[15]}]",
+                "probe [get_pins {u_ip/up[3]}]",
+                "probe [get_pins -hierarchical {*[4]}]",
+                "probe [get_pins -hierarchical *n/C]",
+                "probe [get_pins {u_ip/data_in[012]}]");
+        List<String> bits = new ArrayList<>();
+        for (int i = 0; i < 300; i++) bits.add("u_ip/data_in[" + i + "]");
+        Assertions.assertEquals(sorted(bits.subList(290, 300)), sorted(p.results.get(0)));
+        assertNames(p.results.get(1), "u_ip/data_in[12]");
+        Assertions.assertEquals(sorted(bits), sorted(p.results.get(2)));
+        Assertions.assertEquals(sorted(bits), sorted(p.results.get(3)));
+        assertNames(p.results.get(4), "u_ip/up[15]");
+        assertNames(p.results.get(5));
+        assertNames(p.results.get(6), "u_ip/data_in[4]", "u_ip/up[4]");
+        assertNames(p.results.get(7));
+        assertNames(p.results.get(8));
+    }
+
+    /** The current instance can be a black box (as an encrypted IP is), but not a primitive */
+    @Test
+    public void testCurrentInstanceWithoutCells() {
+        EDIFNetlist netlist = hierNetlist();
+        netlist.getTopCell().createChildCellInst("box", new EDIFCell(netlist.getWorkLibrary(), "box"));
+        Probe p = new Probe(netlist, "current_instance u0", "current_instance r0", "probe [get_cells r?]",
+                "current_instance [get_cells r1]", "probe [get_cells r?]", "current_instance -quiet",
+                "current_instance box", "probe [get_cells r0]", "probe [get_cells -hierarchical *]");
+        assertNames(p.results.get(0), "u0/r0", "u0/r1");
+        assertNames(p.results.get(1), "u0/r0", "u0/r1");
+        assertNames(p.results.get(2));
+        assertNames(p.results.get(3));
+    }
+
+    /** A backslash at the end of a line continues the command, unless another one escapes it */
+    @Test
+    public void testContinuedLines() {
+        List<String> lines = new ArrayList<>(Arrays.asList("probe [list a \\", "  b \\\\ c \\", "", "]",
+                "probe d\\\\", "probe e", "probe {f \\", "  g}", "probe [list \\"));
+        List<String> many = new ArrayList<>();
+        for (int i = 0; i < 100000; i++) {
+            many.add("x" + i);
+            lines.add("  x" + i + " \\");
+        }
+        lines.add("]");
+        lines.add("probe h \\");
+        Probe p = new Probe(null, lines.toArray(new String[0]));
+        Assertions.assertEquals(Arrays.asList("a", "b", "\\", "c"), p.results.get(0));
+        Assertions.assertEquals(Arrays.asList("d\\"), p.results.get(1));
+        Assertions.assertEquals(Arrays.asList("e"), p.results.get(2));
+        Assertions.assertEquals(Arrays.asList("f  g"), p.results.get(3));
+        Assertions.assertEquals(many, p.results.get(4));
+        Assertions.assertEquals(Arrays.asList("h"), p.results.get(5));
+        Assertions.assertEquals(6, p.results.size());
+    }
+
+    /** A quoted word over several lines, the first of which fills the buffer; the numbers of lines */
+    @Test
+    @Timeout(60)
+    public void testLinesOfCommands() {
+        String name = String.join("", Collections.nCopies(1015, "a"));
+        Probe p = new Probe(null, "probe \"" + name, "\"");
+        Assertions.assertEquals(Arrays.asList(name + "\n"), p.results.get(0));
+        List<String> lines = new ArrayList<>(Collections.nCopies(200000, "other; \\"));
+        lines.add("other");
+        List<Integer> found = new ArrayList<>();
+        new XdcInterpreter((EDIFNetlist) null, new LinkedHashMap<>(), new XdcInterpreter.Handler() {
+            @Override
+            public boolean reads(String command, String property) {
+                return false;
+            }
+
+            @Override
+            public void handle(XdcInterpreter.Command command) {
+                found.add(command.getLine());
+            }
+        }).read(lines);
+        Assertions.assertEquals(lines.size(), found.size());
+        for (int i = 0; i < found.size(); i++) Assertions.assertEquals(i + 1, found.get(i));
+    }
+
+    /** A comment continued over many lines (as a disabled part of a generated file) is read in linear time */
+    @Test
+    @Timeout(60)
+    public void testLongComment() {
+        String[] lines = new String[300_002];
+        Arrays.fill(lines, "set_false_path -from [get_cells u0/r0] -to [get_cells u1/r0] \\");
+        lines[0] = "# off \\";
+        lines[lines.length - 2] = "the end";
+        lines[lines.length - 1] = "probe [get_cells r0]";
+        Probe p = new Probe(hierNetlist(), lines);
+        Assertions.assertEquals(1, p.results.size());
+        assertNames(p.results.get(0), "r0");
+        Assertions.assertTrue(p.warnings.isEmpty(), p.warnings.toString());
     }
 }

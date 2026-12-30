@@ -35,6 +35,7 @@ import org.junit.jupiter.api.Test;
 
 import com.xilinx.rapidwright.design.Design;
 import com.xilinx.rapidwright.design.Unisim;
+import com.xilinx.rapidwright.design.xdc.XdcObject;
 import com.xilinx.rapidwright.edif.EDIFCell;
 import com.xilinx.rapidwright.edif.EDIFCellInst;
 import com.xilinx.rapidwright.edif.EDIFDirection;
@@ -96,7 +97,8 @@ public class TestTimingConstraints {
         Assertions.assertEquals(4.0, c.get(1).period, 1e-9);
         Assertions.assertEquals(3.0, c.get(2).period, 1e-9);
         Assertions.assertEquals(5.0, c.get(3).period, 1e-9);
-        Assertions.assertArrayEquals(new double[]{0, 2.5}, c.get(3).waveform, 1e-9);
+        // (the division of two integers is one of integers in Tcl)
+        Assertions.assertArrayEquals(new double[]{0, 2}, c.get(3).waveform, 1e-9);
         Assertions.assertEquals(2,
                 tc.getWarnings().get("create_clock with an expr that cannot be evaluated (ignored)"));
         Assertions.assertEquals(1, tc.getWarnings().get("create_clock with a period that is not positive (ignored)"));
@@ -332,7 +334,9 @@ public class TestTimingConstraints {
                     "set_false_path -from [all_fanin " + form + "]"));
             Assertions.assertTrue(tc.getExceptions().isEmpty(), form);
             Assertions.assertEquals(1,
-                    tc.getWarnings().get("set_false_path with an unsupported nested command (ignored)"),
+                    tc.getWarnings().get(form.contains("get_cells") || form.endsWith(" dst_reg/D")
+                            ? "set_false_path with an object query that is not valid (ignored)"
+                            : "set_false_path with an unsupported nested command (ignored)"),
                     form + ": " + tc.getWarnings());
         }
     }
@@ -522,32 +526,6 @@ public class TestTimingConstraints {
                 "set_property LOC SLICE_X0Y0 [get_cells -bogus3 r0]",
                 "set_property TOOL_DERIVED_CLK_NAMES 1:0:CLKIN1:CLKOUT0:clk_a:mo0 [get_cells mmcm]",
                 "set_false_path -from [get_clocks clk_a] -to [get_cells r0b]");
-        List<String> evaluatedAll = new ArrayList<>();
-        Map<String, Integer> warningsAll = new LinkedHashMap<>();
-        new XdcInterpreter(new XdcObjectFinder(netlist), (n, a, i) -> evaluatedAll.add(i + " " + n + " " + a),
-                warningsAll).evalScript(script);
-        List<String> evaluatedSome = new ArrayList<>();
-        Map<String, Integer> warningsSome = new LinkedHashMap<>();
-        XdcInterpreter interp = new XdcInterpreter(new XdcObjectFinder(netlist),
-                (n, a, i) -> evaluatedSome.add(i + " " + n + " " + a), warningsSome);
-        interp.setEvaluatedCommands(TimingConstraints::isHandled);
-        interp.evalScript(script);
-
-        // Evaluated, set_bus_skew and set_property LOC have a query with an unknown option and add_cells_to_pblock
-        // uses get_pblocks, which the reader does not evaluate: they are not applied
-        Assertions.assertEquals(3, evaluatedAll.size());
-        Assertions.assertEquals(6, evaluatedSome.size());
-        Assertions.assertEquals(evaluatedAll.get(0), evaluatedSome.get(0));
-        Assertions.assertEquals(evaluatedAll.get(1), evaluatedSome.get(4));
-        Assertions.assertEquals(evaluatedAll.get(2), evaluatedSome.get(5));
-        Assertions.assertEquals("1 set_bus_skew []", evaluatedSome.get(1));
-        Assertions.assertEquals("2 add_cells_to_pblock []", evaluatedSome.get(2));
-        Assertions.assertEquals("3 set_property []", evaluatedSome.get(3));
-        // The queries of the ignored commands ran only when all arguments were evaluated
-        Assertions.assertEquals(1, warningsAll.get("get_cells with an unknown or ambiguous option -bogus1 (not valid)"));
-        Assertions.assertEquals(1, warningsAll.get("unsupported nested command get_pblocks"));
-        Assertions.assertTrue(warningsSome.isEmpty(), warningsSome.toString());
-
         TimingConstraints tc = TimingConstraints.parse(netlist, Collections.singletonList(script));
         Assertions.assertEquals(6, tc.getNumCommands());
         Assertions.assertEquals("mo0", tc.getDerivedClockName("mmcm", "CLKOUT0", "clk_a"));
@@ -571,13 +549,10 @@ public class TestTimingConstraints {
         Assertions.assertEquals("r0", tc.getExceptions().get(2).to.get(0).getName());
 
         // set_property with options before the property name, or with -dict, is ignored too
-        Map<String, Integer> warnings = new LinkedHashMap<>();
-        interp = new XdcInterpreter(new XdcObjectFinder(netlist), (n, a, i) -> { }, warnings);
-        interp.setEvaluatedCommands(TimingConstraints::isHandled);
-        interp.evalScript(String.join("\n",
+        tc = TimingConstraints.parse(netlist, Arrays.asList(
                 "set_property -quiet LOC SLICE_X0Y0 [get_cells -bogus4 r0]",
                 "set_property -dict {LOC SLICE_X0Y0} [get_cells -bogus5 r0]"));
-        Assertions.assertTrue(warnings.isEmpty(), warnings.toString());
+        Assertions.assertTrue(tc.getWarnings().isEmpty(), tc.getWarnings().toString());
     }
 
     @Test
@@ -705,7 +680,7 @@ public class TestTimingConstraints {
 
     /**
      * get_ports -scoped_to_current_instance: the pins of the current instance, traversed to the top-level port their
-     * net connects to unless -no_traverse; at the top, ordinary ports. get_ports -of_objects: the ports of nets/pins.
+     * net connects to unless -no_traverse; at the top, ordinary ports. get_ports -of_objects: the ports of nets/cells.
      */
     @Test
     public void testScopedAndOfObjectsPorts() {
@@ -717,10 +692,10 @@ public class TestTimingConstraints {
                 "current_instance -quiet",
                 "create_clock -period 5 -name top_scoped [get_ports -scoped_to_current_instance rst]",
                 "create_clock -period 6 -name of_net [get_ports -of_objects [get_nets clk_p_0]]",
-                "create_clock -period 7 -name of_pin [get_ports -of_objects [get_pins b0/I]]",
-                // Nets and pins whose net is driven inside a child and leaves through a top-level port
+                "create_clock -period 7 -name of_pin [get_ports -of_objects [get_cells b0]]",
+                // Nets driven inside a child that leave through a top-level port
                 "create_clock -period 8 -name of_out [get_ports -of_objects [get_nets clk_out]]",
-                "create_clock -period 9 -name of_driver [get_ports -of_objects [get_pins ip/r/Q]]",
+                "create_clock -period 9 -name of_driver [get_ports -of_objects [get_nets ip/clk_out_i]]",
                 "current_instance ip",
                 "create_clock -period 10 -name scoped_out [get_ports -scoped_to_current_instance clk_out]"));
         List<TimingConstraints.ClockDef> c = tc.getClocks();
@@ -760,10 +735,8 @@ public class TestTimingConstraints {
         Assertions.assertEquals("ip/q_reg", ex.get(4).to.get(0).getName());
         // Hierarchical cells have an empty PRIMITIVE_TYPE (ip2, an empty cell, is a black box)
         Assertions.assertEquals(Arrays.asList("ip"), names(ex.get(5).to));
-        // A property the netlist holds on some cells only is taken as empty on the others, with a warning
-        Assertions.assertEquals(1, tc.getWarnings().get(
-                "-filter property MY_PROP not in the netlist on some cells (taken as empty)"));
-        Assertions.assertEquals(1, tc.getWarnings().size(), tc.getWarnings().toString());
+        // A property the netlist holds on some cells only is empty on the others
+        Assertions.assertTrue(tc.getWarnings().isEmpty(), tc.getWarnings().toString());
     }
 
     /** IS_CONNECTED on pins: a pin with a net attached (an FDRE's Q driving a net, a BUFG's input) */

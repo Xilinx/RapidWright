@@ -20,30 +20,16 @@
  *
  */
 
-package com.xilinx.rapidwright.design.xdc.parser;
+package com.xilinx.rapidwright.design.xdc;
 
 import java.util.ArrayList;
-import java.util.Arrays;
-import java.util.Collections;
 import java.util.List;
-import java.util.function.Function;
 
-import tcl.lang.Interp;
-import tcl.lang.TclException;
-import tcl.lang.TclList;
-import tcl.lang.TclObject;
 
 public class XDCTools {
     public static boolean stringNeedsBraces(String s) {
         return s.contains(" ") || s.contains("*") || s.contains("$");
     }
-    public static String braceEnclosedIfNeeded(String s) {
-        if (stringNeedsBraces(s)) {
-            return '{'+s+'}';
-        }
-        return s;
-    }
-
     /**
      * Checks whether a name has characters that Tcl would substitute or split a word on. Unlike
      * {@link #stringNeedsBraces(String)}, which is given strings that may hold a command
@@ -146,6 +132,17 @@ public class XDCTools {
             }
         }
         return sb.toString();
+    }
+
+    /** Checks whether text can be in braces as it is, without ending the word early or late. */
+    static boolean hasBalancedBraces(String text) {
+        int depth = 0;
+        for (int i = 0; i < text.length() && depth >= 0; i++) {
+            char c = text.charAt(i);
+            if (c == '\\' && (++i == text.length() || text.charAt(i) == '\n')) return false;
+            depth += c == '{' ? 1 : c == '}' ? -1 : 0;
+        }
+        return depth == 0;
     }
 
     /**
@@ -265,75 +262,6 @@ public class XDCTools {
             words.add(word.toString());
         }
         return words;
-    }
-
-    /**
-     * Parses a Tcl pattern argument (scalar or Tcl list) into individual pattern strings using
-     * {@link TclList#getElements(Interp, TclObject)}. When {@code patternArg} is {@code null}, returns a singleton
-     * list containing {@code defaultPattern} (or an empty list if {@code defaultPattern} is {@code null}). If
-     * {@code patternArg} is not a syntactically valid Tcl list (e.g. a raw regular expression containing an unbalanced
-     * brace), falls back to treating its raw string value as a single pattern.
-     */
-    static List<String> extractPatterns(Interp interp, TclObject patternArg, String defaultPattern) {
-        if (patternArg == null) {
-            return defaultPattern == null ? Collections.emptyList() : Collections.singletonList(defaultPattern);
-        }
-        if (TclHashIdentifiedObject.isWrappedObject(patternArg)) {
-            // Avoid shimmering a wrapped object handle in-place into a TclList
-            String raw = patternArg.toString();
-            return raw.isEmpty() ? Collections.emptyList() : Collections.singletonList(raw);
-        }
-        try {
-            TclObject[] elems = TclList.getElements(interp, patternArg);
-            List<String> out = new ArrayList<>(elems.length);
-            for (TclObject elem : elems) {
-                String s = elem.toString();
-                if (!s.isEmpty()) {
-                    out.add(s);
-                }
-            }
-            return out;
-        } catch (TclException e) {
-            String raw = patternArg.toString();
-            return raw.isEmpty() ? Collections.emptyList() : Collections.singletonList(raw);
-        }
-    }
-
-    /**
-     * Sorts {@code items} in-place in ascending lexicographic order of {@code keyExtractor.apply(item)},
-     * computing each element's sort key at most once (Schwartzian transform) instead of O(log N) times
-     * during comparisons. Preserves the relative order of elements with equal keys (stable sort).
-     */
-    static <E> void sortByKey(List<E> items, Function<E, String> keyExtractor) {
-        int n = items.size();
-        if (n <= 1) {
-            return;
-        }
-        @SuppressWarnings("unchecked")
-        KeyedItem<E>[] keyed = new KeyedItem[n];
-        for (int i = 0; i < n; i++) {
-            E item = items.get(i);
-            keyed[i] = new KeyedItem<>(keyExtractor.apply(item), item);
-        }
-        Arrays.sort(keyed);
-        for (int i = 0; i < n; i++) {
-            items.set(i, keyed[i].item);
-        }
-    }
-
-    private static final class KeyedItem<E> implements Comparable<KeyedItem<E>> {
-        final String key;
-        final E item;
-
-        KeyedItem(String key, E item) {
-            this.key = key;
-            this.item = item;
-        }
-
-        @Override
-        public int compareTo(KeyedItem<E> other) {
-            return this.key.compareTo(other.key);
-        }
     }
 
     /** Characters, besides whitespace, that Tcl gives a meaning to within a word */

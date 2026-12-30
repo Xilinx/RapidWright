@@ -37,6 +37,7 @@ import org.junit.jupiter.api.Test;
 import com.xilinx.rapidwright.design.Design;
 import com.xilinx.rapidwright.design.NetType;
 import com.xilinx.rapidwright.design.Unisim;
+import com.xilinx.rapidwright.design.xdc.XdcObject;
 import com.xilinx.rapidwright.edif.EDIFCell;
 import com.xilinx.rapidwright.edif.EDIFCellInst;
 import com.xilinx.rapidwright.edif.EDIFDirection;
@@ -616,14 +617,6 @@ public class TestClockNetwork {
         double period = 6400 * 156.25 / 322.266;
         assertClock(cn.getClock("ch0_txoutclk"), period, 0, period / 2, 0);
         Assertions.assertEquals(3103, cn.getClock("ch0_txoutclk").getPeriod(), 0.5);
-    }
-
-    @Test
-    public void testPinAlias() {
-        // Vivado's internal clock pins of the processing systems
-        Assertions.assertEquals("PMCRCLKCLK[0]", XdcObjectFinder.getPinAlias("PMCRCLKCLKINT[0]"));
-        Assertions.assertEquals("PMCRCLKCLK[*]", XdcObjectFinder.getPinAlias("PMCRCLKCLKINT[*]"));
-        Assertions.assertNull(XdcObjectFinder.getPinAlias("CLKOUT0"));
     }
 
     @Test
