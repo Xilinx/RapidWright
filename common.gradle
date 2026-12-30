@@ -57,7 +57,6 @@ dependencies {
     api 'org.eclipse.elk:org.eclipse.elk.graph:0.10.0'
     api 'org.eclipse.elk:org.eclipse.elk.alg.layered:0.10.0'
   }
-  api 'com.xilinx.rapidwright:jacl:1.4.1'
   testFixturesApi 'org.junit.jupiter:junit-jupiter-api:5.7.1'
   testFixturesApi 'org.junit.jupiter:junit-jupiter-engine:5.7.1'
   testFixturesApi 'org.junit.jupiter:junit-jupiter-params:5.7.1'

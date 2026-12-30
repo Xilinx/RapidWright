@@ -29,6 +29,8 @@ import java.util.Collections;
 import java.util.List;
 import java.util.Set;
 
+import com.xilinx.rapidwright.design.xdc.XdcObject;
+
 /**
  * The timing relations between the clocks of a design: for each pair of clock edges (launch,
  * capture), the setup and hold requirements by Vivado's edge alignment, and the pairs of clocks

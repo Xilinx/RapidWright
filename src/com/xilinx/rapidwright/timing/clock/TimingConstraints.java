@@ -32,11 +32,13 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.stream.IntStream;
 
 import com.xilinx.rapidwright.design.ConstraintGroup;
 import com.xilinx.rapidwright.design.Design;
-import com.xilinx.rapidwright.edif.EDIFHierNet;
-import com.xilinx.rapidwright.edif.EDIFHierPortInst;
+import com.xilinx.rapidwright.design.xdc.XdcInterpreter;
+import com.xilinx.rapidwright.design.xdc.XdcObject;
+import com.xilinx.rapidwright.design.xdc.XdcOptions;
 import com.xilinx.rapidwright.edif.EDIFNetlist;
 
 /**
@@ -323,8 +325,6 @@ public final class TimingConstraints {
     private final Map<String, Integer> warnings = new LinkedHashMap<>();
     private int numCommands;
 
-    /** The netlist that object names given as text are resolved in (null: by name only) */
-    private EDIFNetlist netlist;
     /** The interpreter reading the constraints, while they are parsed */
     private XdcInterpreter interp;
 
@@ -337,15 +337,25 @@ public final class TimingConstraints {
      * @return The constraints.
      */
     public static TimingConstraints fromDesign(Design design) {
-        List<String> lines = new ArrayList<>();
+        return fromDesign(design, new XdcInterpreter.Handler[0]);
+    }
+
+    /**
+     * Parses the constraints of a design: its EARLY, NORMAL and LATE XDC constraint groups.
+     * @param design The design.
+     * @param others What else to read from the same commands, see {@link #parse}.
+     * @return The constraints.
+     */
+    public static TimingConstraints fromDesign(Design design, XdcInterpreter.Handler... others) {
+        List<List<String>> files = new ArrayList<>();
         for (ConstraintGroup g : new ConstraintGroup[]{ConstraintGroup.EARLY, ConstraintGroup.NORMAL,
                 ConstraintGroup.LATE}) {
             List<String> c = design.getXDCConstraints(g);
             if (c != null) {
-                lines.addAll(c);
+                files.add(c);
             }
         }
-        return parse(design.getNetlist(), lines);
+        return parseFiles(design.getNetlist(), files, others);
     }
 
     /**
@@ -355,16 +365,40 @@ public final class TimingConstraints {
      * @return The constraints.
      */
     public static TimingConstraints parse(EDIFNetlist netlist, List<String> lines) {
+        return parse(netlist, lines, new XdcInterpreter.Handler[0]);
+    }
+
+    /**
+     * Parses constraints.
+     * @param netlist The netlist the object queries search, or null to make objects by name only.
+     * @param lines The XDC lines.
+     * @param others What else to read from the same commands, in the same pass (see also
+     * {@link com.xilinx.rapidwright.design.xdc.XDCParser#getHandler}).
+     * @return The constraints.
+     */
+    public static TimingConstraints parse(EDIFNetlist netlist, List<String> lines, XdcInterpreter.Handler... others) {
+        return parseFiles(netlist, Collections.singletonList(lines), others);
+    }
+
+    private static TimingConstraints parseFiles(EDIFNetlist netlist, List<List<String>> files,
+            XdcInterpreter.Handler... others) {
         TimingConstraints tc = new TimingConstraints();
-        tc.netlist = netlist;
-        XdcObjectFinder finder = new XdcObjectFinder(netlist);
-        XdcInterpreter interp = new XdcInterpreter(finder, tc::handle, tc.warnings);
-        tc.interp = interp;
-        // The object queries of the commands that are ignored are not run: on large designs, those of pblock,
-        // waiver, bus skew and max delay commands and properties can take most of the time of the read
-        interp.setEvaluatedCommands(TimingConstraints::isHandled);
-        interp.evalScript(String.join("\n", lines));
-        tc.numCommands = interp.getCommandIndex();
+        tc.interp = new XdcInterpreter(netlist, tc.warnings, new XdcInterpreter.Handler() {
+            @Override
+            public boolean reads(String command, String property) {
+                return isHandled(command, property);
+            }
+
+            @Override
+            public void handle(XdcInterpreter.Command command) {
+                tc.handle(command);
+            }
+        });
+        XdcInterpreter[] all = new XdcInterpreter[others.length + 1];
+        for (int i = 0; i < others.length; i++) all[i] = new XdcInterpreter(tc.interp, new HashMap<>(), others[i]);
+        all[others.length] = tc.interp;
+        for (List<String> lines : files) XdcInterpreter.read(lines, all);
+        tc.numCommands = tc.interp.getCommandIndex();
         // The interpreter holds the netlist index and the query results: only needed while parsing
         tc.interp = null;
         return tc;
@@ -461,12 +495,8 @@ public final class TimingConstraints {
     // Commands
     // ------------------------------------------------------------------------------------------
 
-    /**
-     * @param command A command name, or "set_property &lt;property name&gt;".
-     * @return Whether {@link #handle} reads the command's arguments (of set_property, only those that set
-     * TOOL_DERIVED_CLK_NAMES).
-     */
-    static boolean isHandled(String command) {
+    /** Whether {@link #handle} reads the arguments of a command, see {@link XdcInterpreter.Handler#reads} */
+    private static boolean isHandled(String command, String property) {
         switch (command) {
             case "create_clock":
             case "create_generated_clock":
@@ -480,11 +510,27 @@ public final class TimingConstraints {
             case "set_input_jitter":
             case "set_clock_latency":
             case "set_case_analysis":
-            case "set_property":
-            case "set_property TOOL_DERIVED_CLK_NAMES":
                 return true;
+            case "set_property":
+                return "TOOL_DERIVED_CLK_NAMES".equals(property);
             default:
                 return false;
+        }
+    }
+
+    private void handle(XdcInterpreter.Command command) {
+        String name = command.getName();
+        if (UNSUPPORTED_TIMING_COMMANDS.contains(name)) {
+            warn(name + " (not supported, ignored)");
+            return;
+        }
+        List<Object> args = command.evaluate();
+        // (null for commands that are no timing constraints, e.g. create_pblock, and for those with an error)
+        if (args == null) return;
+        try {
+            handle(name, args, command.getIndex());
+        } catch (NumberFormatException e) {
+            warn(name + " with a value that is not a number (ignored)");
         }
     }
 
@@ -530,10 +576,6 @@ public final class TimingConstraints {
                 setCaseAnalysis(args);
                 break;
             default:
-                if (UNSUPPORTED_TIMING_COMMANDS.contains(name)) {
-                    warn(name + " (not supported, ignored)");
-                }
-                // Other commands (e.g. physical constraints such as create_pblock) are no timing constraints
                 break;
         }
     }
@@ -571,85 +613,64 @@ public final class TimingConstraints {
      * its other arguments may not mean what they would with the intended option.
      * @return Whether there are any.
      */
-    private boolean hasUnknownOptions(String cmd, XdcInterpreter.Options o) {
-        for (String u : o.unknown) {
+    private boolean hasUnknownOptions(String cmd, XdcOptions o) {
+        for (String u : o.getUnknown()) {
             warn(cmd + " with an unknown or ambiguous option " + u + " (ignored)");
         }
-        return !o.unknown.isEmpty();
+        return !o.getUnknown().isEmpty();
     }
 
     /**
      * Objects of the positional arguments: object lists, or names of objects/clocks given as text (also as elements
-     * of a list of objects and names).
+     * of a list of objects and names). Pins that are not connected are left out, as no path goes through them.
      */
     private List<XdcObject> positionalObjects(List<Object> positional, XdcObject.Kind textKind, int index) {
         List<XdcObject> out = new ArrayList<>();
         for (Object p : positional) {
-            if (p instanceof List) {
-                for (Object e : (List<?>) p) {
-                    if (e instanceof XdcObject) {
-                        out.add((XdcObject) e);
-                    } else {
-                        out.add(textKind == XdcObject.Kind.CLOCK ? XdcObject.ofClockPattern(String.valueOf(e), false,
-                                index) : textObject(String.valueOf(e)));
-                    }
-                }
-            } else {
-                for (String s : XdcInterpreter.splitList(XdcInterpreter.toText(p))) {
-                    out.add(textKind == XdcObject.Kind.CLOCK ? XdcObject.ofClockPattern(s, false, index)
-                            : textObject(s));
+            List<?> l = p instanceof List ? (List<?>) p : XdcInterpreter.splitList((String) p);
+            boolean[] isConnected = isConnected(l);
+            for (int i = 0; i < isConnected.length; i++) {
+                Object e = l.get(i);
+                if (!(e instanceof XdcObject)) {
+                    out.add(textKind == XdcObject.Kind.CLOCK ? XdcObject.ofClocks((String) e, index)
+                            : interp.getNamed((String) e));
+                } else if (isConnected[i]) {
+                    out.add((XdcObject) e);
                 }
             }
         }
         return out;
     }
 
-    /**
-     * An object of a clock command named as text (e.g. {@code create_generated_clock -name n u0/mmcm/CLKOUT1}),
-     * resolved as Vivado does: a top-level port of that name, else a pin, else a net (pins and nets relative to the
-     * current instance). Without a netlist, or if the netlist has none of them, it is a port of that name.
-     */
-    private XdcObject textObject(String s) {
-        if (netlist == null || netlist.getTopCell().getPortByPortInstName(s) != null) {
-            return XdcObject.ofPort(s);
+    /** Which elements of a list are connected objects; in parallel if there are many, each a search in memory */
+    private static boolean[] isConnected(List<?> l) {
+        boolean[] out = new boolean[l.size()];
+        IntStream all = IntStream.range(0, out.length);
+        (out.length < 5000 ? all : all.parallel()).forEach(i -> {
+            Object e = l.get(i);
+            out[i] = e instanceof XdcObject && ((XdcObject) e).isConnected();
+        });
+        return out;
+    }
+
+    /** The objects in an argument */
+    private List<XdcObject> objects(Object v) {
+        List<XdcObject> out = new ArrayList<>();
+        List<?> l = v instanceof List ? (List<?>) v : Collections.emptyList();
+        boolean[] isConnected = isConnected(l);
+        for (int i = 0; i < isConnected.length; i++) {
+            if (isConnected[i]) out.add((XdcObject) l.get(i));
         }
-        String ci = interp == null ? "" : interp.getCurrentInstance();
-        String name = ci.isEmpty() ? s : ci + "/" + s;
-        try {
-            if (name.indexOf('/') >= 0) {
-                EDIFHierPortInst pin = netlist.getHierPortInstFromName(name);
-                if (pin != null) {
-                    return XdcObject.ofPin(name, pin);
-                }
-            }
-            EDIFHierNet net = netlist.getHierNetFromName(name);
-            if (net != null) {
-                return XdcObject.ofNet(net);
-            }
-        } catch (RuntimeException e) {
-            // Not the name of a pin or net
-        }
-        return XdcObject.ofPort(s);
+        return out;
     }
 
     /** Objects of an option value: an object list, or clock names given as text (also in a list of objects). */
-    private static List<XdcObject> optionObjects(Object v, int index) {
-        List<XdcObject> out = new ArrayList<>();
-        if (v instanceof List) {
-            for (Object e : (List<?>) v) {
-                out.add(e instanceof XdcObject ? (XdcObject) e : XdcObject.ofClockPattern(String.valueOf(e), false,
-                        index));
-            }
-            return out;
-        }
-        for (String s : XdcInterpreter.splitList(XdcInterpreter.toText(v))) {
-            out.add(XdcObject.ofClockPattern(s, false, index));
-        }
-        return out;
+    private List<XdcObject> optionObjects(Object v, int index) {
+        return positionalObjects(Collections.singletonList(v), XdcObject.Kind.CLOCK, index);
     }
 
     private void createClock(List<Object> args, int index) {
-        XdcInterpreter.Options o = XdcInterpreter.parseOptions(args,
+        XdcOptions o = new XdcOptions(args,
                 new String[]{"-add", "-quiet", "-verbose"}, new String[]{"-period", "-name", "-waveform"});
         if (hasUnknownOptions("create_clock", o)) {
             return;
@@ -677,8 +698,8 @@ public final class TimingConstraints {
         } else {
             waveform = new double[]{0, period / 2};
         }
-        List<XdcObject> sources = positionalObjects(o.positional, XdcObject.Kind.PORT, index);
-        if (sources.isEmpty() && !o.positional.isEmpty()) {
+        List<XdcObject> sources = positionalObjects(o.getPositional(), XdcObject.Kind.PORT, index);
+        if (sources.isEmpty() && !o.getPositional().isEmpty()) {
             // Objects were given but none was found: not a virtual clock
             warn("create_clock on objects matching nothing (ignored)");
             return;
@@ -695,21 +716,21 @@ public final class TimingConstraints {
     }
 
     private void createGeneratedClock(List<Object> args, int index) {
-        XdcInterpreter.Options o = XdcInterpreter.parseOptions(args,
+        XdcOptions o = new XdcOptions(args,
                 new String[]{"-add", "-invert", "-combinational", "-quiet", "-verbose"},
                 new String[]{"-name", "-source", "-master_clock", "-divide_by", "-multiply_by", "-edges",
                     "-edge_shift", "-duty_cycle"});
         if (hasUnknownOptions("create_generated_clock", o)) {
             return;
         }
-        List<XdcObject> targets = positionalObjects(o.positional, XdcObject.Kind.PORT, index);
+        List<XdcObject> targets = positionalObjects(o.getPositional(), XdcObject.Kind.PORT, index);
         if (targets.isEmpty()) {
             warn("create_generated_clock without objects (ignored)");
             return;
         }
         XdcObject source = null;
         if (o.has("-source")) {
-            List<XdcObject> s = XdcInterpreter.objects(o.get("-source"));
+            List<XdcObject> s = objects(o.get("-source"));
             if (s.isEmpty()) {
                 s = positionalObjects(Collections.singletonList(o.get("-source")), XdcObject.Kind.PORT, index);
             }
@@ -723,7 +744,7 @@ public final class TimingConstraints {
         XdcObject masterQuery = null;
         if (o.has("-master_clock")) {
             Object m = o.get("-master_clock");
-            List<XdcObject> mo = XdcInterpreter.objects(m);
+            List<XdcObject> mo = objects(m);
             master = mo.isEmpty() ? XdcInterpreter.toText(m) : mo.get(0).getName();
             masterQuery = mo.isEmpty() || mo.get(0).getKind() != XdcObject.Kind.CLOCK ? null : mo.get(0);
         }
@@ -784,7 +805,7 @@ public final class TimingConstraints {
     }
 
     private void setClockGroups(List<Object> args, int index) {
-        XdcInterpreter.Options o = XdcInterpreter.parseOptions(args,
+        XdcOptions o = new XdcOptions(args,
                 new String[]{"-asynchronous", "-logically_exclusive", "-physically_exclusive", "-quiet",
                     "-verbose", "-allow_paths"}, new String[]{"-name", "-group"});
         if (hasUnknownOptions("set_clock_groups", o)) {
@@ -797,7 +818,7 @@ public final class TimingConstraints {
             return;
         }
         List<List<XdcObject>> groups = new ArrayList<>();
-        for (Map.Entry<String, Object> e : o.sequence) {
+        for (Map.Entry<String, Object> e : o.getSequence()) {
             if (e.getKey().equals("-group")) {
                 groups.add(optionObjects(e.getValue(), index));
             }
@@ -821,7 +842,7 @@ public final class TimingConstraints {
         "-rise_to", "-fall_to", "-rise_through", "-fall_through", "-rise", "-fall", "-reset_path"};
 
     private void setPathException(ExceptionKind kind, String cmd, List<Object> args, int index) {
-        XdcInterpreter.Options o = XdcInterpreter.parseOptions(args,
+        XdcOptions o = new XdcOptions(args,
                 new String[]{"-setup", "-hold", "-start", "-end", "-quiet", "-verbose"}, PATH_VALUED_OPTIONS);
         if (hasUnknownOptions(cmd, o)) {
             return;
@@ -834,11 +855,11 @@ public final class TimingConstraints {
         }
         int multiplier = 1;
         if (kind == ExceptionKind.MULTICYCLE_PATH) {
-            if (o.positional.isEmpty()) {
+            if (o.getPositional().isEmpty()) {
                 warn(cmd + " without a path multiplier (ignored)");
                 return;
             }
-            multiplier = (int) Math.round(toDouble(o.positional.get(0)));
+            multiplier = (int) Math.round(toDouble(o.getPositional().get(0)));
         }
         boolean setup = o.has("-setup");
         boolean hold = o.has("-hold");
@@ -855,7 +876,7 @@ public final class TimingConstraints {
             return;
         }
         List<List<XdcObject>> through = null;
-        for (Map.Entry<String, Object> e : o.sequence) {
+        for (Map.Entry<String, Object> e : o.getSequence()) {
             if (!e.getKey().equals("-through")) continue;
             List<XdcObject> objs = optionObjects(e.getValue(), index);
             if (objs.isEmpty()) {
@@ -880,7 +901,7 @@ public final class TimingConstraints {
      */
     private void setDelay(boolean max, List<Object> args, int index) {
         String cmd = max ? "set_max_delay" : "set_min_delay";
-        XdcInterpreter.Options o = XdcInterpreter.parseOptions(args, max
+        XdcOptions o = new XdcOptions(args, max
                 ? new String[]{"-datapath_only", "-ignore_clock_latency", "-quiet", "-verbose"}
                 : new String[]{"-ignore_clock_latency", "-quiet", "-verbose"}, PATH_VALUED_OPTIONS);
         if (hasUnknownOptions(cmd, o)) {
@@ -902,7 +923,7 @@ public final class TimingConstraints {
             warn(cmd + " -datapath_only without -from (ignored)");
             return;
         }
-        if (!datapathOnly && o.positional.isEmpty()) {
+        if (!datapathOnly && o.getPositional().isEmpty()) {
             warn(cmd + " without a delay (ignored)");
             return;
         }
@@ -913,7 +934,7 @@ public final class TimingConstraints {
             return;
         }
         List<List<XdcObject>> through = null;
-        for (Map.Entry<String, Object> e : o.sequence) {
+        for (Map.Entry<String, Object> e : o.getSequence()) {
             if (!e.getKey().equals("-through")) continue;
             List<XdcObject> objs = optionObjects(e.getValue(), index);
             if (objs.isEmpty()) {
@@ -928,7 +949,7 @@ public final class TimingConstraints {
             exceptions.add(new PathExceptionDef(ExceptionKind.FALSE_PATH, false, true, 1, null, from, to, through, index));
             return;
         }
-        double delay = toDouble(o.positional.get(0));
+        double delay = toDouble(o.getPositional().get(0));
         if (Double.isNaN(delay) || Double.isInfinite(delay)) {
             warn(cmd + " without a delay (ignored)");
             return;
@@ -938,7 +959,7 @@ public final class TimingConstraints {
     }
 
     private void setClockUncertainty(List<Object> args, int index) {
-        XdcInterpreter.Options o = XdcInterpreter.parseOptions(args,
+        XdcOptions o = new XdcOptions(args,
                 new String[]{"-setup", "-hold", "-quiet", "-verbose", "-add"},
                 new String[]{"-from", "-to", "-rise_from", "-fall_from", "-rise_to", "-fall_to"});
         if (hasUnknownOptions("set_clock_uncertainty", o)) {
@@ -966,11 +987,11 @@ public final class TimingConstraints {
             warn("set_clock_uncertainty between opposite clock edges (not modeled: same-edge value applies)");
             return;
         }
-        if (o.positional.isEmpty()) {
+        if (o.getPositional().isEmpty()) {
             warn("set_clock_uncertainty without a value (ignored)");
             return;
         }
-        double value = toDouble(o.positional.get(0));
+        double value = toDouble(o.getPositional().get(0));
         boolean setup = o.has("-setup");
         boolean hold = o.has("-hold");
         if (!setup && !hold) {
@@ -981,7 +1002,8 @@ public final class TimingConstraints {
         List<XdcObject> to = toV != null ? optionObjects(toV, index) : null;
         List<XdcObject> clks = null;
         if (from == null && to == null) {
-            clks = positionalObjects(o.positional.subList(1, o.positional.size()), XdcObject.Kind.CLOCK, index);
+            clks = positionalObjects(o.getPositional().subList(1, o.getPositional().size()),
+                    XdcObject.Kind.CLOCK, index);
             for (XdcObject c : clks) {
                 if (c.getKind() != XdcObject.Kind.CLOCK) {
                     warn("set_clock_uncertainty on non-clock objects (ignored)");
@@ -1000,34 +1022,34 @@ public final class TimingConstraints {
     }
 
     private void setSystemJitter(List<Object> args) {
-        XdcInterpreter.Options o = XdcInterpreter.parseOptions(args, new String[]{"-quiet", "-verbose"},
+        XdcOptions o = new XdcOptions(args, new String[]{"-quiet", "-verbose"},
                 new String[0]);
         if (hasUnknownOptions("set_system_jitter", o)) {
             return;
         }
-        if (o.positional.isEmpty()) {
+        if (o.getPositional().isEmpty()) {
             warn("set_system_jitter without a value (ignored)");
             return;
         }
-        systemJitter = toDouble(o.positional.get(0));
+        systemJitter = toDouble(o.getPositional().get(0));
     }
 
     private void setInputJitter(List<Object> args, int index) {
-        XdcInterpreter.Options o = XdcInterpreter.parseOptions(args, new String[]{"-quiet", "-verbose"},
+        XdcOptions o = new XdcOptions(args, new String[]{"-quiet", "-verbose"},
                 new String[0]);
         if (hasUnknownOptions("set_input_jitter", o)) {
             return;
         }
-        if (o.positional.size() < 2) {
+        if (o.getPositional().size() < 2) {
             warn("set_input_jitter without a clock and a value (ignored)");
             return;
         }
-        List<XdcObject> clks = positionalObjects(o.positional.subList(0, 1), XdcObject.Kind.CLOCK, index);
-        inputJitters.add(new InputJitterDef(clks, toDouble(o.positional.get(1)), index));
+        List<XdcObject> clks = positionalObjects(o.getPositional().subList(0, 1), XdcObject.Kind.CLOCK, index);
+        inputJitters.add(new InputJitterDef(clks, toDouble(o.getPositional().get(1)), index));
     }
 
     private void setClockLatency(List<Object> args, int index) {
-        XdcInterpreter.Options o = XdcInterpreter.parseOptions(args,
+        XdcOptions o = new XdcOptions(args,
                 new String[]{"-source", "-min", "-max", "-early", "-late", "-rise", "-fall", "-quiet", "-verbose"},
                 new String[]{"-clock"});
         if (hasUnknownOptions("set_clock_latency", o)) {
@@ -1040,13 +1062,13 @@ public final class TimingConstraints {
         if (o.has("-rise") || o.has("-fall")) {
             warn("set_clock_latency -rise/-fall (applied to both edges)");
         }
-        if (o.positional.size() < 2) {
+        if (o.getPositional().size() < 2) {
             warn("set_clock_latency without a value and clocks (ignored)");
             return;
         }
-        double value = toDouble(o.positional.get(0));
-        List<XdcObject> clks = positionalObjects(o.positional.subList(1, o.positional.size()), XdcObject.Kind.CLOCK,
-                index);
+        double value = toDouble(o.getPositional().get(0));
+        List<XdcObject> clks = positionalObjects(o.getPositional().subList(1, o.getPositional().size()),
+                XdcObject.Kind.CLOCK, index);
         for (XdcObject c : clks) {
             if (c.getKind() != XdcObject.Kind.CLOCK) {
                 warn("set_clock_latency on pins or ports (ignored)");
@@ -1063,16 +1085,16 @@ public final class TimingConstraints {
     }
 
     private void setCaseAnalysis(List<Object> args) {
-        XdcInterpreter.Options o = XdcInterpreter.parseOptions(args, new String[]{"-quiet", "-verbose"},
+        XdcOptions o = new XdcOptions(args, new String[]{"-quiet", "-verbose"},
                 new String[0]);
         if (hasUnknownOptions("set_case_analysis", o)) {
             return;
         }
-        if (o.positional.size() < 2) {
+        if (o.getPositional().size() < 2) {
             warn("set_case_analysis without a value and objects (ignored)");
             return;
         }
-        String v = XdcInterpreter.toText(o.positional.get(0)).trim().toLowerCase();
+        String v = XdcInterpreter.toText(o.getPositional().get(0)).trim().toLowerCase();
         int value = v.equals("0") || v.equals("zero") || v.equals("1'b0") ? 0
                 : v.equals("1") || v.equals("one") || v.equals("1'b1") ? 1 : -1;
         if (value < 0) {
@@ -1080,7 +1102,7 @@ public final class TimingConstraints {
             return;
         }
         int n = 0;
-        for (XdcObject obj : XdcInterpreter.objects(o.positional.get(1))) {
+        for (XdcObject obj : objects(o.getPositional().get(1))) {
             if (obj.getKind() == XdcObject.Kind.PIN) {
                 caseValues.put(obj.getName(), value);
                 n++;
@@ -1092,17 +1114,18 @@ public final class TimingConstraints {
     }
 
     private void setProperty(List<Object> args) {
-        XdcInterpreter.Options o = XdcInterpreter.parseOptions(args, new String[]{"-quiet", "-verbose"},
+        XdcOptions o = new XdcOptions(args, new String[]{"-quiet", "-verbose"},
                 new String[]{"-dict"});
         if (hasUnknownOptions("set_property", o)) {
             return;
         }
-        if (o.positional.size() < 2 || !"TOOL_DERIVED_CLK_NAMES".equals(XdcInterpreter.toText(o.positional.get(0)))) {
+        if (o.getPositional().size() < 2
+                || !"TOOL_DERIVED_CLK_NAMES".equals(XdcInterpreter.toText(o.getPositional().get(0)))) {
             // Not a timing constraint
             return;
         }
-        String value = XdcInterpreter.toText(o.positional.get(1));
-        List<XdcObject> objs = o.positional.size() > 2 ? XdcInterpreter.objects(o.positional.get(2))
+        String value = XdcInterpreter.toText(o.getPositional().get(1));
+        List<XdcObject> objs = o.getPositional().size() > 2 ? objects(o.getPositional().get(2))
                 : Collections.emptyList();
         if (objs.size() != 1 || objs.get(0).getKind() != XdcObject.Kind.CELL) {
             // On the current design: derived clocks of other primitives (e.g. ISERDES), not supported

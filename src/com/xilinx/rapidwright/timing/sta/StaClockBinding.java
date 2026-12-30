@@ -36,6 +36,7 @@ import java.util.Set;
 
 import com.xilinx.rapidwright.design.Net;
 import com.xilinx.rapidwright.design.SitePinInst;
+import com.xilinx.rapidwright.design.xdc.XdcObject;
 import com.xilinx.rapidwright.device.IntentCode;
 import com.xilinx.rapidwright.device.Node;
 import com.xilinx.rapidwright.edif.EDIFHierCellInst;
@@ -48,7 +49,6 @@ import com.xilinx.rapidwright.timing.clock.ClockNetwork;
 import com.xilinx.rapidwright.timing.clock.ClockRelations;
 import com.xilinx.rapidwright.timing.clock.TimingConstraints;
 import com.xilinx.rapidwright.timing.clock.UncertaintyModel;
-import com.xilinx.rapidwright.timing.clock.XdcObject;
 
 /**
  * Binds the clocks of a design to the pins of its {@link StaGraph}, for {@link StaClockAnalysis}:

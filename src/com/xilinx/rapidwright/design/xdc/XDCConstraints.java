@@ -41,8 +41,6 @@ import java.util.function.UnaryOperator;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
-import com.xilinx.rapidwright.design.xdc.parser.EdifCellLookup;
-import com.xilinx.rapidwright.design.xdc.parser.XDCTools;
 import com.xilinx.rapidwright.util.Pair;
 
 public class XDCConstraints {
@@ -328,17 +326,6 @@ public class XDCConstraints {
         addUnsupportedConstraint(constraint, prevScope, scopeAfter);
     }
 
-    /**
-     * Appends an unsupported constraint command whose active {@code current_instance} scope is read
-     * from {@code cellLookup} ({@code ""} when {@code cellLookup} is null or at root, {@code null} when invalid).
-     */
-    public void addUnsupportedConstraint(List<UnsupportedConstraintElement> constraint, EdifCellLookup<?> cellLookup) {
-        String scope = cellLookup == null
-                ? ""
-                : (cellLookup.isScopeValid() ? cellLookup.getCurrentInstanceFinalName() : null);
-        addUnsupportedConstraint(constraint, scope, scope);
-    }
-
     private static String switchScope(List<String> out, String activeScope, String desiredScope) {
         if (desiredScope == null || desiredScope.equals(activeScope)) {
             return activeScope;
@@ -404,7 +391,12 @@ public class XDCConstraints {
      */
     private static boolean hasDirectOutOfScopeWord(List<UnsupportedConstraintElement> elements, String activeScope) {
         for (UnsupportedConstraintElement elem : elements) {
-            if (!(elem instanceof UnsupportedConstraintElement.DesignObjectQueryElement)
+            if (elem instanceof UnsupportedConstraintElement.QuotedWordConstraintElement) {
+                if (hasDirectOutOfScopeWord(
+                        ((UnsupportedConstraintElement.QuotedWordConstraintElement) elem).getParts(), activeScope)) {
+                    return true;
+                }
+            } else if (!(elem instanceof UnsupportedConstraintElement.DesignObjectQueryElement)
                     && !(elem instanceof UnsupportedConstraintElement.NestedCommandConstraintElement)
                     && elem.isOutOfScope(activeScope)) {
                 return true;
@@ -428,6 +420,10 @@ public class XDCConstraints {
                 if (hasDirectOutOfScopeWord(inner, activeScope) || hasHoistableOutOfScope(inner, activeScope)) {
                     return true;
                 }
+            } else if (elem instanceof UnsupportedConstraintElement.QuotedWordConstraintElement
+                    && hasHoistableOutOfScope(
+                        ((UnsupportedConstraintElement.QuotedWordConstraintElement) elem).getParts(), activeScope)) {
+                return true;
             }
         }
         return false;
@@ -622,7 +618,8 @@ public class XDCConstraints {
             res.add(new PatternToken(singlePlain, opaque, false));
             return res;
         }
-        if (arg.size() == 1 && arg.get(0) instanceof UnsupportedConstraintElement.QuotedWordConstraintElement) {
+        if (arg.size() == 1 && arg.get(0) instanceof UnsupportedConstraintElement.QuotedWordConstraintElement
+                && !((UnsupportedConstraintElement.QuotedWordConstraintElement) arg.get(0)).hasCommand()) {
             return splitQuotedWordPatterns(
                     (UnsupportedConstraintElement.QuotedWordConstraintElement) arg.get(0),
                     originalScope, escapeResolvedForRegexp);
@@ -1097,6 +1094,14 @@ public class XDCConstraints {
                 } else {
                     rendered[i] = elem.toXdc(activeScope);
                 }
+            } else if (elem instanceof UnsupportedConstraintElement.QuotedWordConstraintElement) {
+                rendered[i] = ((UnsupportedConstraintElement.QuotedWordConstraintElement) elem).toWord(part -> {
+                    String text = renderWithHoisting(
+                            Arrays.asList(part), activeScope, hoistedDefs, varCounter, reservedVars);
+                    boolean isVar = part instanceof UnsupportedConstraintElement.NestedCommandConstraintElement
+                            && text.startsWith("$");
+                    return isVar ? "${" + text.substring(1) + "}" : text;
+                });
             } else {
                 rendered[i] = elem.toXdc(activeScope);
             }

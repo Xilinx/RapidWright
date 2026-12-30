@@ -44,7 +44,6 @@ import com.xilinx.rapidwright.edif.EDIFDirection;
 import com.xilinx.rapidwright.edif.EDIFNet;
 import com.xilinx.rapidwright.design.blocks.PBlock;
 import com.xilinx.rapidwright.design.blocks.PblockProperty;
-import com.xilinx.rapidwright.design.xdc.parser.XDCTools;
 import com.xilinx.rapidwright.support.RapidWrightDCP;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;

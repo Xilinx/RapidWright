@@ -23,27 +23,14 @@
 package com.xilinx.rapidwright.design.xdc;
 
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
 import java.util.Objects;
-import java.util.Optional;
 import java.util.function.Function;
 import java.util.function.UnaryOperator;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
-import com.xilinx.rapidwright.design.xdc.parser.CellObject;
-import com.xilinx.rapidwright.design.xdc.parser.DesignObject;
-import com.xilinx.rapidwright.design.xdc.parser.EdifCellLookup;
-import com.xilinx.rapidwright.design.xdc.parser.TclHashIdentifiedObject;
-import com.xilinx.rapidwright.design.xdc.parser.XDCTools;
-import org.jetbrains.annotations.NotNull;
-import tcl.lang.Interp;
-import tcl.lang.TclException;
-import tcl.lang.TclList;
-import tcl.lang.TclObject;
-import tcl.lang.TclToken;
 
 /**
  * Stringified representation of a (partial) constraint that our parser does not currently support.
@@ -73,67 +60,6 @@ public abstract class UnsupportedConstraintElement {
             }
         }
         return false;
-    }
-
-    public static Stream<UnsupportedConstraintElement> wrapStream(Stream<UnsupportedConstraintElement> inner, Stream<UnsupportedConstraintElement> prefix, Stream<UnsupportedConstraintElement> suffix) {
-        if (prefix !=null) {
-            inner = Stream.concat(
-                    prefix,
-                    inner
-            );
-        }
-        if (suffix != null) {
-            inner = Stream.concat(
-                    inner,
-                    suffix
-            );
-        }
-        return inner;
-
-    }
-    public static Stream<UnsupportedConstraintElement> wrapStream(Stream<UnsupportedConstraintElement> inner, String prefix, String suffix) {
-        if (prefix !=null) {
-            inner = Stream.concat(
-                    Stream.of(new SyntaxConstraintElement(prefix)),
-                    inner
-            );
-        }
-        if (suffix != null) {
-            inner = Stream.concat(
-                    inner,
-                    Stream.of(new SyntaxConstraintElement(suffix))
-            );
-        }
-        return inner;
-    }
-
-
-    public static <T> Function<T, Stream<UnsupportedConstraintElement>> addSpacesBetween(Function<T, Stream<UnsupportedConstraintElement>> innerFunc) {
-        final boolean[] first = {true};
-        return e->{
-            if (first[0]) {
-                first[0] =false;
-                return innerFunc.apply(e);
-            }
-            return Stream.concat(Stream.of(new SyntaxConstraintElement(" ")), innerFunc.apply(e));
-        };
-    }
-
-    public static Function<UnsupportedConstraintElement, Stream<UnsupportedConstraintElement>> addSpacesBetween() {
-        final boolean[] first = {true};
-        return e->{
-            if (first[0]) {
-                first[0] =false;
-                return Stream.of(e);
-            }
-            return Stream.of(new SyntaxConstraintElement(" "), e);
-        };
-    }
-
-    public static @NotNull List<UnsupportedConstraintElement> commandToUnsupportedConstraints(Interp interp, TclObject[] objv, EdifCellLookup<?> cellLookup) {
-        return Arrays.stream(objv)
-                .flatMap(addSpacesBetween(obj -> objToUnsupportedConstraintElement(interp, obj, cellLookup, false, false)))
-                .collect(Collectors.toList());
     }
 
     public abstract String toXdc();
@@ -509,8 +435,8 @@ public abstract class UnsupportedConstraintElement {
     }
 
     /**
-     * A single Tcl word composed of cell-name and literal-text fragments whose quoting is computed
-     * dynamically after scope stripping and cell-name replacement.
+     * A single Tcl word composed of cell-name and literal-text fragments, and possibly nested commands,
+     * whose quoting is computed dynamically after scope stripping and cell-name replacement.
      */
     public static class QuotedWordConstraintElement extends UnsupportedConstraintElement {
         private final List<UnsupportedConstraintElement> parts;
@@ -523,14 +449,34 @@ public abstract class UnsupportedConstraintElement {
             return parts;
         }
 
+        /** Whether a part is a command, whose result is in the word. */
+        public boolean hasCommand() {
+            return parts.stream().anyMatch(part -> part instanceof NestedCommandConstraintElement);
+        }
+
         @Override
         public String toXdc() {
-            return formatWord(UnsupportedConstraintElement.toXdc(parts.stream()));
+            return toWord(UnsupportedConstraintElement::toXdc);
         }
 
         @Override
         public String toXdc(String activeScope) {
-            return formatWord(toRawString(activeScope));
+            return toWord(part -> part.toXdc(activeScope));
+        }
+
+        /** Returns the word as Tcl reads it, given what each part is: its plain text, or a command as such. */
+        String toWord(Function<UnsupportedConstraintElement, String> toText) {
+            if (!hasCommand()) {
+                return formatWord(parts.stream().map(toText).collect(Collectors.joining()));
+            }
+            // It cannot be in braces: the special characters outside of the commands get a backslash
+            String text = parts.stream().filter(p -> !(p instanceof NestedCommandConstraintElement)).map(toText)
+                    .collect(Collectors.joining());
+            String quote = text.matches("(?s).*[\\s;{}].*") ? "\"" : "";
+            String special = "[\\\\$\"" + (XDCTools.hasBalancedBraces(text) ? "" : "{}")
+                    + "]|\\[(?!(\\d{1,9}|\\*)\\])|(?<!\\[(\\d{1,9}|\\*))\\]";
+            return parts.stream().map(p -> p instanceof NestedCommandConstraintElement ? toText.apply(p)
+                    : toText.apply(p).replaceAll(special, "\\\\$0")).collect(Collectors.joining("", quote, quote));
         }
 
         /** Returns the unquoted word text under {@code activeScope} (for list-element re-encoding). */
@@ -644,209 +590,4 @@ public abstract class UnsupportedConstraintElement {
         }
     }
 
-
-    private static boolean containsCommandSubstitution(List<UnsupportedConstraintElement> elems) {
-        for (UnsupportedConstraintElement e : elems) {
-            if (e instanceof DesignObjectQueryElement || e instanceof NestedCommandConstraintElement) {
-                return true;
-            }
-            if (e instanceof SyntaxConstraintElement && e.toXdc().startsWith("[")) {
-                return true;
-            }
-        }
-        return false;
-    }
-
-    private static boolean canBraceQuote(String s) {
-        int depth = 0;
-        for (int i = 0; i < s.length(); i++) {
-            char c = s.charAt(i);
-            if (c == '\\') {
-                if (i + 1 >= s.length()) {
-                    return false;
-                }
-                if (s.charAt(i + 1) == '\n') {
-                    return false;
-                }
-                i++;
-            } else if (c == '{') {
-                depth++;
-            } else if (c == '}') {
-                if (depth == 0) {
-                    return false;
-                }
-                depth--;
-            }
-        }
-        return depth == 0;
-    }
-
-    private static boolean containsBraceOrBackslash(String s) {
-        return s.indexOf('{') >= 0 || s.indexOf('}') >= 0 || s.indexOf('\\') >= 0
-                || s.indexOf('\n') >= 0 || s.indexOf('\r') >= 0;
-    }
-
-    /**
-     * Convert a TclObject into UnsupportedConstraintElements
-     */
-    public static <T> Stream<UnsupportedConstraintElement> objToUnsupportedConstraintElement(Interp interp, TclObject obj, EdifCellLookup<T> lookup, boolean replaceProbableCells, boolean applyWildcardsChooseAny) {
-        try {
-            Optional<DesignObject<T>> designObject = DesignObject.unwrapTclObject(interp, obj, lookup);
-            if (designObject.isPresent()) {
-                return designObject.get().toUnsupportedConstraintElement();
-            }
-            if (obj.getInternalRep() instanceof TclList) {
-                TclObject[] elements = TclList.getElements(interp, obj);
-                if (elements.length == 0) {
-                    return Stream.of(new SyntaxConstraintElement("{}"));
-                }
-                List<List<UnsupportedConstraintElement>> converted = new ArrayList<>(elements.length);
-                boolean needsEvalList = false;
-                for (TclObject e : elements) {
-                    List<UnsupportedConstraintElement> elemList = objToUnsupportedConstraintElement(
-                            interp, e, lookup, false, applyWildcardsChooseAny).collect(Collectors.toList());
-                    if (containsCommandSubstitution(elemList) || containsBraceOrBackslash(e.toString())) {
-                        needsEvalList = true;
-                    }
-                    converted.add(elemList);
-                }
-                Stream<UnsupportedConstraintElement> inner = converted.stream()
-                        .flatMap(addSpacesBetween(List::stream));
-                if (needsEvalList) {
-                    return wrapStream(inner, "[list ", "]");
-                }
-                return wrapStream(inner, "{", "}");
-            }
-
-            final boolean[] startsWithCell = {false};
-            final T[] cell = (T[]) new Object[]{null};
-
-            String s = obj.toString();
-            List<UnsupportedConstraintElement> res = new ArrayList<>();
-            TclHashIdentifiedObject.unpack(interp, s, partS -> {
-                res.add(new UnsupportedConstraintElement.NameConstraintElement(partS));
-            }, partObj -> {
-                DesignObject<?> po = DesignObject.requireCastUnwrappedObject(partObj, lookup);
-                if (po instanceof CellObject && cell[0]==null) {
-                    List<T> cells = ((CellObject<T>) po).getCells();
-                    if (cells.size()!=1) {
-                        throw new RuntimeException("should have one cell??");
-                    }
-                    startsWithCell[0] = true;
-
-                    T c = cells.iterator().next();
-                    cell[0] = c;
-                } else {
-                    po.toUnsupportedConstraintElement().forEach(res::add);
-                }
-            });
-
-            if (replaceProbableCells) {
-                absorbIntoCells(lookup, res, (T) cell[0], applyWildcardsChooseAny);
-            } else if (cell[0]!=null) {
-                String absName = lookup.getAbsoluteFinalName(cell[0]);
-                String scope = lookup.getCurrentInstanceFinalName();
-                res.add(0, new UnsupportedConstraintElement.CellConstraintElement(absName, scope));
-            }
-
-            boolean hasCellElem = false;
-            boolean allCellOrName = !res.isEmpty();
-            for (UnsupportedConstraintElement elem : res) {
-                if (elem instanceof CellConstraintElement) {
-                    hasCellElem = true;
-                } else if (!(elem instanceof NameConstraintElement)) {
-                    allCellOrName = false;
-                }
-            }
-            if (hasCellElem && allCellOrName) {
-                return Stream.of(new QuotedWordConstraintElement(res));
-            }
-
-            if (res.isEmpty() && s.isEmpty()) {
-                return Stream.of(new SyntaxConstraintElement("{}"));
-            }
-            if (res.size() == 1 && res.get(0) instanceof NameConstraintElement) {
-                String literal = res.get(0).toXdc();
-                if (XDCTools.pinNameNeedsQuoting(literal)) {
-                    if (canBraceQuote(literal)) {
-                        return wrapStream(res.stream(), "{", "}");
-                    }
-                    return Stream.of(new NameConstraintElement(XDCTools.quotedName(literal)));
-                }
-                return res.stream();
-            }
-
-            if (XDCTools.stringNeedsBraces(s)) {
-                return wrapStream(res.stream(), "{", "}");
-            }
-            return res.stream();
-
-        } catch (TclException e) {
-            throw new RuntimeException(e);
-        }
-    }
-
-    /**
-     * If a cell name is followed by text that looks like a subcell reference, absorb that text into the cell name
-     */
-    private static <T> void absorbIntoCells(EdifCellLookup<T> lookup, List<UnsupportedConstraintElement> res, T cell, boolean applyWildcardsChooseAny) {
-        if (res.size()!=1 || lookup==null) {
-            return;
-        }
-        String suffix = res.get(0).toXdc();
-        if (cell != null) {
-            if (!suffix.startsWith("/")) {
-                //Suffix should always start with slash, something unsupported is happening
-
-                //Currently unimplemented! The code is trying to access a sibling cell on the same hierarchy level.
-                //Need to strip last level off cell, prepend suffix with its name
-                throw new RuntimeException("Suffix should start with slash!");
-            }
-            suffix = suffix.substring(1);
-        } else {
-            cell = lookup.getRoot();
-        }
-
-        while (suffix!=null) {
-            int slashPos = suffix.indexOf("/");
-            String currLevel, remaining;
-            if (slashPos == -1) {
-                currLevel = suffix;
-                remaining = null;
-            } else {
-                currLevel = suffix.substring(0, slashPos);
-                remaining = suffix.substring(slashPos+1);
-            }
-            T child = lookup.getChild(cell, currLevel);
-            if (child == null) {
-                if (applyWildcardsChooseAny) {
-                    List<T> matches = lookup.getChildrenOf(cell)
-                            .filter(x-> EdifCellLookup.wildcardMatch(lookup.getRelativeOriginalName(x), currLevel))
-                            .collect(Collectors.toList());
-                    if (matches.isEmpty()) {
-                        break;
-                    }
-                    child = matches.get(0);
-                } else {
-                    break;
-                }
-            }
-            if (child == null) {
-                break;
-            }
-            cell = child;
-            suffix = remaining;
-        }
-
-        if (cell==lookup.getRoot()) {
-            return;
-        }
-
-        res.clear();
-        res.add(new UnsupportedConstraintElement.CellConstraintElement(
-                lookup.getAbsoluteFinalName(cell), lookup.getCurrentInstanceFinalName()));
-        if (suffix!=null) {
-            res.add(new NameConstraintElement("/"+suffix));
-        }
-    }
 }

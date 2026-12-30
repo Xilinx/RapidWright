@@ -37,6 +37,7 @@ import java.util.Set;
 import java.util.regex.Pattern;
 
 import com.xilinx.rapidwright.design.Design;
+import com.xilinx.rapidwright.design.xdc.XdcObject;
 import com.xilinx.rapidwright.edif.EDIFCell;
 import com.xilinx.rapidwright.edif.EDIFCellInst;
 import com.xilinx.rapidwright.edif.EDIFHierCellInst;
@@ -582,12 +583,12 @@ public final class ClockNetwork {
      * Checks if a pin of a cell is a clock pin by its name: C, CB, or a name containing CLK.
      * @param pinName The pin (or bus) name.
      */
-    static boolean isClockPinName(String pinName) {
+    public static boolean isClockPinName(String pinName) {
         return pinName.equals("C") || pinName.equals("CB") || pinName.contains("CLK");
     }
 
     /** Whether a cell type is a clock generator */
-    static boolean isGenerator(String type) {
+    public static boolean isGenerator(String type) {
         return type.startsWith("MMCME") || type.startsWith("PLLE") || type.startsWith("XPLL") || type.equals("X5PLL")
                 || type.equals("DPLL") || type.equals("MMCM") || type.equals("PLL");
     }
@@ -605,7 +606,7 @@ public final class ClockNetwork {
     }
 
     /** Whether a cell type is a latch (LDCE, LDPE) */
-    private static boolean isLatch(String type) {
+    public static boolean isLatch(String type) {
         return type.equals("LDCE") || type.equals("LDPE");
     }
 
