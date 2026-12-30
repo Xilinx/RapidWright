@@ -68,7 +68,6 @@ import com.xilinx.rapidwright.edif.EDIFHierNet;
 import com.xilinx.rapidwright.interchange.Interchange;
 import com.xilinx.rapidwright.router.RouteThruHelper;
 import com.xilinx.rapidwright.tests.CodePerfTracker;
-import com.xilinx.rapidwright.timing.ClkRouteTiming;
 import com.xilinx.rapidwright.timing.TimingManager;
 import com.xilinx.rapidwright.timing.delayestimator.DelayEstimator;
 import com.xilinx.rapidwright.timing.family.RouterKnobs;
@@ -399,7 +398,7 @@ public class RWRoute {
         routerTimer.getRuntimeTracker("determine route targets").stop();
 
         if (config.isTimingDriven()) {
-            ClkRouteTiming clkTiming = createClkTimingData(config);
+            com.xilinx.rapidwright.timing.ClkRouteTiming clkTiming = createClkTimingData(config);
             routesToSinkINTTiles = clkTiming == null? null : clkTiming.getRoutesToSinkINTTiles();
             Collection<Net> timingNets = getTimingNets();
             timingManager = createTimingManager(clkTiming, timingNets);
@@ -427,10 +426,10 @@ public class RWRoute {
      * @param config The {@link RWRouteConfig} instance to use.
      */
     @SuppressWarnings("deprecation")
-    public static ClkRouteTiming createClkTimingData(RWRouteConfig config) {
+    public static com.xilinx.rapidwright.timing.ClkRouteTiming createClkTimingData(RWRouteConfig config) {
         String clkRouteTimingFile = config.getClkRouteTiming();
         if (clkRouteTimingFile != null) {
-            return new ClkRouteTiming(clkRouteTimingFile);
+            return new com.xilinx.rapidwright.timing.ClkRouteTiming(clkRouteTimingFile);
         }
         return null;
     }
@@ -450,7 +449,8 @@ public class RWRoute {
     }
 
     @SuppressWarnings("deprecation")
-    protected TimingManager createTimingManager(ClkRouteTiming clkTiming, Collection<Net> timingNets) {
+    protected TimingManager createTimingManager(com.xilinx.rapidwright.timing.ClkRouteTiming clkTiming,
+                                                Collection<Net> timingNets) {
         final boolean isPartialRouting = false;
         return new TimingManager(design, routerTimer, config, timingNets, isPartialRouting,
                 routingGraph.getDelayEstimator());
@@ -988,7 +988,7 @@ public class RWRoute {
      */
     static Cell getUsedLutCell(SiteInst si, String belName) {
         Cell cell = si.getCell(belName);
-        return (cell != null && !cell.getPinMappingsP2L().isEmpty()) ? cell : null;
+        return (cell != null && cell.getUsedPhysicalPinsCount() > 0) ? cell : null;
     }
 
     /**

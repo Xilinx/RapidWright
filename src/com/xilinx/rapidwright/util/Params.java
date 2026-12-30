@@ -58,7 +58,7 @@ public class Params {
     /**
     * Max EDIF token size in bytes for {@link com.xilinx.rapidwright.edif.EDIFTokenizer}
     * Must be a power of two. Set via environment variable or JVM system property.
-    * {@value #RW_EDIF_MAX_TOKEN_LENGTH_NAME}
+    * {@code RW_EDIF_MAX_TOKEN_LENGTH}
     */
     public static String RW_EDIF_MAX_TOKEN_LENGTH_NAME = "RW_EDIF_MAX_TOKEN_LENGTH";
     public static int RW_EDIF_DEFAULT_MAX_TOKEN_LENGTH = 8192 * 16 * 32;

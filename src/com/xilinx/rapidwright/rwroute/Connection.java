@@ -180,7 +180,7 @@ public class Connection implements Comparable<Connection>{
 
     /**
      * Checks if a connection has any overused rnodes to indicate the congestion status.
-     * @return
+     * @return True if any rnode of the connection is overused.
      */
     public boolean isCongested() {
         for (RouteNode rn : getRnodes()) {

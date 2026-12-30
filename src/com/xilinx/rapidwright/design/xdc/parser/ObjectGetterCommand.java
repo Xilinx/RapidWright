@@ -50,12 +50,12 @@ public class ObjectGetterCommand implements Command {
 
     @Override
     public void cmdProc(Interp interp, TclObject[] argv) throws TclException {
-        DesignObject res;
+        DesignObject<?> res;
         if (!takesObjects) {
             if (argv.length != 1) {
                 throw new TclNumArgsException(interp, 1, argv, "");
             }
-            res = new NameDesignObject(objType, null);
+            res = new NameDesignObject<>(objType, null);
         } else {
             boolean argCountOk = argv.length == 2 || (argv.length==3 && argv[1].toString().equals("-quiet"));
             if (!argCountOk || TclHashIdentifiedObject.containsStringifiedObject(argv)) {
@@ -67,9 +67,9 @@ public class ObjectGetterCommand implements Command {
             if (objs.getInternalRep() instanceof TclList) {
                 TclObject[] elements = TclList.getElements(interp, objs);
                 List<String> strings = Arrays.stream(elements).map(Object::toString).collect(Collectors.toList());
-                res = new NameDesignObject(objType, strings);
+                res = new NameDesignObject<>(objType, strings);
             } else {
-                res = new NameDesignObject(objType, Arrays.asList(argv[1].toString().split(" ")));
+                res = new NameDesignObject<>(objType, Arrays.asList(argv[1].toString().split(" ")));
             }
         }
         interp.setResult(TclHashIdentifiedObject.createReflectObject(interp, res.getClass(), res));

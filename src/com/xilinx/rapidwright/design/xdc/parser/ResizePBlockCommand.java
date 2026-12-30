@@ -62,11 +62,11 @@ public class ResizePBlockCommand implements Command {
                         throw new RuntimeException("unsupported resize_block mode " + objv[i]);
                 }
             } else {
-                DesignObject obj = DesignObject.requireUnwrapTclObject(interp, objv[i], null);
-                if (!(obj instanceof NameDesignObject) || ((NameDesignObject) obj).getType() != ObjType.PBlock) {
+                DesignObject<?> obj = DesignObject.requireUnwrapTclObject(interp, objv[i], null);
+                if (!(obj instanceof NameDesignObject) || ((NameDesignObject<?>) obj).getType() != ObjType.PBlock) {
                     throw new RuntimeException("expected pblock but got " + obj.toXdc());
                 }
-                pblockName = ((NameDesignObject) obj).requireOneObject();
+                pblockName = ((NameDesignObject<?>) obj).requireOneObject();
             }
         }
 

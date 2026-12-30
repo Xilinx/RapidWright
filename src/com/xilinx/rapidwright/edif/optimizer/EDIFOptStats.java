@@ -24,8 +24,8 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 
 /**
- * Statistics reported by the netlist optimizations in {@link EDIFTools}, counted the same way as
- * Vivado's opt_design phase summaries ("Phase X created N cells and removed M cells"): a cell
+ * Statistics reported by the netlist optimizations in
+ * {@link com.xilinx.rapidwright.edif.EDIFTools}, counted the same way as Vivado's opt_design phase summaries ("Phase X created N cells and removed M cells"): a cell
  * replaced by a cell of a different type counts as both created and removed, while in-place
  * modifications (e.g. a LUT INIT change) are not counted. Static sources (GND/VCC) are not counted.
  */

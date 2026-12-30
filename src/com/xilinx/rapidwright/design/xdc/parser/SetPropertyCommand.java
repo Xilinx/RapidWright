@@ -89,7 +89,7 @@ public class SetPropertyCommand<T> implements Command {
         String k = argv[idx].toString();
         TclObject vObj = argv[idx + 1];
         String v = vObj.toString();
-        DesignObject<?> obj = DesignObject.requireUnwrapTclObject(interp, argv[argv.length - 1], cellLookup);
+        DesignObject<T> obj = DesignObject.requireUnwrapTclObject(interp, argv[argv.length - 1], cellLookup);
 
         if (k.equals("-dict")) {
             TclObject[] items = TclList.getElements(interp, vObj);
@@ -129,7 +129,7 @@ public class SetPropertyCommand<T> implements Command {
         constraints.addUnsupportedConstraint(l, cellLookup);
     }
 
-    private void storeKV(String k, String v, DesignObject<?> someObj) {
+    private void storeKV(String k, String v, DesignObject<T> someObj) {
         if (listener != null) {
             listener.onSetProperty(k, v, someObj);
         }

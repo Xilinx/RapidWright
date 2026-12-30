@@ -113,7 +113,7 @@ public class PartNameTools {
     }
     /**
      * Returns a collection of all known parts
-     * @return
+     * @return All known parts.
      */
     public static Collection<Part> getParts() {
         return partMap.values();

@@ -94,7 +94,7 @@ import com.xilinx.rapidwright.util.ParallelismTools;
  * </ul>
  * The max and min delays of the graph are those of two corners chosen by the caller, e.g. SLOW_MAX
  * for setup and FAST_MIN for hold. The provider keeps no timing model state, so cell arcs may be
- * added from several threads, and so may net delays ({@link #getNetArc(NetArc)}) with a {@link NetArc} per thread,
+ * added from several threads, and so may net delays ({@code getNetArc(NetArc)}) with a {@code NetArc} per thread,
  * which keeps the routing of the net it last looked at; {@link #getRoutedDelays} is computed from one thread at a
  * time, with a cache of the routing of the net last looked at.
  */
@@ -336,8 +336,8 @@ public class FamilyArcProvider implements StaArcProvider {
     }
 
     /**
-     * Gets the leaf cell pins of the physical net of a cell pin. The netlist's parent net map must be built
-     * (see {@link EDIFNetlist#getParentNetMap()}) before calling this from several threads.
+     * Gets the leaf cell pins of the physical net of a cell pin. This can be called from several threads, as
+     * long as none changes the netlist meanwhile.
      * @return The pins, or null if the pin has no net.
      */
     static List<EDIFHierPortInst> getPhysicalPins(EDIFNetlist netlist, EDIFHierPortInst pin) {
@@ -1288,7 +1288,7 @@ public class FamilyArcProvider implements StaArcProvider {
 
     /**
      * Gets the route delays of a routed connection at the provider's max and min corners (and second min
-     * corner, if any), from the routing of its net, as {@link #getNetArc(NetArc)} computes them (pin delays
+     * corner, if any), from the routing of its net, as {@code getNetArc(NetArc)} computes them (pin delays
      * included), e.g. to update the min delays of the routes of a router once routed.
      * @param net The net.
      * @param source The source site pin of the connection.

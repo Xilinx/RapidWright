@@ -393,7 +393,7 @@ public class EDIFCell extends EDIFPropertyObject {
      * gets the associated port.
      *
      * @param portInstName
-     * @return
+     * @return The port, or null if this cell has no such port.
      */
     public EDIFPort getPortByPortInstName(String portInstName) {
         if (ports == null) return null;

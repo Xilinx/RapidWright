@@ -91,7 +91,7 @@ public class CounterGenerator {
      * @param initValue The initial value of the counter
      * @param step How much the value of the counter changes each clock cycle
      * @param countDown The counter will count down if true, and count up otherwise
-     * @return
+     * @return The pblock of the counter.
      */
     public static PBlock createCounter(Design d, Site origin, int width, long initValue, long step, boolean countDown) {
         String adderName = countDown ? SUBTRACTOR_NAME :ADDER_NAME;

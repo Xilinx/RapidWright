@@ -37,7 +37,7 @@ import tcl.lang.TclObject;
 /**
  * This wraps an unsupported command's call to support passing it on
  */
-public class UnsupportedCmdResult<T> extends DesignObject{
+public class UnsupportedCmdResult<T> extends DesignObject<T> {
     private final List<UnsupportedConstraintElement> cmd;
 
     private final EdifCellLookup<T> lookup;

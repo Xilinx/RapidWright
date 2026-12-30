@@ -108,14 +108,15 @@ final class Series7Rules {
                 if (inst == null) {
                     continue;
                 }
-                for (Map.Entry<String, String> e : cell.getPinMappingsP2L().entrySet()) {
-                    EDIFHierPortInst pin = inst.getPortInst(e.getValue());
+                String[] logicalPins = cell.getPhysicalPinMappings();
+                for (int i = 0; i < logicalPins.length; i++) {
+                    EDIFHierPortInst pin = logicalPins[i] == null ? null : inst.getPortInst(logicalPins[i]);
                     if (pin == null || pin.getNet() == null) {
                         continue;
                     }
                     pins.add(pin);
-                    BELPin belPin = cell.getBEL().getPin(e.getKey());
-                    if (!invalid && belPin != null && si.getNetFromSiteWire(belPin.getSiteWireName()) == null
+                    BELPin belPin = cell.getBEL().getPin(i);
+                    if (!invalid && si.getNetFromSiteWire(belPin.getSiteWireName()) == null
                             && RouteStatusNetlist.getStaticType(pin.getHierarchicalNet()) == null) {
                         invalid = true;
                     }
@@ -191,10 +192,11 @@ final class Series7Rules {
                 if (inst == null) {
                     continue;
                 }
-                for (Map.Entry<String, String> e : cell.getPinMappingsP2L().entrySet()) {
-                    BELPin belPin = cell.getBEL().getPin(e.getKey());
-                    EDIFHierPortInst pin = inst.getPortInst(e.getValue());
-                    if (belPin == null || !belPin.isInput() || pin == null || pin.getNet() == null) {
+                String[] logicalPins = cell.getPhysicalPinMappings();
+                for (int i = 0; i < logicalPins.length; i++) {
+                    BELPin belPin = cell.getBEL().getPin(i);
+                    EDIFHierPortInst pin = logicalPins[i] == null ? null : inst.getPortInst(logicalPins[i]);
+                    if (!belPin.isInput() || pin == null || pin.getNet() == null) {
                         continue;
                     }
                     String siteWire = belPin.getSiteWireName();

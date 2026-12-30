@@ -56,7 +56,7 @@ public class RuntimeTracker {
 
     /**
      * Gets the level of a RuntimeTracker instance.
-     * @return
+     * @return The level of this tracker.
      */
     public short getLevel() {
         return level;
@@ -72,7 +72,7 @@ public class RuntimeTracker {
 
     /**
      * Gets the child runtime trackers.
-     * @return
+     * @return The child runtime trackers.
      */
     public List<RuntimeTracker> getChildren() {
         return children;
@@ -163,7 +163,7 @@ public class RuntimeTracker {
     /**
      * Returns a string that represents the full hierarchy of a runtime tracker,
      * including all the downhill runtime trackers to the leaf runtime trackers.
-     * @return
+     * @return The string representation of the full hierarchy.
      */
     public String trakerWithFullHierarchy() {
         StringBuilder buffer = new StringBuilder();
@@ -188,7 +188,7 @@ public class RuntimeTracker {
 
     /**
      * Returns a string representing a runtime tracker and its child trackers.
-     * @return
+     * @return The string representation of this tracker and its child trackers.
      */
     public String trackerWithOneLevelChidren() {
         StringBuilder buffer = new StringBuilder();

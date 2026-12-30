@@ -54,7 +54,7 @@ import com.xilinx.rapidwright.device.Wire;
  * On devices whose INT tile coordinates are local to each SLR (they restart in every SLR, as on xcvp1902),
  * the tables are kept per SLR and a node uses those of the SLR of its base tile; a node
  * whose wires lie in several SLRs (an SLL) is measured in device-wide coordinates (see {@link SlrCoordinates}),
- * in tables of their own whose bands are strips of {@value #BAND_ROWS} rows across the SLRs. Both sets are needed:
+ * in tables of their own whose bands are strips of {@code BAND_ROWS} rows across the SLRs. Both sets are needed:
  * measured in the device-wide tables, some nodes of one SLR (e.g. of the interface tiles of the processing
  * system) would cross other gaps than in their SLR's tables.
  * <p>
