@@ -46,7 +46,7 @@ final class TclScanner {
     static final int COMPOUND = 2;
     /** [script]: the tokens in it are its words */
     static final int COMMAND = 3;
-    /** $name or ${name}: the span is the name */
+    /** $name or ${name}: the span is the name; the tokens in it are substitutions in the index of an array element */
     static final int VARIABLE = 4;
     /** The end of a command, between the commands of a [script] that has several */
     static final int SEPARATOR = 5;
@@ -266,12 +266,10 @@ final class TclScanner {
                         continue;
                     }
                     tokens[t] = COMPOUND;
-                    int s = add(COMMAND, ++p);
-                    words(']');
+                    script();
                     if (more) return;
-                    close(s, p - 1);
                 } else if (c == '$') {
-                    variable(t);
+                    if (variable()) tokens[t] = COMPOUND;
                     if (more) return;
                 } else {
                     p = plain(p + 1);
@@ -338,27 +336,53 @@ final class TclScanner {
         return c == '_' || c == ':' || Character.isLetterOrDigit(c);
     }
 
-    private void variable(int word) {
-        p++;
-        int s = p;
+    /** Reads a [script], from its '['. */
+    private void script() {
+        int t = add(COMMAND, ++p);
+        words(']');
+        close(t, p - 1);
+    }
+
+    /**
+     * Reads the name of a variable, from its '$'.
+     * @return Whether there is one.
+     */
+    private boolean variable() {
+        int s = ++p;
         if (buf[p] == '{') {
-            s++;
             while (p < n && buf[p] != '}') p++;
-            if (p >= n) {
-                more = true;
-                return;
-            }
-        } else {
-            while (isNameChar(buf[p])) p++;
-            if (p == s) return;
-            if (buf[p] == '(') {
-                while (p < n && buf[p] != ')' && buf[p] > ' ') p++;
-                if (buf[p] == ')') p++;
-            }
+            more = p >= n;
+            close(add(VARIABLE, s + 1), p++);
+            return true;
         }
-        tokens[word] = COMPOUND;
-        close(add(VARIABLE, s), p);
-        if (buf[p] == '}' && buf[s - 1] == '{') p++;
+        while (isNameChar(buf[p])) p++;
+        if (p == s) return false;
+        int t = add(VARIABLE, s);
+        if (buf[p] == '(') index();
+        close(t, p);
+        return true;
+    }
+
+    /** Reads the index of an element of an array, from its '(', with substitutions as in a word. */
+    private void index() {
+        p++;
+        while (p < n && buf[p] != ')') {
+            char c = buf[p];
+            int bus = c == '[' ? busIndex() : 0;
+            if (c == '\n') {
+                if (error == null) error = "missing close-parenthesis";
+                return;
+            } else if (c == '$') {
+                variable();
+            } else if (c == '[' && bus == 0) {
+                script();
+            } else {
+                p = bus > 0 ? bus : p + (c == '\\' ? 2 : 1);
+            }
+            if (more) return;
+        }
+        more = p >= n;
+        p++;
     }
 
     /** The end of a substitution, after its closing character */
@@ -488,13 +512,12 @@ final class TclScanner {
         } else {
             int t = add(COMPOUND, 0);
             if (buf[0] == '[') {
-                int c = add(COMMAND, ++p);
-                words(']');
-                close(c, p - 1);
+                script();
             } else {
-                variable(t);
+                variable();
             }
             close(t, p);
+            if (error != null) throw new IllegalArgumentException(error);
         }
         if (more) throw new IllegalArgumentException("incomplete operand");
         return p;

@@ -79,7 +79,7 @@ final class XdcQueries {
         if (!isKnown || !search) return new XdcQuery(this, command, args, scope, commandIndex);
         List<Object> key = new ArrayList<>(args.size() + 2);
         key.add(command);
-        key.add(scope.name());
+        key.add(scope);
         for (Object a : args) key.add(a instanceof XdcQuery ? ((XdcQuery) a).key : a);
         XdcQuery q = known.get(key);
         if (q == null) {
@@ -323,16 +323,13 @@ final class XdcQueries {
     }
 
     private void findNamed(Kind kind, Scope from, String name, List<XdcObject> out) {
-        int slash = kind == Kind.PIN ? name.lastIndexOf('/') : 0;
-        if (name.isEmpty() || slash < 0) return;
-        XdcObject x = kind == Kind.PIN ? index.find(Kind.CELL, from, name.substring(0, slash))
-                : index.find(kind, from, name);
-        if (x == null) return;
+        if (name.isEmpty()) return;
         if (kind == Kind.PIN) {
-            index.addPin(x, name.substring(slash + 1), out);
-        } else {
-            out.add(x);
+            index.addPin(from, name, out);
+            return;
         }
+        XdcObject x = index.find(kind, from, name);
+        if (x != null) out.add(x);
     }
 
     /** All objects of a kind that a filter expression accepts */

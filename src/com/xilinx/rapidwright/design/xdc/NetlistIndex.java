@@ -500,38 +500,62 @@ final class NetlistIndex {
     // Objects of a given name
     // ------------------------------------------------------------------------------------------
 
-    /** The scopes found, by the scope from which and the path by which they were */
+    /**
+     * The scopes by the scope from which and the path by which they are found: only those that {@link #find} comes to
+     * first, so that nothing it may find before is missed by starting there.
+     */
     private final Map<Scope, Map<String, Scope>> paths = new IdentityHashMap<>();
+    /** The last path to a name, the scope that it leads to first, and where the rest of the name starts */
     private String lastPath = "";
     private Scope lastFrom;
     private Scope lastFound;
+    private int lastRest;
 
     /**
-     * Finds the cell or net of a name relative to a scope.
+     * Finds the cell or net of a name relative to a scope. As the names of a flattened hierarchy have a '/', any '/'
+     * may or may not be the end of a level, and several objects may have the same full name. As in Vivado, it is the one
+     * in the instance with the shortest name then, level by level, whatever was looked for before.
      * @return It, or null if there is none.
      */
     XdcObject find(Kind kind, Scope from, String name) {
         // The names of an XDC file mostly come in runs in the same scope, or in scopes near to each other
         int slash = name.lastIndexOf('/');
-        if (slash > 0 && from == lastFrom && slash == lastPath.length() && name.startsWith(lastPath)) {
-            XdcObject o = local(kind, lastFound, name.substring(slash + 1));
-            if (o != null) return o;
-        }
-        Map<String, Scope> known = paths(from);
-        for (int i = slash; i > 0; i = name.lastIndexOf('/', i - 1)) {
-            String path = name.substring(0, i);
-            Scope s = known.get(path);
-            if (s == null) continue;
-            if (i == slash) {
-                lastFrom = from;
-                lastPath = path;
-                lastFound = s;
+        boolean isLast = from == lastFrom && slash == lastPath.length() && name.startsWith(lastPath);
+        if (slash > 0 && !isLast) {
+            Map<String, Scope> known = paths(from);
+            Scope s = null;
+            int rest = 0;
+            for (int i = slash; s == null && i > 0; i = name.lastIndexOf('/', i - 1)) {
+                s = known.get(name.substring(0, i));
+                rest = i + 1;
             }
-            XdcObject o = find(kind, s, name, i + 1, known);
-            if (o != null) return o;
-            break;
+            if (s == null) {
+                s = from;
+                rest = 0;
+            }
+            for (int i = name.indexOf('/', rest); i >= 0; i = name.indexOf('/', i + 1)) {
+                EDIFCellInst c = parent(s, name.substring(rest, i));
+                if (c == null) continue;
+                known.put(name.substring(0, i), s = new Scope(s, c));
+                rest = i + 1;
+            }
+            lastFrom = from;
+            lastPath = name.substring(0, slash);
+            lastFound = s;
+            lastRest = rest;
         }
-        return find(kind, from, name, 0, known);
+        if (slash <= 0) return local(kind, from, name);
+        XdcObject o = local(kind, lastFound, name.substring(lastRest));
+        if (o != null) return o;
+        List<XdcObject> all = findAll(kind, from, name);
+        return all.isEmpty() ? null : all.get(0);
+    }
+
+    /** Finds all cells or nets of a name relative to a scope: first the one that {@link #find} gives. */
+    private List<XdcObject> findAll(Kind kind, Scope from, String name) {
+        List<XdcObject> out = new ArrayList<>(1);
+        findAll(kind, from, name, 0, paths(from), out);
+        return out;
     }
 
     private Map<String, Scope> paths(Scope from) {
@@ -547,26 +571,34 @@ final class NetlistIndex {
         return n == null ? null : XdcObject.net(s, n);
     }
 
-    /** As the names of a flattened hierarchy have a '/', any '/' may or may not be the end of a level. */
-    private XdcObject find(Kind kind, Scope s, String name, int at, Map<String, Scope> known) {
-        XdcObject o = local(kind, s, name.substring(at));
-        for (int i = name.indexOf('/', at); o == null && i >= 0; i = name.indexOf('/', i + 1)) {
-            EDIFCellInst c = s.inst.getCellType().getCellInst(name.substring(at, i));
-            if (c == null || c.getCellType().isLeafCellOrBlackBox()) continue;
-            String path = name.substring(0, i);
-            Scope in = known.get(path);
-            if (in == null || in.parent != s) known.put(path, in = new Scope(s, c));
-            o = find(kind, in, name, i + 1, known);
+    /** The instance of a name in a scope if it has something in it, else null */
+    private static EDIFCellInst parent(Scope s, String name) {
+        EDIFCellInst c = s.inst.getCellType().getCellInst(name);
+        return c == null || c.getCellType().isLeafCellOrBlackBox() ? null : c;
+    }
+
+    /** Tries all ways to read a name from a position on. */
+    private static void findAll(Kind kind, Scope s, String name, int at, Map<String, Scope> known,
+                                List<XdcObject> out) {
+        for (int i = name.indexOf('/', at); i >= 0; i = name.indexOf('/', i + 1)) {
+            EDIFCellInst c = parent(s, name.substring(at, i));
+            if (c == null) continue;
+            Scope in = known.get(name.substring(0, i));
+            findAll(kind, in != null && in.parent == s ? in : new Scope(s, c), name, i + 1, known, out);
         }
-        return o;
+        XdcObject o = local(kind, s, name.substring(at));
+        if (o != null) out.add(o);
     }
 
     /** @return The scope of a path relative to another one, or null if it is that of a primitive, or of none. */
     Scope scope(Scope from, String path) {
         XdcObject c = find(Kind.CELL, from, path);
         if (c == null || c.inst.getCellType().isPrimitive()) return null;
-        Scope s = paths(from).get(path);
-        if (s == null) paths(from).put(path, s = new Scope(c.scope, c.inst));
+        Map<String, Scope> known = paths(from);
+        Scope s = known.get(path);
+        if (s != null && s.inst == c.inst) return s;
+        s = new Scope(c.scope, c.inst);
+        if (c.scope == (path.indexOf('/') < 0 ? from : lastFound)) known.put(path, s);
         return s;
     }
 
@@ -575,11 +607,24 @@ final class NetlistIndex {
         Type t = level(top);
         int port = t.pin(name);
         if (port >= 0) return XdcObject.port(name, t.port(port));
+        List<XdcObject> pin = new ArrayList<>(1);
+        addPin(from, name, pin);
+        return pin.isEmpty() ? find(Kind.NET, from, name) : pin.get(0);
+    }
+
+    /** Adds the pin of a name relative to a scope, or the pins of the bus of that name. */
+    void addPin(Scope from, String name, List<XdcObject> out) {
         int slash = name.lastIndexOf('/');
         XdcObject cell = slash < 0 ? null : find(Kind.CELL, from, name.substring(0, slash));
-        List<XdcObject> pin = new ArrayList<>(1);
-        if (cell != null) addPin(cell, name.substring(slash + 1), pin);
-        return pin.isEmpty() ? find(Kind.NET, from, name) : pin.get(0);
+        if (cell == null) return;
+        int n = out.size();
+        String pin = name.substring(slash + 1);
+        addPin(cell, pin, out);
+        if (out.size() > n) return;
+        // It may be one of another cell of the same name
+        for (XdcObject c : findAll(Kind.CELL, from, name.substring(0, slash))) {
+            if (out.size() == n) addPin(c, pin, out);
+        }
     }
 
     /** Adds the pin of a cell of a name, or the pins of the bus of that name. */
@@ -664,7 +709,10 @@ final class NetlistIndex {
         String parent = kind == Kind.CELL && filter != null && (match == Match.PATH || match == Match.LOCAL)
                 ? filter.neededParent() : null;
         if (parent != null) {
-            searchIn(parent, from, p, match, filter, out);
+            if (parent.isEmpty()) searchIn(top, from, p, match, filter, out);
+            for (XdcObject c : findAll(Kind.CELL, top, parent)) {
+                searchIn(new Scope(c.scope, c.inst), from, p, match, filter, out);
+            }
             return;
         }
         boolean shallow = match == Match.LEVELS && isShallow(t);
@@ -693,15 +741,11 @@ final class NetlistIndex {
     }
 
     /** Adds the cells directly in an instance whose names match, if it is the scope to search or in this. */
-    private void searchIn(String parent, Scope from, NamePattern p, Match match, XdcFilter filter,
-                          List<XdcObject> out) {
-        Scope s = parent.isEmpty() ? top : scope(top, parent);
-        String path = from.nameOf("");
+    private void searchIn(Scope s, Scope from, NamePattern p, Match match, XdcFilter filter, List<XdcObject> out) {
         Scope in = s;
-        // (not by name only: u/v may be an instance beside u)
-        while (in != null && (in.inst != from.inst || !in.nameOf("").equals(path))) in = in.parent;
+        while (in != null && !in.equals(from)) in = in.parent;
         if (in == null) return;
-        int state = match == Match.LOCAL ? 0 : p.run(0, s.nameOf("").substring(path.length()));
+        int state = match == Match.LOCAL ? 0 : p.run(0, s.nameOf("").substring(from.nameOf("").length()));
         Type t = level(s);
         if (t.leaf || state == NamePattern.DEAD) return;
         Search search = new Search(Kind.CELL, p, match, true, filter, out);

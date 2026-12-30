@@ -66,6 +66,21 @@ final class Scope {
         return name().isEmpty() ? local : name() + "/" + local;
     }
 
+    /** Whether it is the same instance: another one can have the same name (u/v may be an instance beside u). */
+    @Override
+    public boolean equals(Object o) {
+        if (!(o instanceof Scope) || !name().equals(((Scope) o).name())) return false;
+        Scope a = this;
+        Scope b = (Scope) o;
+        for (; a != b && a != null && b != null && a.inst == b.inst; a = a.parent) b = b.parent;
+        return a == b;
+    }
+
+    @Override
+    public int hashCode() {
+        return name().hashCode();
+    }
+
     EDIFHierCellInst hier() {
         if (hier == null) hier = parent == null ? EDIFHierCellInst.createTopInst(inst) : parent.hier().getChild(inst);
         return hier;

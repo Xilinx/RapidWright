@@ -179,6 +179,15 @@ public class TestXdcConstraintReader {
                 "foreach c [get_clocks] {set_false_path -from $c -to [get_ports current_instance_status]}");
         check("proc g {c} {x $c}\nproc f {c} {g $c}\nforeach c [get_clocks] {f $c}",
                 "proc f c {g $c}", "proc g c {x $c}", "foreach c [get_clocks] {f $c}");
+        // The value of a procedure is that of its last command, whether the netlist has it or not
+        check("proc regs {n} {get_cells $n/r0}\nset_false_path -to [regs u0]", "set_false_path -to [get_cells u0/r0]");
+        check("proc c {} {puts x; get_clocks {c*}}\nset_false_path -to [c]", "set_false_path -to [get_clocks {c*}]");
+        check("proc n {} {llength [get_clocks]}\nx [n]", "x [llength [get_clocks]]");
+        check("proc f {} {set_false_path -to [get_cells u0/r0]}\nf", "set_false_path -to [get_cells u0/r0]");
+        check("set p(clk) 10\nset k clk\ncreate_clock -name c -period $p($k) [get_ports p]",
+                "create_clock -period 10.000 -name c [get_ports p]");
+        Assertions.assertThrows(RuntimeException.class,
+                () -> read(netlist, "proc f {} {if {[llength [get_clocks]]} {get_cells u0/r0}}\nx [f]"));
         // What the condition of one that is kept did is not done twice
         check("set i 0\nwhile {[incr i] < 3 || [llength [get_clocks]]} {x $i}\ny $i", "x 1", "x 2", "set i 2",
                 "while {[incr i] < 3 || [llength [get_clocks]]} {x $i}", "y [set i]");

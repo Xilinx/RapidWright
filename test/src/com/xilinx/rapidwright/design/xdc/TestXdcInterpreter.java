@@ -594,6 +594,132 @@ public class TestXdcInterpreter {
         Assertions.assertEquals(3, p.warnings.size(), p.warnings.toString());
     }
 
+    /** The values of Tcl commands as tclsh 8.6 gives them, null for those that are not valid */
+    @Test
+    public void testTclValues() {
+        String[][] values = {
+            // An integer with a leading 0 is octal, if it can be, and ** is evaluated from right to left
+            {"expr {010 / 2}", "4"}, {"expr {08}", null}, {"expr {08.5 + 1}", "9.5"}, {"expr {\"08\" == 8}", "0"},
+            {"expr {0x1F + 0b11 + 0o17}", "49"}, {"expr {-010}", "-8"}, {"incr n 010", "8"}, {"expr {007}", "7"},
+            {"expr {2 ** 3 ** 2}", "512"}, {"expr {2 * 3 ** 2}", "18"}, {"expr {-2 ** 2}", "4"}, {"expr {2 ** -1}", "0"},
+            {"expr {(-1) ** -3}", "-1"}, {"expr {3 ** 39}", "4052555153018976267"}, {"expr {(-8) ** 0.5}", null},
+            {"expr {0 ** -1}", null}, {"expr {10 - 3 - 2}", "5"}, {"expr {round(-2.5)}", "-3"}, {"expr {+ \"a\"}", null},
+            {"expr {0x1e+2}", "32"}, {"expr {1e+2}", "100.0"}, {"expr {round(9007199254740993)}", "9007199254740993"},
+            {"expr {\"2026.10\" eq 2026.10}", "1"}, {"expr {\"010\"}", "8"}, {"expr {1 / 3.0 > 0.33}", "1"},
+            // The index of an element of an array
+            {"set p(clk) 10; set k clk; set r $p($k)", "10"}, {"set p(clk) 10; set r x$p([string tolower CLK])y", "x10y"},
+            {"set p(a,b) 3; set i a; set j b; set r $p($i,$j)", "3"}, {"set {p(a b)} 3; set r $p(a b)", "3"},
+            {"set p(1) 2; set p(2) z; set i 1; set r $p($p($i))", "z"}, {"set p(a) 5; set k a; expr {$p($k) * 2}", "10"},
+            {"set p(a\\ b) 5; set r $p(a\\ b)", "5"}, {"set p(a) 5; set k b; set r $p($k)", null}, {"set a 1; set r $a(", null},
+            {"set p(x) 1; info exists p", "1"}, {"info exists p", "0"},
+            {"lsort -dictionary {r2 r10}", "r2 r10"}, {"lsort {r2 r10}", "r10 r2"}, {"lsort -dictionary {B a C b}", "a B b C"},
+            {"lsort -dictionary {x1 x01 x001 x0 x00}", "x0 x00 x1 x01 x001"}, {"lsort -dict -decreasing {r2 r10 R2}", "r10 r2 R2"},
+            {"lsort -dictionary {u/r10/x u/r2/y u/r2/x a_b a-b aB a1}", "a-b a1 a_b aB u/r2/x u/r2/y u/r10/x"},
+            {"lsort -integer {010 9 2}", "2 010 9"}, {"lsort -integer {1.5 2}", null}, {"lsort -real {1.5 1.25 10}", "1.25 1.5 10"},
+            {"lsort -integer -unique {1 01 2}", "01 2"}, {"lsort -decreasing -increasing {b a}", "a b"},
+            {"lsort -integer {-2 1}", "-2 1"}, {"lsort {-ascii}", "-ascii"}, {"lsort -integer {bad}", null},
+            {"lsort -integer -unique {9007199254740993 9007199254740992}", "9007199254740992 9007199254740993"},
+            {"lsort -real -unique {0.0 -0.0}", "-0.0"}, {"join {a b} : extra", null},
+            {"join {{} clk} /", "/clk"}, {"join {{} {} {}} ,", ",,"}, {"join {a b}", "a b"}, {"join {} /", ""}, {"split {} .", ""},
+            {"join [split /a/b /] :", ":a:b"},
+            {"string compare -nocase CLK clk", "0"}, {"string compare CLK clk", "-1"}, {"string compare -length 2 abc abd", "0"},
+            {"string equal -nocase -length 2 ABc abd", "1"}, {"string equal -length 3 abc abd", "0"}, {"string match a", null},
+            {"string equal -length 1.5 abc axc", null},
+            {"string match {[a-z]*} clk", "1"}, {"string match {[a-z]*} CLK", "0"}, {"string match -nocase {[a-z]*} CLK", "1"},
+            {"string match {clk[0-9]} clk5", "1"}, {"string match {clk[0-9]} clk55", "0"}, {"string match {q\\[0\\]} {q[0]}", "1"},
+            {"string match {q[0]} {q[0]}", "0"}, {"string match {*[0-9]_?} a1b2_c", "1"}, {"string match {a*c*e} abcdf", "0"},
+            {"string match {[c-a]} b", "1"}, {"string match {[^a]} b", "0"}, {"string match {[a} a", "1"}, {"string match a\\\\ a", "0"},
+            {"proc f {} {string toupper x}; f", "X"}, {"proc f {} {if 1 {set r in} else {set r out}}; f", "in"},
+            {"proc f {} {foreach i {1 2} {set r $i}}; f", ""}, {"proc f {a} {return $a}; f 1 2", null},
+            {"proc f {{args x}} {set args}; f a b", "a b"}, {"proc f {} {report_x -return_string}; string length [f]", null},
+            {"proc f {n} {if {$n <= 1} {return 1}; expr {$n * [f [expr {$n - 1}]]}}; f 5", "120"},
+            // (not supported: neither is what a procedure that ends with it gives)
+            {"lreverse {a b}", null}, {"proc f {} {lreverse {a b}}; f", null}, {"string first a banana 2", null}};
+        for (String[] v : values) {
+            Probe p = new Probe(null, "probe [" + v[0] + "]");
+            Assertions.assertEquals(v[1], p.results.isEmpty() ? null : String.join(" ", p.results.get(0)), v[0]);
+            Assertions.assertEquals(v[1] == null, p.warnings.keySet().stream().anyMatch(w -> w.startsWith("probe with")), v[0]);
+        }
+    }
+
+    /** A procedure gives the objects of the query that is its last command, and the commands in it are applied. */
+    @Test
+    public void testObjectsOfProcedures() {
+        Probe p = new Probe(hierNetlist(), "proc regs {} {get_cells u0/r0}", "probe [regs]",
+                "proc of {inst} {if {$inst eq \"u1\"} {get_cells $inst/r*} else {filter [get_cells $inst/r*] {NAME =~ *1}}}",
+                "probe [of u1]", "probe [of u0]", "proc pins {} {probe in; get_pins -of_objects [regs]}",
+                "probe [get_pins [pins] -filter {REF_PIN_NAME == C}]", "proc c {} {create_clock -name c -period 5 [get_ports p]}",
+                "probe [c]", "pins", "proc none {} {set_x 1}", "probe [llength [none]]");
+        Assertions.assertEquals(Arrays.asList(Arrays.asList("u0/r0"), Arrays.asList("u1/r0", "u1/r1"), Arrays.asList("u0/r1"),
+                Arrays.asList("in"), Arrays.asList("u0/r0/C"), Arrays.asList("c"), Arrays.asList("in"), Arrays.asList("0")),
+                p.results);
+    }
+
+    /**
+     * Of several objects with the same full name, a query gives the one in the instance with the shortest name, as
+     * Vivado does (the expected answers are its), also after others were looked for.
+     */
+    @Test
+    public void testNamesOfSeveralObjects() {
+        EDIFNetlist netlist = EDIFTools.createNewNetlist("top");
+        EDIFCell fdre = Design.getUnisimCell(Unisim.FDRE);
+        EDIFCell fdce = Design.getUnisimCell(Unisim.FDCE);
+        EDIFTools.ensureCellInLibraries(netlist, fdre);
+        EDIFTools.ensureCellInLibraries(netlist, fdce);
+        // u (with r_reg, c_reg, and v with x_reg, p_reg) and what a flattened hierarchy has beside it: u/r_reg and u/v
+        // (with x_reg, y_reg). FDCEs are in u, FDREs beside it, and nets are named as the cells but with _n for _reg.
+        EDIFCell inV = new EDIFCell(netlist.getWorkLibrary(), "inV");
+        EDIFCell besideV = new EDIFCell(netlist.getWorkLibrary(), "besideV");
+        EDIFCell inU = new EDIFCell(netlist.getWorkLibrary(), "inU");
+        flopsWithNets(inV, fdce, "x", "p");
+        flopsWithNets(besideV, fdre, "x", "y");
+        flopsWithNets(inU, fdce, "r", "c", "v/x");
+        inU.createChildCellInst("v", inV);
+        flopsWithNets(netlist.getTopCell(), fdre, "u/r", "u/v/x", "u/v/z");
+        netlist.getTopCell().createChildCellInst("u", inU);
+        netlist.getTopCell().createChildCellInst("u/v", besideV);
+        String[][] expected = {{"u/r_reg", "FDCE"}, {"u/c_reg", "FDCE"}, {"u/v/x_reg", "FDCE"}, {"u/v/p_reg", "FDCE"},
+            {"u/v/y_reg", "FDRE"}, {"u/v/z_reg", "FDRE"}, {"u/v", "inV"}};
+        List<String> lines = new ArrayList<>();
+        for (int i = 0; i < expected.length; i++) {
+            // (each one first, and after each of the others)
+            for (int j = 0; j < expected.length; j++) {
+                for (int k : new int[]{i, j}) {
+                    String name = expected[k][0];
+                    lines.add("probe [get_cells " + name + " -filter {REF_NAME == " + expected[k][1] + "}]");
+                    if (!name.endsWith("_reg")) continue;
+                    String net = name.replace("_reg", "_n");
+                    lines.add("probe [get_cells -of_objects [get_nets " + net + "] -filter {REF_NAME == " + expected[k][1] + "}]");
+                    lines.add("probe [get_cells -of_objects [get_pins " + name + "/C] -filter {REF_NAME == " + expected[k][1] + "}]");
+                }
+            }
+            Probe p = new Probe(netlist, lines.toArray(new String[0]));
+            Assertions.assertEquals(lines.size(), p.results.size());
+            for (int k = 0; k < lines.size(); k++) {
+                String name = lines.get(k).replaceAll(".*(u/[\\w/]*).*", "$1").replace("_n", "_reg").replaceAll("/C$", "");
+                Assertions.assertEquals(Arrays.asList(name), p.results.get(k), lines.get(k));
+            }
+            lines.clear();
+        }
+        Probe p = new Probe(netlist, "probe [get_cells u/v/y_reg]", "current_instance u/v", "probe [get_cells p_reg]",
+                "probe [get_cells y_reg]", "current_instance", "current_instance u", "probe [get_cells v/y_reg]",
+                "probe [get_cells v/x_reg -filter {PARENT == u/v}]", "current_instance",
+                "current_instance [get_cells u/v -filter {REF_NAME == inV}]", "probe [get_cells p_reg]", "current_instance",
+                // (the pin and the PARENT of a name may be of the other object)
+                "probe [get_cells -of_objects [get_pins u/r_reg/R] -filter {REF_NAME == FDRE}]",
+                "probe [get_cells -hierarchical *_reg -filter {PARENT == u/v && REF_NAME == FDRE}]",
+                "probe [get_cells -hierarchical *_reg -filter {PARENT == u/v && REF_NAME == FDCE}]");
+        Assertions.assertEquals(Arrays.asList(Arrays.asList("u/v/y_reg"), Arrays.asList("u/v/p_reg"), Arrays.asList(),
+                Arrays.asList(), Arrays.asList("u/v/x_reg"), Arrays.asList("u/v/p_reg"), Arrays.asList("u/r_reg"),
+                Arrays.asList("u/v/y_reg", "u/v/x_reg"), Arrays.asList("u/v/p_reg", "u/v/x_reg")), p.results);
+    }
+
+    private static void flopsWithNets(EDIFCell parent, EDIFCell type, String... names) {
+        for (String name : names) {
+            parent.createNet(name + "_n").createPortInst("Q", parent.createChildCellInst(name + "_reg", type));
+        }
+    }
+
     /** What a list has of a query: its objects after concat and lappend to it, else one element */
     @Test
     public void testListElements() {

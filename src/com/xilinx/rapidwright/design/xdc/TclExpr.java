@@ -50,7 +50,8 @@ final class TclExpr {
             Object v = e.ternary();
             e.spaces();
             if (e.p < expr.length()) throw new IllegalArgumentException();
-            return v;
+            Object n = number(v);
+            return n == null ? v : n;
         } catch (XdcException e) {
             throw e;
         } catch (RuntimeException e) {
@@ -71,19 +72,35 @@ final class TclExpr {
         throw new IllegalArgumentException("not a boolean");
     }
 
-    /** The number (Long or Double) that a value is, or null */
-    private static Object number(Object v) {
+    /** @return The number (Long or Double) that a value is, or null. An integer with a leading 0 is octal, if valid. */
+    static Object number(Object v) {
         if (v instanceof Number) return v;
         String t = v.toString().trim();
-        if (t.isEmpty()) return null;
-        try {
-            return Long.decode(t.length() > 1 && t.charAt(0) == '0' && Character.isDigit(t.charAt(1))
-                    ? t.replaceFirst("^0+(?=\\d)", "") : t);
-        } catch (NumberFormatException e) {
-            if (!XdcOptions.isNumber(t)) return null;
-            double d = Double.parseDouble(t);
-            return Double.isInfinite(d) || Double.isNaN(d) ? null : (Object) d;
+        int start = t.startsWith("-") || t.startsWith("+") ? 1 : 0;
+        int digits = start;
+        while (digits < t.length() && Character.isDigit(t.charAt(digits))) digits++;
+        boolean isInteger = digits > start && digits == t.length();
+        int radix = 10;
+        if (t.startsWith("0", start) && t.length() > start + 1) {
+            int k = "xXbBoO".indexOf(t.charAt(start + 1));
+            if (k >= 0) {
+                radix = k < 2 ? 16 : k < 4 ? 2 : 8;
+                start += 2;
+                isInteger = start < t.length() && Character.digit(t.charAt(start), radix) >= 0;
+            } else if (isInteger) {
+                radix = 8;
+            }
         }
+        if (isInteger) {
+            try {
+                return Long.parseLong((t.startsWith("-") ? "-" : "") + t.substring(start), radix);
+            } catch (NumberFormatException e) {
+                // Not one of its radix, or too large
+            }
+        }
+        if (radix != 10 || !XdcOptions.isNumber(t)) return null;
+        double d = Double.parseDouble(t);
+        return Double.isInfinite(d) || Double.isNaN(d) ? null : (Object) d;
     }
 
     private void spaces() {
@@ -132,7 +149,8 @@ final class TclExpr {
             boolean logical = level < 2;
             boolean left = logical && !was && isTrue(a);
             if (logical && left == op.equals("||")) skipping = true;
-            Object b = binary(level + 1);
+            // (** is the one that is evaluated from right to left)
+            Object b = binary(op.equals("**") ? level : level + 1);
             if (logical && !skipping) left = isTrue(b);
             skipping = was;
             a = was ? 0L : logical ? (Object) (left ? 1L : 0L) : apply(op, a, b);
@@ -204,7 +222,7 @@ final class TclExpr {
                     if (j < 0) throw new ArithmeticException(op);
                     return i >> Math.min(j, 63);
                 default:
-                    return Math.round(Math.pow(i, j));
+                    return power(i, j);
             }
         }
         double i = ((Number) x).doubleValue();
@@ -220,9 +238,28 @@ final class TclExpr {
                 if (j == 0) throw new ArithmeticException("divide by zero");
                 return i / j;
             case "**":
-                return Math.pow(i, j);
+                return finite(Math.pow(i, j));
             default:
                 throw new IllegalArgumentException(op);
+        }
+    }
+
+    private static double finite(double d) {
+        if (Double.isNaN(d) || Double.isInfinite(d)) throw new ArithmeticException("no result");
+        return d;
+    }
+
+    /** An integer to the power of another one, which is an integer in Tcl also if that one is negative */
+    private static long power(long base, long exponent) {
+        if (exponent < 0) {
+            if (base == 0) throw new ArithmeticException("0 to a negative power");
+            return base == 1 || base == -1 ? power(base, exponent & 1) : 0;
+        }
+        long r = 1;
+        for (long b = base; ; b = Math.multiplyExact(b, b)) {
+            if ((exponent & 1) != 0) r = Math.multiplyExact(r, b);
+            exponent >>= 1;
+            if (exponent == 0) return r;
         }
     }
 
@@ -235,7 +272,7 @@ final class TclExpr {
             if (skipping) return 0L;
             if (c == '!') return isTrue(v) ? 0L : 1L;
             if (c == '~') return ~(Long) number(v);
-            return c == '+' ? number(v) : apply("-", 0L, v);
+            return apply(c == '+' ? "+" : "-", 0L, v);
         }
         if (c == '(') {
             p++;
@@ -256,14 +293,16 @@ final class TclExpr {
             String name = s.substring(start, p);
             return skip("(") ? function(name) : name;
         }
+        boolean isHex = s.startsWith("0x", p) || s.startsWith("0X", p);
         while (p < s.length() && (TclScanner.isNameChar(s.charAt(p)) || s.charAt(p) == '.'
-                || (s.charAt(p) == '-' || s.charAt(p) == '+') && p > start
+                || (s.charAt(p) == '-' || s.charAt(p) == '+') && p > start && !isHex
                 && (s.charAt(p - 1) == 'e' || s.charAt(p - 1) == 'E'))) {
             p++;
         }
-        Object n = number(s.substring(start, p));
-        if (n == null) throw new IllegalArgumentException("not a number");
-        return n;
+        // (as it is written, which is what eq and ne compare)
+        String literal = s.substring(start, p);
+        if (number(literal) == null) throw new IllegalArgumentException("not a number");
+        return literal;
     }
 
     private Object function(String name) {
@@ -287,9 +326,9 @@ final class TclExpr {
             case "abs":
                 return n instanceof Long ? (Object) Math.abs((Long) n) : (Object) Math.abs(d);
             case "round":
-                return Math.round(d);
+                return n instanceof Long ? n : d < 0 ? -Math.round(-d) : Math.round(d);
             case "int":
-                return (long) d;
+                return n instanceof Long ? n : (Object) (long) d;
             case "double":
                 return d;
             case "ceil":
@@ -297,9 +336,9 @@ final class TclExpr {
             case "floor":
                 return Math.floor(d);
             case "sqrt":
-                return Math.sqrt(d);
+                return finite(Math.sqrt(d));
             case "pow":
-                return Math.pow(d, ((Number) number(b)).doubleValue());
+                return finite(Math.pow(d, ((Number) number(b)).doubleValue()));
             default:
                 throw new IllegalArgumentException(name);
         }

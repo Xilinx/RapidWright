@@ -22,12 +22,15 @@
  */
 package com.xilinx.rapidwright.design.xdc;
 
+import java.util.AbstractMap;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
@@ -155,6 +158,8 @@ public final class XdcInterpreter {
     private final Set<String> keptNames = new TreeSet<>();
     /** What undoes the changes by the conditions of the top-level command being run, to keep it after all, or null */
     private List<Runnable> undo;
+    /** Whether a procedure is being run, of which the value may be needed */
+    private boolean inProc;
     /** Whether a return at the top level has ended the files being read */
     private boolean ended;
 
@@ -401,7 +406,7 @@ public final class XdcInterpreter {
         }
     }
 
-    /** Runs a command as a top-level one, giving its value. */
+    /** Runs a command as a top-level one, giving its value, or null if it is not known. */
     private Object run(TclScanner s) {
         int index = commandIndex;
         undo = null;
@@ -409,7 +414,7 @@ public final class XdcInterpreter {
             return topLevel(s);
         } catch (XdcException e) {
             fail(s, e);
-            return "";
+            return null;
         } finally {
             if (commandIndex == index) commandIndex++;
         }
@@ -428,14 +433,25 @@ public final class XdcInterpreter {
     private Object topLevel(TclScanner s) {
         if (s.error != null) throw new XdcException(s.error, null);
         String name = s.kind(0) == TclScanner.PLAIN && !s.isExpanded(0) ? name(s, 0) : null;
-        if (name != null && !isBuiltin(name) && !procs.containsKey(name)) {
+        if (name != null && !isBuiltin(name) && !procs.containsKey(name) && !(inProc && hasValue(name))) {
             String property = name.equals("set_property") ? property(s) : null;
             if (!handler.reads(name, property) && !changesState(s)) {
                 handler.handle(new Command(name, s));
-                return "";
+                return valueOfHandled(name);
             }
         }
         return command(s, 0, s.numTokens, true);
+    }
+
+    /** Whether a command gives objects, which a procedure returns if it is its last one */
+    private static boolean hasValue(String name) {
+        return name.startsWith("get_") || name.startsWith("all_") || name.startsWith("create_")
+                || name.equals("current_design") || name.equals("filter");
+    }
+
+    /** The value of a command that the handler got: only for constraints it is known that they have none */
+    private static Object valueOfHandled(String name) {
+        return name.startsWith("set_") || name.startsWith("add_") || name.equals("group_path") ? "" : null;
     }
 
     /** The names of commands, properties and options met, not to make a new string for each */
@@ -482,14 +498,19 @@ public final class XdcInterpreter {
     Object word(TclScanner s, int t) {
         String text = s.text(t);
         if (text != null) return text;
+        int sub = t + TclScanner.SIZE;
+        boolean isOne = s.before(sub) == s.tokens[t + TclScanner.START] && s.after(sub) == s.tokens[t + TclScanner.END];
+        return isOne ? substitution(s, sub) : parts(s, t);
+    }
+
+    /** The text of a token with the values of the substitutions in it */
+    private Object parts(TclScanner s, int t) {
         int end = s.next(t);
         int from = s.tokens[t + TclScanner.START];
         int to = s.tokens[t + TclScanner.END];
-        int sub = t + TclScanner.SIZE;
-        if (s.before(sub) == from && s.after(sub) == to) return substitution(s, sub);
         List<Object> parts = new ArrayList<>();
         boolean strings = true;
-        for (; sub < end; sub = s.next(sub)) {
+        for (int sub = t + TclScanner.SIZE; sub < end; sub = s.next(sub)) {
             if (s.before(sub) > from) parts.add(s.unescape(from, s.before(sub)));
             Object v = substitution(s, sub);
             strings &= v instanceof String;
@@ -504,7 +525,9 @@ public final class XdcInterpreter {
     private Object substitution(TclScanner s, int t) {
         int from = s.tokens[t + TclScanner.START];
         if (s.kind(t) == TclScanner.VARIABLE) {
-            return variable(new String(s.buf, from, s.tokens[t + TclScanner.END] - from));
+            String name = new String(s.buf, from, s.tokens[t + TclScanner.END] - from);
+            boolean isPlain = s.next(t) == t + TclScanner.SIZE && name.indexOf('\\') < 0 || s.buf[from - 1] == '{';
+            return variable(isPlain ? name : text(parts(s, t)));
         }
         // [script]: the value of its last command
         Object v = "";
@@ -584,15 +607,23 @@ public final class XdcInterpreter {
             }
         }
         String[] proc = procs.isEmpty() ? null : procs.get(name);
-        if (proc != null) return call(proc, args);
-        boolean creates = !topLevel && name.startsWith("create_");
-        if (!topLevel && !creates) return queries.query(name, args, scope, commandIndex);
+        if (proc != null) {
+            Object v = call(proc, args);
+            if (v == null && !topLevel) {
+                throw new XdcException(XdcException.UNSUPPORTED, "unsupported command that a procedure ends with");
+            }
+            return v;
+        }
+        boolean isNested = !topLevel || inProc && hasValue(name);
+        boolean creates = isNested && name.startsWith("create_");
+        if (isNested && !creates) return queries.query(name, args, scope, commandIndex);
         handle(name, args, s);
-        if (!creates) return "";
+        if (!creates) return valueOfHandled(name);
         // The object that it creates
         boolean pblock = name.equals("create_pblock");
+        boolean clock = name.equals("create_clock") || name.equals("create_generated_clock");
         int at = pblock ? args.size() - 1 : args.indexOf("-name") + 1;
-        return new XdcQuery(queries, pblock ? "get_pblocks" : at > 0 ? "get_clocks" : name,
+        return new XdcQuery(queries, pblock ? "get_pblocks" : at > 0 && clock ? "get_clocks" : name,
                 pblock || at > 0 ? args.subList(at, at + 1) : args, scope, commandIndex);
     }
 
@@ -623,6 +654,8 @@ public final class XdcInterpreter {
     private Object keep(String name, List<Object> args, TclScanner s, boolean topLevel) {
         boolean isScript = SCRIPTS.contains(name);
         Set<String> changed = isScript ? changes(name, args, s) : Collections.emptySet();
+        // (in a procedure, what only has a value is no command of its own)
+        if (inProc && changed.isEmpty() && (!isScript || name.equals("expr"))) topLevel = false;
         // Variables that are not set any more, but in what the handler has, are unset there
         List<String> unset = new ArrayList<>();
         for (String n : isScript ? keptNames : Collections.<String>emptySet()) {
@@ -656,7 +689,7 @@ public final class XdcInterpreter {
         for (String n : changed) {
             put(n, new XdcQuery(queries, "set", Collections.singletonList(key(n)), scope, commandIndex));
         }
-        return "";
+        return null;
     }
 
     /**
@@ -907,29 +940,13 @@ public final class XdcInterpreter {
                 int to = Math.min(l.size(), position(args.get(2), l.size()) + 1);
                 return from >= to ? new ArrayList<>() : new ArrayList<>(l.subList(from, to));
             }
-            case "lsort": {
-                XdcOptions o = new XdcOptions(args, new String[]{"-unique", "-decreasing", "-increasing", "-ascii",
-                    "-dictionary", "-integer", "-real"}, new String[0]);
-                if (o.getPositional().size() != 1 || !o.getUnknown().isEmpty()) throw usage(name);
-                boolean number = o.has("-integer") || o.has("-real");
-                List<Object> l = elements(o.getPositional().get(0));
-                java.util.Comparator<Object> c = (a, b) -> number
-                        ? Double.compare(Double.parseDouble(toText(a)), Double.parseDouble(toText(b)))
-                        : toText(a).compareTo(toText(b));
-                l.sort(o.has("-decreasing") ? c.reversed() : c);
-                for (int i = l.size() - 1; o.has("-unique") && i > 0; i--) {
-                    if (c.compare(l.get(i), l.get(i - 1)) == 0) l.remove(i);
-                }
-                return l;
-            }
+            case "lsort":
+                return sort(args);
             case "join": {
-                if (n < 1) throw usage(name);
-                StringBuilder sb = new StringBuilder();
-                for (Object e : elements(args.get(0))) {
-                    if (sb.length() > 0) sb.append(n > 1 ? toText(args.get(1)) : " ");
-                    sb.append(toText(e));
-                }
-                return sb.toString();
+                if (n < 1 || n > 2) throw usage(name);
+                List<String> l = new ArrayList<>();
+                for (Object e : elements(args.get(0))) l.add(toText(e));
+                return String.join(n > 1 ? toText(args.get(1)) : " ", l);
             }
             case "split": {
                 if (n < 1) throw usage(name);
@@ -942,7 +959,7 @@ public final class XdcInterpreter {
                     l.add(t.substring(from, at.isEmpty() ? i + 1 : i));
                     from = i + 1;
                 }
-                if (!at.isEmpty()) l.add(t.substring(from));
+                if (!at.isEmpty() && !t.isEmpty()) l.add(t.substring(from));
                 return l;
             }
             case "string":
@@ -1020,7 +1037,7 @@ public final class XdcInterpreter {
                     } else {
                         need(v);
                     }
-                    if (n > 1) put(toText(args.get(1)), v);
+                    if (n > 1) put(toText(args.get(1)), v == null ? "" : v);
                     return "0";
                 } catch (XdcException e) {
                     if (e == KEPT) throw topLevel ? new XdcException(XdcException.UNSUPPORTED, null) : e;
@@ -1036,9 +1053,10 @@ public final class XdcInterpreter {
             }
             case "info":
                 if (n != 2 || !first.equals("exists")) throw usage(name);
-                Object v = get(toText(args.get(1)));
-                if (isKept(v)) throw KEPT;
-                return v == null ? "0" : "1";
+                String v = toText(args.get(1));
+                if (isKept(get(v))) throw KEPT;
+                return get(v) != null || variables(v).keySet().stream().anyMatch(k -> k.startsWith(key(v) + "("))
+                        ? "1" : "0";
             case "puts":
                 return "";
             case "current_instance":
@@ -1059,15 +1077,18 @@ public final class XdcInterpreter {
         return true;
     }
 
+    /** Runs a procedure, giving its value, or null if it is not known. */
     private Object call(String[] proc, List<Object> args) {
         Map<String, Object> outer = variables;
         Set<String> outerNames = globalNames;
+        boolean outerInProc = inProc;
         List<String> params = splitList(proc[0]);
+        boolean takesAny = !params.isEmpty() && splitList(params.get(params.size() - 1)).get(0).equals("args");
+        if (args.size() > params.size() && !takesAny) throw usage("proc");
         Map<String, Object> local = new HashMap<>();
         for (int i = 0; i < params.size(); i++) {
             List<String> p = splitList(params.get(i));
-            boolean rest = p.get(0).equals("args") && i == params.size() - 1;
-            if (rest) {
+            if (takesAny && i == params.size() - 1) {
                 local.put("args", new ArrayList<>(args.subList(Math.min(i, args.size()), args.size())));
             } else if (i < args.size()) {
                 local.put(p.get(0), args.get(i));
@@ -1085,6 +1106,7 @@ public final class XdcInterpreter {
         }
         variables = local;
         globalNames = new HashSet<>();
+        inProc = true;
         try {
             return script(proc[1], true);
         } catch (Jump j) {
@@ -1092,6 +1114,7 @@ public final class XdcInterpreter {
         } finally {
             variables = outer;
             globalNames = outerNames;
+            inProc = outerInProc;
             undo = outerUndo;
         }
     }
@@ -1102,30 +1125,197 @@ public final class XdcInterpreter {
         return ((Number) TclExpr.evaluate(this, t)).intValue();
     }
 
+    private Object sort(List<Object> args) {
+        if (args.isEmpty()) throw usage("lsort");
+        int n = args.size() - 1;
+        XdcOptions o = new XdcOptions(args.subList(0, n), new String[]{"-unique", "-decreasing", "-increasing",
+            "-ascii", "-dictionary", "-integer", "-real"}, new String[0]);
+        if (!o.getPositional().isEmpty() || !o.getUnknown().isEmpty()) throw usage("lsort");
+        // (of the options for the same thing, the last one counts)
+        String by = "-ascii";
+        boolean decreasing = false;
+        for (Map.Entry<String, Object> e : o.getSequence()) {
+            if (e.getKey().endsWith("creasing")) {
+                decreasing = e.getKey().equals("-decreasing");
+            } else if (!e.getKey().equals("-unique")) {
+                by = e.getKey();
+            }
+        }
+        // The elements by what they are compared by
+        List<Map.Entry<Object, Object>> l = new ArrayList<>();
+        for (Object e : elements(args.get(n))) {
+            Object key = toText(e);
+            if (by.equals("-integer") || by.equals("-real")) {
+                key = TclExpr.number((String) key);
+                if (key == null || by.equals("-integer") && !(key instanceof Long)) throw usage("lsort");
+                // (0.0 for -0.0, which is the same)
+                if (by.equals("-real")) key = ((Number) key).doubleValue() + 0.0;
+            }
+            l.add(new AbstractMap.SimpleEntry<>(key, e));
+        }
+        boolean isDictionary = by.equals("-dictionary");
+        Comparator<Map.Entry<Object, Object>> c = (a, b) -> compare(a.getKey(), b.getKey(), isDictionary);
+        l.sort(decreasing ? c.reversed() : c);
+        List<Object> sorted = new ArrayList<>(l.size());
+        for (int i = 0; i < l.size(); i++) {
+            // (of equal ones, -unique keeps the last)
+            if (o.has("-unique") && i + 1 < l.size() && c.compare(l.get(i), l.get(i + 1)) == 0) continue;
+            sorted.add(l.get(i).getValue());
+        }
+        return sorted;
+    }
+
+    private static int compare(Object a, Object b, boolean isDictionary) {
+        if (a instanceof Long) return Long.compare((Long) a, (Long) b);
+        if (a instanceof Double) return Double.compare((Double) a, (Double) b);
+        return isDictionary ? compareAsInDictionary((String) a, (String) b) : ((String) a).compareTo((String) b);
+    }
+
+    /**
+     * The order of lsort -dictionary: without case, and by value for the numbers in the texts. If that is the same, by
+     * the first difference in case (capitals first) or in the number of leading zeros.
+     */
+    static int compareAsInDictionary(String a, String b) {
+        int second = 0;
+        int i = 0;
+        int j = 0;
+        while (i < a.length() && j < b.length()) {
+            char c = a.charAt(i);
+            char d = b.charAt(j);
+            if (isDigit(c) && isDigit(d)) {
+                int from = i;
+                int fromB = j;
+                while (a.charAt(i) == '0' && i + 1 < a.length() && isDigit(a.charAt(i + 1))) i++;
+                while (b.charAt(j) == '0' && j + 1 < b.length() && isDigit(b.charAt(j + 1))) j++;
+                if (second == 0) second = i - from - (j - fromB);
+                from = i;
+                fromB = j;
+                while (i < a.length() && isDigit(a.charAt(i))) i++;
+                while (j < b.length() && isDigit(b.charAt(j))) j++;
+                int diff = i - from - (j - fromB);
+                if (diff == 0) diff = a.substring(from, i).compareTo(b.substring(fromB, j));
+                if (diff != 0) return diff;
+                continue;
+            }
+            int diff = Character.toLowerCase(c) - Character.toLowerCase(d);
+            if (diff != 0) return diff;
+            if (second == 0) second = c - d;
+            i++;
+            j++;
+        }
+        int diff = a.length() - i - (b.length() - j);
+        return diff != 0 ? diff : second;
+    }
+
+    private static boolean isDigit(char c) {
+        return c >= '0' && c <= '9';
+    }
+
+    /**
+     * Tcl's string match, which unlike the patterns of object queries has sets such as [a-z], and a backslash for the
+     * character after it.
+     */
+    static boolean globMatches(String p, String text) {
+        int i = 0;
+        int j = 0;
+        // Where to go on after the last '*' if there is no match with what it stands for so far
+        int star = -1;
+        int from = 0;
+        while (j < text.length()) {
+            if (p.startsWith("*", i)) {
+                star = ++i;
+                from = j;
+                continue;
+            }
+            int next = matchOne(p, i, text.charAt(j));
+            if (next < 0 && star < 0) return false;
+            i = next < 0 ? star : next;
+            j = next < 0 ? ++from : j + 1;
+        }
+        while (p.startsWith("*", i)) i++;
+        return i == p.length();
+    }
+
+    /** The position in a pattern after what a character matches there, or -1 if it does not */
+    private static int matchOne(String p, int i, char c) {
+        if (i == p.length()) return -1;
+        char d = p.charAt(i++);
+        if (d == '\\') return i < p.length() && p.charAt(i) == c ? i + 1 : -1;
+        if (d != '[') return d == '?' || d == c ? i : -1;
+        for (boolean found = false; !found; ) {
+            if (i == p.length() || p.charAt(i) == ']') return -1;
+            char low = p.charAt(i++);
+            char high = low;
+            if (p.startsWith("-", i)) {
+                if (++i == p.length()) return -1;
+                high = p.charAt(i++);
+            }
+            found = Math.min(low, high) <= c && c <= Math.max(low, high);
+        }
+        int end = p.indexOf(']', i);
+        return end < 0 ? p.length() : end + 1;
+    }
+
+    /** The number of arguments of the string commands (trim: or one less), after the options of the first three */
+    private static final Map<String, Integer> STRING = new HashMap<>();
+    static {
+        for (String op : new String[]{"compare", "equal", "match", "first", "last", "index", "map", "trim"}) {
+            STRING.put(op, 2);
+        }
+        for (String op : new String[]{"length", "tolower", "toupper"}) STRING.put(op, 1);
+        STRING.put("range", 3);
+    }
+
     private Object string(List<Object> args) {
-        int n = args.size();
         for (Object a : args) need(a);
-        if (n < 2) throw usage("string");
+        if (args.size() < 2) throw usage("string");
         String op = toText(args.get(0));
-        String a = toText(args.get(n > 2 && (op.equals("match") || op.equals("equal") || op.equals("compare")
-                || op.equals("first") || op.equals("last")) ? n - 2 : 1));
-        String b = n > 2 ? toText(args.get(n - 1)) : "";
-        boolean nocase = n > 3 && args.get(1).equals("-nocase");
+        if (!STRING.containsKey(op)) {
+            throw new XdcException(XdcException.UNSUPPORTED, "unsupported nested command string " + op);
+        }
+        boolean compares = op.equals("compare") || op.equals("equal");
+        boolean nocase = false;
+        int length = Integer.MAX_VALUE;
+        int at = 1;
+        for (; (compares || op.equals("match")) && args.size() - at > 2; at++) {
+            String o = toText(args.get(at));
+            if (o.length() > 1 && "-nocase".startsWith(o) && (compares || !nocase)) {
+                nocase = true;
+            } else if (o.length() > 1 && "-length".startsWith(o) && compares) {
+                Object l = TclExpr.number(toText(args.get(++at)));
+                if (!(l instanceof Long) || ((Long) l).intValue() != (Long) l) throw usage("string " + op);
+                length = ((Long) l).intValue();
+            } else {
+                throw usage("string " + op);
+            }
+        }
+        int n = args.size() - at;
+        if (n != STRING.get(op) && !(op.equals("trim") && n == 1)) throw usage("string " + op);
+        String a = toText(args.get(at));
+        String b = n > 1 ? toText(args.get(at + 1)) : "";
+        if (nocase) {
+            a = a.toLowerCase(Locale.ROOT);
+            b = b.toLowerCase(Locale.ROOT);
+        }
+        if (compares && length >= 0) {
+            a = a.substring(0, Math.min(length, a.length()));
+            b = b.substring(0, Math.min(length, b.length()));
+        }
         switch (op) {
+            case "compare":
+                return Integer.toString(Integer.signum(a.compareTo(b)));
+            case "equal":
+                return a.equals(b) ? "1" : "0";
+            case "match":
+                return globMatches(a, b) ? "1" : "0";
             case "length":
                 return Integer.toString(a.length());
             case "tolower":
-                return a.toLowerCase();
+                return a.toLowerCase(Locale.ROOT);
             case "toupper":
-                return a.toUpperCase();
+                return a.toUpperCase(Locale.ROOT);
             case "trim":
-                return n > 2 ? a.replaceAll("^[\\Q" + b + "\\E]+|[\\Q" + b + "\\E]+$", "") : a.trim();
-            case "equal":
-                return (nocase ? a.equalsIgnoreCase(b) : a.equals(b)) ? "1" : "0";
-            case "compare":
-                return Integer.toString(Integer.signum(a.compareTo(b)));
-            case "match":
-                return NamePattern.glob(nocase ? a.toLowerCase() : a).matches(nocase ? b.toLowerCase() : b) ? "1" : "0";
+                return n > 1 ? a.replaceAll("^[\\Q" + b + "\\E]+|[\\Q" + b + "\\E]+$", "") : a.trim();
             case "first":
                 return Integer.toString(b.indexOf(a));
             case "last":
@@ -1139,7 +1329,8 @@ public final class XdcInterpreter {
                 int to = Math.min(a.length(), position(args.get(3), a.length()) + 1);
                 return from >= to ? "" : a.substring(from, to);
             }
-            case "map": {
+            default: {
+                // map
                 List<String> map = splitList(a);
                 StringBuilder sb = new StringBuilder();
                 for (int i = 0; i < b.length(); ) {
@@ -1151,8 +1342,6 @@ public final class XdcInterpreter {
                 }
                 return sb.toString();
             }
-            default:
-                throw new XdcException(XdcException.UNSUPPORTED, "unsupported nested command string " + op);
         }
     }
 
@@ -1171,9 +1360,9 @@ public final class XdcInterpreter {
             path = toText(a);
             Object cell = a instanceof List && ((List<?>) a).size() == 1 ? ((List<?>) a).get(0) : null;
             if (cell instanceof XdcObject && ((XdcObject) cell).inst != null) {
-                XdcObject o1 = (XdcObject) cell;
-                // (a primitive has nothing in it: as with its name, the current instance is unchanged)
-                to = o1.inst.getCellType().isPrimitive() ? scope : new Scope(o1.scope, o1.inst);
+                // (by its full name; a primitive has nothing in it: the current instance is unchanged)
+                to = queries.index.scope(queries.index.top, ((XdcObject) cell).getName());
+                if (to == null) to = scope;
                 path = "";
             }
         }
