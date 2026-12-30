@@ -73,9 +73,9 @@ public class NOCSlave extends NOCClient implements Serializable {
         init();
         this.ports.addAll(ns.ports);
         this.sysAddresses.addAll(ns.sysAddresses);
-        if (this.isDDRC()) {
-            memParams = new TreeMap<String,String>();
-            memParams.putAll(ns.memParams);
+        this.interleaveSize = ns.interleaveSize;
+        if (this.isMultiPortMemoryController()) {
+            memParams = ns.memParams == null ? null : new TreeMap<String,String>(ns.memParams);
             this.portDestIDs.putAll(ns.portDestIDs);
         }
     }
@@ -95,15 +95,19 @@ public class NOCSlave extends NOCClient implements Serializable {
             JSONObject segment = apertures.getJSONObject(i);
             sysAddresses.add(new Pair<String,String>(segment.getString(NOCJSONUtil.JSON_FIELD_ADDRESS_BASE), segment.getString(NOCJSONUtil.JSON_FIELD_ADDRESS_SIZE)));
         }
-        if (this.isDDRC()) {
-            memParams = new TreeMap<String,String>();
-            JSONObject memParamArray = json.getJSONObject(NOCJSONUtil.JSON_FIELD_DDRC_PARAMS);
-            for (String key : memParamArray.keySet()) {
-                memParams.put(key,memParamArray.getString(key));
+        if (this.isMultiPortMemoryController()) {
+            if (json.has(NOCJSONUtil.JSON_FIELD_DDRC_PARAMS)) {
+                memParams = new TreeMap<String,String>();
+                JSONObject memParamArray = json.getJSONObject(NOCJSONUtil.JSON_FIELD_DDRC_PARAMS);
+                for (String key : memParamArray.keySet()) {
+                    memParams.put(key,memParamArray.getString(key));
+                }
             }
-            JSONArray portArray = json.getJSONArray(NOCJSONUtil.JSON_FIELD_LOGICAL_PORTS);
-            for (int i=0; i<portArray.length(); i++) {
-                ports.add(portArray.getString(i));
+            if (json.has(NOCJSONUtil.JSON_FIELD_LOGICAL_PORTS)) {
+                JSONArray portArray = json.getJSONArray(NOCJSONUtil.JSON_FIELD_LOGICAL_PORTS);
+                for (int i=0; i<portArray.length(); i++) {
+                    ports.add(portArray.getString(i));
+                }
             }
             if (json.has(NOCJSONUtil.JSON_FIELD_INTERLEAVE_SIZE)) {
                 interleaveSize = json.getInt(NOCJSONUtil.JSON_FIELD_INTERLEAVE_SIZE);
@@ -277,12 +281,14 @@ public class NOCSlave extends NOCClient implements Serializable {
             addressArray.put(addrObj);
         }
         obj.put(NOCJSONUtil.JSON_FIELD_MEMORY_APERTURES, addressArray);
-        if (this.isDDRC()) {
-            JSONObject memParamArray = NOCJSONUtil.createOrderedJSONObject();
-            for (Map.Entry<String,String> param : memParams.entrySet()) {
-                memParamArray.put(param.getKey(),param.getValue());
+        if (this.isMultiPortMemoryController()) {
+            if (memParams != null) {
+                JSONObject memParamArray = NOCJSONUtil.createOrderedJSONObject();
+                for (Map.Entry<String,String> param : memParams.entrySet()) {
+                    memParamArray.put(param.getKey(),param.getValue());
+                }
+                obj.put(NOCJSONUtil.JSON_FIELD_DDRC_PARAMS, memParamArray);
             }
-            obj.put(NOCJSONUtil.JSON_FIELD_DDRC_PARAMS, memParamArray);
             if (interleaveSize != 0) {
                 obj.put(NOCJSONUtil.JSON_FIELD_INTERLEAVE_SIZE, interleaveSize);
             }

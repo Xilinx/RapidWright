@@ -285,7 +285,7 @@ public final class NOCRouter {
             if (!conn.isRouted()) {
                 return true;
             }
-            boolean multiPortMem = isMultiPortMemoryController(dst);
+            boolean multiPortMem = dst.isMultiPortMemoryController();
             int memPortIdx = multiPortMem ? parsePortIndex(conn.getPort()) : -1;
             List<ChannelType> reqChs = requiredChannels(conn.getCommType());
             if (conn.getChannels() == null || conn.getChannels().size() != reqChs.size()) {
@@ -826,7 +826,7 @@ public final class NOCRouter {
                 continue;
             }
             routableConns.add(conn);
-            boolean multiPortMem = isMultiPortMemoryController(dst);
+            boolean multiPortMem = dst.isMultiPortMemoryController();
             int memPortIdx = multiPortMem ? parsePortIndex(conn.getPort()) : -1;
             boolean pathLocked = conn.isPathLocked();
             for (ChannelType ch : reqChs) {
@@ -1058,7 +1058,7 @@ public final class NOCRouter {
             if (c.isVirtual() || c.getLocation() == null) {
                 continue;
             }
-            if (isMultiPortMemoryController(c) && c instanceof NOCSlave) {
+            if (c.isMultiPortMemoryController() && c instanceof NOCSlave) {
                 NOCSlave slave = (NOCSlave) c;
                 List<String> ports = new ArrayList<String>(slave.getPorts());
                 Collections.sort(ports);
@@ -1831,11 +1831,6 @@ public final class NOCRouter {
             default:
                 return 0;
         }
-    }
-
-    private static boolean isMultiPortMemoryController(NOCClient client) {
-        return client != null
-                && (client.isDDRC() || client.getComponentType() == ComponentType.HBMMC);
     }
 
     /**

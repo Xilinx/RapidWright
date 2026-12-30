@@ -459,7 +459,7 @@ public class NOCDesign implements Serializable {
             if (nc == null) {System.out.println("Component in NCR " + cellName + " not found."); continue;}
             nc.setLocation(component.getString(NOCJSONUtil.JSON_FIELD_NAME));
             nc.setDestID(destID);
-            if (nc.isDDRC()) {
+            if (nc.isMultiPortMemoryController() && component.has(NOCJSONUtil.JSON_FIELD_PORT_INDEX)) {
                 String portName = NOCJSONUtil.JSON_FIELD_PORT_PREFIX + component.getInt(NOCJSONUtil.JSON_FIELD_PORT_INDEX);
                 NOCSlave ns = (NOCSlave) nc;
                 if (ns.getPorts().contains(portName))
@@ -540,16 +540,17 @@ public class NOCDesign implements Serializable {
                 }
                 phyComponents.remove(loc);
                 int numPorts = 1;
-                if (clt.isDDRC()) {
-                    // DDRMC (Gen 1) has 4 NoC ports; DDRMC5* (Gen 2) has 2
-                    numPorts = clt.getComponentType() == ComponentType.DDRC ? 4 : 2;
+                if (clt.isMultiPortMemoryController()) {
+                    // DDRMC (Gen 1) and HBM_MC have 4 NoC ports; DDRMC5* (Gen 2) has 2
+                    numPorts = clt.getComponentType() == ComponentType.DDRC
+                            || clt.getComponentType() == ComponentType.HBMMC ? 4 : 2;
                 }
                 for (int i = 0; i < numPorts; i++) {
                     JSONObject component = NOCJSONUtil.createOrderedJSONObject();
                     component.put(NOCJSONUtil.JSON_FIELD_NAME, loc);
                     component.put(NOCJSONUtil.JSON_FIELD_LOGICAL_INST, clt.getName());
                     int destID = clt.getDestID();
-                    if (clt.isDDRC()) {
+                    if (clt.isMultiPortMemoryController()) {
                         String portName = NOCJSONUtil.JSON_FIELD_PORT_PREFIX + i;
                         NOCSlave ns = (NOCSlave) clt;
                         if (ns.getPorts().contains(portName) && ns.getPortDestIDMap().containsKey(portName))
