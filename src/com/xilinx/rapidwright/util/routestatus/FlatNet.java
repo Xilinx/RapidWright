@@ -509,6 +509,31 @@ final class FlatNet extends Connections {
         return any;
     }
 
+    /**
+     * Checks whether the driver has a physical pin, but none of the loads has (e.g. the write enables
+     * of a block RAM that its data width leaves unused).
+     */
+    boolean hasOnlyUnmappedLoads(Design design) {
+        if (leafDrivers != 1 || leafLoads == 0 || leafInouts > 0 || blackBoxLoads > 0 || hasTopPorts()) {
+            return false;
+        }
+        if (hasPhysicalPin(firstCell, firstPin) && hasPhysicalPin(secondCell, secondPin)) {
+            // At least one of the two is a load
+            return false;
+        }
+        boolean driven = false;
+        for (LeafPin pin : getLeafPins(design)) {
+            if (!pin.isPlaced() || !pin.hasPhysicalPin()) {
+                continue;
+            }
+            if (!pin.isOutput()) {
+                return false;
+            }
+            driven = true;
+        }
+        return driven;
+    }
+
     /** Checks whether any placed load is on a LUT input. */
     boolean hasLoadOnLutInput(Design design) {
         for (LeafPin pin : getLeafPins(design)) {

@@ -35,6 +35,7 @@ import com.xilinx.rapidwright.device.BELPin;
 import com.xilinx.rapidwright.device.Node;
 import com.xilinx.rapidwright.device.PIP;
 import com.xilinx.rapidwright.device.Site;
+import com.xilinx.rapidwright.device.SiteTypeEnum;
 import com.xilinx.rapidwright.eco.ECOTools;
 import com.xilinx.rapidwright.edif.EDIFCell;
 import com.xilinx.rapidwright.edif.EDIFCellInst;
@@ -67,6 +68,7 @@ import java.util.Collections;
 import java.util.EnumSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.stream.Stream;
 
 public class TestReportRouteStatus {
@@ -1041,6 +1043,79 @@ public class TestReportRouteStatus {
             Assertions.assertTrue(si.routeIntraSiteNet(net, si.getSite().getBEL(sitePin).getPin(sitePin), belPin));
         } else if (siteRouting.equals("bel")) {
             si.routeIntraSiteNet(net, belPin, belPin);
+        }
+    }
+
+    /**
+     * A net whose driver has a physical pin, but none of its loads (e.g. byte write enables that the data
+     * width of a memory leaves unused), has no loads, wherever and however many they are. It is
+     * internally routed if a load in the site of the driver has one, or if the driver has none either.
+     * (The statuses of these nets in Vivado 2026.2 for the checkpoint written from this design.)
+     */
+    @Test
+    public void testReportRouteStatusUnmappedLoads() {
+        ReportRouteStatusResult rrs = ReportRouteStatus.reportRouteStatus(createUnmappedLoadsDesign(), true);
+        Assertions.assertEquals(4, rrs.netsWithNoLoads);
+        Assertions.assertEquals(2, rrs.internallyRoutedNets);
+        Assertions.assertEquals(0, rrs.netsWithRoutingErrors);
+        assertNetStatuses(rrs, new String[]{"bram_we=NOLOADS",
+                "uram_bwe=NOLOADS",
+                "ff_other_site=NOLOADS",
+                "ff_same_site=NOLOADS",
+                "one_mapped=INTRASITE",
+                "unmapped_driver=INTRASITE"});
+    }
+
+    private static Design createUnmappedLoadsDesign() {
+        Design design = new Design("unmapped_loads", "xcvu3p-ffvc1517-2-e");
+        createUnmappedLoadsDriver(design, "bram_we", Unisim.FDRE, "SLICE_X10Y10/AFF", "Q");
+        design.createSiteInst("RAMB36_X1Y59", SiteTypeEnum.RAMB36, design.getDevice().getSite("RAMB36_X1Y59"));
+        connectUnmappedLoad(design, "bram_we", Unisim.RAMB36E2, "RAMB36_X1Y59/RAMB36E2", "WEBWE[6]");
+        connectUnmappedLoad(design, "bram_we", Unisim.RAMB36E2, "RAMB36_X1Y59/RAMB36E2", "WEBWE[7]");
+        createUnmappedLoadsDriver(design, "uram_bwe", Unisim.FDRE, "SLICE_X10Y11/AFF", "Q");
+        connectUnmappedLoad(design, "uram_bwe", Unisim.URAM288, "URAM288_X0Y0/URAM_288K_INST", "BWE_A[0]");
+        connectUnmappedLoad(design, "uram_bwe", Unisim.URAM288, "URAM288_X0Y4/URAM_288K_INST", "BWE_A[0]");
+        createUnmappedLoadsDriver(design, "ff_other_site", Unisim.FDRE, "SLICE_X10Y12/AFF", "Q");
+        connectUnmappedLoad(design, "ff_other_site", Unisim.FDRE, "SLICE_X10Y13/AFF", "D");
+        createUnmappedLoadsDriver(design, "ff_same_site", Unisim.FDRE, "SLICE_X10Y14/AFF", "Q");
+        connectUnmappedLoad(design, "ff_same_site", Unisim.FDRE, "SLICE_X10Y14/BFF", "D");
+        // Another load is connected inside the site of the driver
+        Net local = createUnmappedLoadsDriver(design, "one_mapped", Unisim.LUT1, "SLICE_X10Y15/A6LUT", "O");
+        Cell ff = design.createAndPlaceCell("one_mapped_ff", Unisim.FDRE, "SLICE_X10Y15/AFF");
+        local.getLogicalNet().createPortInst("D", ff);
+        BELPin lutOutput = design.getCell("one_mapped_DRIVER").getBEL().getPin("O6");
+        Assertions.assertTrue(ff.getSiteInst().routeIntraSiteNet(local, lutOutput, ff.getBEL().getPin("D")));
+        connectUnmappedLoad(design, "one_mapped", Unisim.FDRE, "SLICE_X10Y16/AFF", "D");
+        // The driver has no physical pin either
+        createUnmappedLoadsDriver(design, "unmapped_driver", Unisim.FDRE, "SLICE_X10Y17/AFF", "Q");
+        design.getCell("unmapped_driver_DRIVER").removePinMapping("Q");
+        connectUnmappedLoad(design, "unmapped_driver", Unisim.URAM288, "URAM288_X0Y8/URAM_288K_INST", "BWE_A[0]");
+        connectUnmappedLoad(design, "unmapped_driver", Unisim.URAM288, "URAM288_X0Y8/URAM_288K_INST", "BWE_A[1]");
+        return design;
+    }
+
+    private static Net createUnmappedLoadsDriver(Design design, String netName, Unisim type, String siteBel, String pin) {
+        Net net = design.createNet(netName);
+        net.getLogicalNet().createPortInst(pin, design.createAndPlaceCell(netName + "_DRIVER", type, siteBel));
+        return net;
+    }
+
+    private static void connectUnmappedLoad(Design design, String netName, Unisim type, String siteBel, String pin) {
+        String name = netName + "_" + siteBel.replace('/', '_');
+        Cell cell = design.getCell(name);
+        if (cell == null) {
+            Site site = design.getDevice().getSite(siteBel.substring(0, siteBel.indexOf('/')));
+            SiteInst si = design.getSiteInstFromSite(site);
+            String bel = siteBel.substring(siteBel.indexOf('/') + 1);
+            cell = design.createCell(name, type);
+            Assertions.assertTrue(design.placeCell(cell, site, si == null ? site.getBEL(bel) : si.getBEL(bel)));
+        }
+        design.getNet(netName).getLogicalNet().createPortInst(pin, cell);
+        Set<String> physPins = cell.getAllPhysicalPinMappings(pin);
+        if (physPins != null) {
+            for (String physPin : new ArrayList<>(physPins)) {
+                cell.removePinMapping(physPin);
+            }
         }
     }
 
