@@ -237,9 +237,14 @@ final class StaticRouting {
         return inputs > 0;
     }
 
+    /**
+     * Checks whether an input is not connected. The inputs that Vivado disconnected and marked when it wrote an
+     * abstract shell do not count, as it does not tie them when it opens the shell.
+     */
     private static boolean isUnconnected(EDIFCellInst inst, String pin) {
         EDIFPortInst portInst = inst.getPortInst(pin);
-        return portInst == null || portInst.getNet() == null;
+        return (portInst == null || portInst.getNet() == null)
+                && inst.getProperty("PinAttr:" + pin + ":KEEP_PRSHELL_DISCONNECT") == null;
     }
 
     /**

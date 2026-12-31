@@ -1913,6 +1913,22 @@ public class TestReportRouteStatus {
         assertNetStatuses(rrs, new String[]{netName + (routed ? "=HAS_ROUTING," : "=") + expected});
     }
 
+    /**
+     * Inputs that are marked as disconnected on purpose, as in an abstract shell, need no routing. (Vivado reports so
+     * for the abstract shells that it writes, but it ties these inputs in a design made like this one.)
+     */
+    @Test
+    public void testReportRouteStatusAbstractShell() {
+        Design design = createLibraryTies("xcsu200p-nbva1089-1-e", "VCC", Unisim.FDRE, "SLICE_X50Y50/AFF", "", true);
+        for (String pin : new String[]{"CE", "R"}) {
+            ReportRouteStatusResult rrs = ReportRouteStatus.reportRouteStatus(design, true);
+            assertNetStatuses(rrs, new String[]{Net.VCC_NET + "=HAS_ROUTING,PARTIAL"});
+            design.getCell("tied").getEDIFCellInst().addProperty("PinAttr:" + pin + ":KEEP_PRSHELL_DISCONNECT", true);
+        }
+        ReportRouteStatusResult rrs = ReportRouteStatus.reportRouteStatus(design, true);
+        assertNetStatuses(rrs, new String[]{Net.VCC_NET + "=HAS_ROUTING,ROUTED"});
+    }
+
     /** Places a cell with some inputs on a constant (without site routing), alone or in a small routed design. */
     static Design createLibraryTies(String part, String constant, Unisim type, String bel, String pins, boolean routed) {
         String netName = constant.equals("GND") ? Net.GND_NET : Net.VCC_NET;
