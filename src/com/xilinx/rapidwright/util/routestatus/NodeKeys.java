@@ -25,6 +25,7 @@ package com.xilinx.rapidwright.util.routestatus;
 import java.util.Arrays;
 import java.util.Collection;
 
+import com.xilinx.rapidwright.device.Device;
 import com.xilinx.rapidwright.device.Node;
 
 /**
@@ -39,6 +40,11 @@ final class NodeKeys {
     /** Gets the key of a node. */
     static long nodeKey(Node node) {
         return ((long) node.getTile().getUniqueAddress() << 32) | (node.getWireIndex() & 0xffffffffL);
+    }
+
+    /** Gets the node of a key. */
+    static Node getNode(long key, Device device) {
+        return Node.getNode(device.getTile((int) (key >>> 32)), (int) key);
     }
 
     /** Sorts the first n keys of an array (in place) and gets the distinct ones. */
