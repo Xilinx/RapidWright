@@ -838,6 +838,11 @@ public class TestReportRouteStatus {
                 "       # of nets with routing errors.......... :           0 :\n" +
                 "   ------------------------------------------- : ----------- :", rrs.toString());
         assertNetStatuses(rrs, new String[]{"GLOBAL_LOGIC0=INTRASITE"});
+
+        // Nor does GND need routing if it is also on a pin that only a dedicated connection leads to
+        addTiedBlock(design, design.getGndNet(), Unisim.DSP_CPLX_STAGE0, "DSP58_CPLX_X0Y165", "CONJ_DSP_L_IN", true);
+        rrs = ReportRouteStatus.reportRouteStatus(design, true);
+        assertNetStatuses(rrs, new String[]{"GLOBAL_LOGIC0=INTRASITE"});
     }
 
     /**
@@ -1679,28 +1684,9 @@ public class TestReportRouteStatus {
     })
     public void testReportRouteStatusSingleNodeRoutes(String netName, String source, String sink, String hardWired,
                                                       NetRouteStatus expected) {
-        Design design = new Design("single_node_routes", "xcsu200p-nbva1089-1-e");
-        Cell lut = design.createAndPlaceCell("lut", Unisim.LUT1, "SLICE_X40Y100/A6LUT");
-        LUTTools.configureLUT(lut, "O=I0");
-        Cell src = design.createAndPlaceCell("src", Unisim.FDRE, "SLICE_X40Y101/AFF");
-        Cell load = design.createAndPlaceCell("load", Unisim.FDRE, "SLICE_X42Y100/AFF");
-        Net clk = design.createNet("clk");
-        Net sig = design.createNet("sig");
-        Net net = netName.equals(Net.GND_NET) ? design.getGndNet()
-                : netName.equals(Net.VCC_NET) ? design.getVccNet() : sig;
-        ECOTools.connectNet(design, src, "Q", sig);
-        Net lutIn = design.createNet("lut_in");
-        ECOTools.connectNet(design, load, "Q", lutIn);
-        ECOTools.connectNet(design, lut, "I0", lutIn);
-        ECOTools.connectNet(design, lut, "O", clk);
-        for (Cell ff : new Cell[]{src, load}) {
-            ECOTools.connectNet(design, ff, "C", clk);
-            ECOTools.connectNet(design, ff, "CE", design.getVccNet());
-            ECOTools.connectNet(design, ff, "R", design.getGndNet());
-        }
-        ECOTools.connectNet(design, src, "D", design.getGndNet());
-        ECOTools.connectNet(design, load, "D", net);
-        RWRoute.routeDesignFullNonTimingDriven(design);
+        Design design = createRoutedDesign(netName);
+        Cell load = design.getCell("load");
+        Net net = design.getNet(netName);
 
         // An input that is tied to GND in the device, without any PIP to route it with
         String pinName = "CLB2PHY_CTRL_DLY_TEST_IN";
@@ -1743,6 +1729,129 @@ public class TestReportRouteStatus {
             Assertions.assertEquals(status == expected, rrs.netsByStatus.get(status).contains(netName), status.toString());
         }
         Assertions.assertEquals(expected == NetRouteStatus.ROUTED ? 0 : 1, rrs.netsWithRoutingErrors);
+    }
+
+    /**
+     * Inputs of hard blocks on GND or VCC, with ("site routed") or without site routing. Those without
+     * site routing need no routing, unless Vivado completes the site routing of their cell. Neither do
+     * those that only a dedicated connection leads to, except on a few site types. The statuses are those
+     * that Vivado gives.
+     */
+    @ParameterizedTest
+    @CsvSource({
+            // Without site routing: inputs tied in the device, reached by general routing, and dedicated
+            "GND,LPDDRMC,LPDDRMC_X0Y1,BSCAN_CFG2IOB_PUDC_B_IABUT,false,false,INTRASITE",
+            "VCC,LPDDRMC,LPDDRMC_X0Y1,BSCAN_CFG2IOB_PUDC_B_IABUT,false,false,INTRASITE",
+            "GND,LPDDRMC,LPDDRMC_X0Y1,AXI0_ARADDR_10_NIB0_CLB2PHY_DLYCTL_EN_VTC,false,false,INTRASITE",
+            "GND,XP5PHY_HS,X5PHY_HS_X0Y15,CLB2PHY_CTRL_DLY_TEST_IN,false,false,INTRASITE",
+            "GND,XP5PHY_HS,X5PHY_HS_X0Y15 X5PHY_HS_X0Y17,CLB2PHY_CTRL_DLY_TEST_IN,false,false,INTRASITE",
+            "GND,XP5PHY_HS,X5PHY_HS_X0Y15,CLB2PHY_CTRL_DLY_TEST_IN,false,true,ROUTED",
+            // A cell with inputs that are tied to a constant if unconnected
+            "GND,XP5PHY_LS,X5PHY_LS_X0Y21,PHY2PHY_BISC_STOP_IN,false,false,UNROUTED",
+            // Site routed: only reached by dedicated connections
+            "GND,XP5PHY_HS,X5PHY_HS_X0Y15,CLK_FROM_EXT,true,false,INTRASITE",
+            "VCC,XP5PHY_HS,X5PHY_HS_X0Y15,CLK_FROM_EXT,true,false,INTRASITE",
+            "GND,XP5PHY_HS,X5PHY_HS_X0Y15,CLK_FROM_EXT,true,true,ROUTED",
+            "VCC,XP5PHY_HS,X5PHY_HS_X0Y15,CLK_FROM_EXT,true,true,ROUTED",
+            "VCC,DSP_CPLX_STAGE0,DSP58_CPLX_X3Y163,CONJ_DSP_L_IN,true,false,INTRASITE",
+            "GND,LOOKAHEAD8,SLICE_X100Y100,CIN,true,false,INTRASITE",
+            "VCC,LOOKAHEAD8,SLICE_X100Y100,CIN,true,false,INTRASITE",
+            // The exceptions
+            "GND,XP5PHY_HS,X5PHY_HS_X0Y15,NDQS_GT_IN,true,false,UNROUTED",
+            "GND,XP5PHY_HS,X5PHY_HS_X0Y15,NDQS_GT_IN,true,true,PARTIAL",
+            "GND,LPDDRMC,LPDDRMC_X0Y1,IF_DMC2PHY_RIU_0_RIU2DMC_VALID,true,true,PARTIAL",
+            "GND,XP5PHY_LS,X5PHY_LS_X0Y21,PHY2PHY_BISC_STOP_IN,true,true,PARTIAL",
+    })
+    public void testReportRouteStatusHardBlockTies(String constant, Unisim type, String sites, String pinName,
+                                                   boolean siteRouted, boolean routed, NetRouteStatus expected) {
+        Design design = createHardBlockTies(constant, type, sites, pinName, siteRouted, routed);
+        ReportRouteStatusResult rrs = ReportRouteStatus.reportRouteStatus(design, true);
+        String netName = constant.equals("GND") ? Net.GND_NET : Net.VCC_NET;
+        for (NetRouteStatus status : EnumSet.of(NetRouteStatus.ROUTED, NetRouteStatus.PARTIAL, NetRouteStatus.INTRASITE,
+                NetRouteStatus.UNROUTED, NetRouteStatus.ANTENNAS, NetRouteStatus.CONFLICTS)) {
+            Assertions.assertEquals(status == expected, rrs.netsByStatus.get(status).contains(netName), status.toString());
+        }
+    }
+
+    /** Ties an input of hard blocks to a constant, alone or in a small routed design. */
+    static Design createHardBlockTies(String constant, Unisim type, String sites, String pinName, boolean siteRouted,
+                                      boolean routed) {
+        String netName = constant.equals("GND") ? Net.GND_NET : Net.VCC_NET;
+        boolean versal = type == Unisim.DSP_CPLX_STAGE0 || type == Unisim.LOOKAHEAD8;
+        Design design = routed ? createRoutedDesign(netName)
+                : new Design("hard_block_ties", versal ? "xcvc1902-vsvd1760-2MP-e-S" : "xcsu200p-nbva1089-1-e");
+        for (String siteName : sites.split(" ")) {
+            addTiedBlock(design, getStaticNet(design, netName), type, siteName, pinName, siteRouted);
+        }
+        return design;
+    }
+
+    /** Adds a cell with one input on GND or VCC. */
+    private static void addTiedBlock(Design design, Net net, Unisim type, String siteName, String pinName,
+                                     boolean siteRouted) {
+        Site site = design.getDevice().getSite(siteName);
+        Cell cell = design.createCell("block_" + siteName, type);
+        Assertions.assertTrue(design.placeCell(cell, site, site.getBEL(type.name()),
+                Collections.singletonMap(pinName, pinName)));
+        EDIFTools.getStaticNet(net.getType(), design.getTopEDIFCell(), design.getNetlist()).createPortInst(pinName, cell);
+        if (siteRouted) {
+            BELPin pin = cell.getBEL().getPin(pinName);
+            Assertions.assertTrue(cell.getSiteInst().routeIntraSiteNet(net,
+                    site.getBEL(pin.getConnectedSitePinName()).getPins()[0], pin));
+        }
+    }
+
+    /** A constant on a placed top level output port, without a buffer or routing: Vivado reports it as unrouted. */
+    @ParameterizedTest
+    @CsvSource({"GND,GLOBAL_LOGIC0", "VCC,GLOBAL_LOGIC1"})
+    public void testReportRouteStatusConstantOnPlacedPort(NetType constant, String netName) {
+        Design design = createConstantOnPlacedPort(constant);
+        ReportRouteStatusResult rrs = ReportRouteStatus.reportRouteStatus(design, true);
+        assertNetStatuses(rrs, new String[]{netName + "=UNROUTED"});
+    }
+
+    static Design createConstantOnPlacedPort(NetType constant) {
+        Design design = new Design("constant_on_port", "xcvu3p-ffvc1517-2-e");
+        EDIFPort port = design.getTopEDIFCell().createPort("o", EDIFDirection.OUTPUT, 1);
+        EDIFTools.getStaticNet(constant, design.getTopEDIFCell(), design.getNetlist()).createPortInst(port);
+        SiteInst si = design.createSiteInst("IOB_X0Y130");
+        Cell portCell = new Cell("o", si.getBEL("PAD"));
+        portCell.setType(Cell.PORT_TYPE);
+        si.addCell(portCell);
+        return design;
+    }
+
+    /**
+     * Creates a small routed design, with a flip-flop named "load" whose D input is on the given net: GND,
+     * VCC, or "sig" (the output of another flip-flop).
+     */
+    private static Design createRoutedDesign(String netName) {
+        Design design = new Design("routed", "xcsu200p-nbva1089-1-e");
+        Cell lut = design.createAndPlaceCell("lut", Unisim.LUT1, "SLICE_X40Y100/A6LUT");
+        LUTTools.configureLUT(lut, "O=I0");
+        Cell src = design.createAndPlaceCell("src", Unisim.FDRE, "SLICE_X40Y101/AFF");
+        Cell load = design.createAndPlaceCell("load", Unisim.FDRE, "SLICE_X42Y100/AFF");
+        Net clk = design.createNet("clk");
+        Net sig = design.createNet("sig");
+        Net net = netName.equals(sig.getName()) ? sig : getStaticNet(design, netName);
+        ECOTools.connectNet(design, src, "Q", sig);
+        Net lutIn = design.createNet("lut_in");
+        ECOTools.connectNet(design, load, "Q", lutIn);
+        ECOTools.connectNet(design, lut, "I0", lutIn);
+        ECOTools.connectNet(design, lut, "O", clk);
+        for (Cell ff : new Cell[]{src, load}) {
+            ECOTools.connectNet(design, ff, "C", clk);
+            ECOTools.connectNet(design, ff, "CE", design.getVccNet());
+            ECOTools.connectNet(design, ff, "R", design.getGndNet());
+        }
+        ECOTools.connectNet(design, src, "D", design.getGndNet());
+        ECOTools.connectNet(design, load, "D", net);
+        RWRoute.routeDesignFullNonTimingDriven(design);
+        return design;
+    }
+
+    private static Net getStaticNet(Design design, String netName) {
+        return netName.equals(Net.GND_NET) ? design.getGndNet() : design.getVccNet();
     }
 
     private static void addSingleNodeRoute(Net net, Node node) {

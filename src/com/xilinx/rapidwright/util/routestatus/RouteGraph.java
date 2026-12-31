@@ -350,6 +350,11 @@ final class RouteGraph {
         return GLOBAL_INTENT_CODES.contains(node.getIntentCode());
     }
 
+    /** Checks whether the routing uses the node with the given key. */
+    boolean contains(long nodeKey) {
+        return index.get(nodeKey) >= 0;
+    }
+
     private int indexOf(Node node) {
         if (node == null) {
             return -1;
