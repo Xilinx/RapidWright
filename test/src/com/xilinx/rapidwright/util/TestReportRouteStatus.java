@@ -23,6 +23,7 @@
 package com.xilinx.rapidwright.util;
 
 import com.xilinx.rapidwright.design.Cell;
+import com.xilinx.rapidwright.design.CellPinStaticDefaults;
 import com.xilinx.rapidwright.design.Design;
 import com.xilinx.rapidwright.design.DesignTools;
 import com.xilinx.rapidwright.design.Net;
@@ -1911,6 +1912,53 @@ public class TestReportRouteStatus {
         ReportRouteStatusResult rrs = ReportRouteStatus.reportRouteStatus(design, true);
         String netName = constant.equals("GND") ? Net.GND_NET : Net.VCC_NET;
         assertNetStatuses(rrs, new String[]{netName + (routed ? "=HAS_ROUTING," : "=") + expected});
+    }
+
+    /** Site routing of the library default to unconnected inputs is no tie, if no routing leads to the site pins. */
+    @ParameterizedTest
+    @CsvSource({
+            "GND,BUFGCE_DIV,BUFGCE_DIV_X0Y15/BUFGCE_DIV,PARTIAL",
+            "VCC,BUFGCE_DIV,BUFGCE_DIV_X0Y15/BUFGCE_DIV,PARTIAL",
+            "GND,BUFGCE,BUFGCE_HDIO_X3Y7/BUFCE,ROUTED",
+            "VCC,BUFGCE,BUFGCE_HDIO_X3Y7/BUFCE,PARTIAL",
+            "GND,FDRE,SLICE_X50Y50/AFF,ROUTED",
+            "VCC,FDRE,SLICE_X50Y50/AFF,PARTIAL",
+    })
+    public void testReportRouteStatusSiteRoutedLibraryTies(String constant, Unisim type, String bel, NetRouteStatus expected) {
+        Design design = createLibraryTies("xcsu200p-nbva1089-1-e", constant, type, bel, "", true);
+        Cell cell = design.getCell("tied");
+        SiteInst si = cell.getSiteInst();
+        for (String pin : CellPinStaticDefaults.getCellPinDefaultsMap().get(design.getSeries()).get(type).keySet()) {
+            BELPin belPin = cell.getBEL().getPin(cell.getPhysicalPinMapping(pin) == null ? pin : cell.getPhysicalPinMapping(pin));
+            // (all of these inputs are on VCC at the site pin, some of them inverted)
+            BELPin source = belPin.getSourcePin();
+            BELPin sitePin = source.isSitePort() ? source : source.getBEL().getNonInvertingPin().getSourcePin();
+            Assertions.assertTrue(si.routeIntraSiteNet(design.getVccNet(), sitePin, belPin), pin);
+        }
+        ReportRouteStatusResult rrs = ReportRouteStatus.reportRouteStatus(design, true);
+        String netName = constant.equals("GND") ? Net.GND_NET : Net.VCC_NET;
+        assertNetStatuses(rrs, new String[]{netName + "=HAS_ROUTING," + expected});
+    }
+
+    /** VCC on a LUT needs no routing, unless the design has a flip-flop (except in 7-series) or a 5-input LUT. */
+    @ParameterizedTest
+    @CsvSource({
+            "xcsu200p-nbva1089-1-e,SLICE_X50Y50,SLICE_X50Y60,UNROUTED",
+            "xcvc1902-vsvd1760-2MP-e-S,SLICE_X100Y100,SLICE_X110Y110,UNROUTED",
+            "xc7k70tfbg676-1,SLICE_X50Y50,SLICE_X50Y60,INTRASITE",
+    })
+    public void testReportRouteStatusVccInSlices(String part, String lutSite, String otherSite, NetRouteStatus withFlipFlop) {
+        Design design = createLibraryTies(part, "VCC", Unisim.LUT1, lutSite + "/A6LUT", "I0", false);
+        assertNetStatuses(ReportRouteStatus.reportRouteStatus(design, true), new String[]{Net.VCC_NET + "=INTRASITE"});
+        Cell ff = design.createAndPlaceCell("ff", Unisim.FDRE, otherSite + "/AFF");
+        EDIFNet signal = design.createNet("signal").getLogicalNet();
+        for (String pin : new String[]{"C", "CE", "D", "R", "Q"}) {
+            signal.createPortInst(pin, ff);
+        }
+        assertNetStatuses(ReportRouteStatus.reportRouteStatus(design, true), new String[]{Net.VCC_NET + "=" + withFlipFlop});
+        design.removeCell(ff);
+        design.createAndPlaceCell("lut5", Unisim.LUT1, otherSite + "/A5LUT");
+        assertNetStatuses(ReportRouteStatus.reportRouteStatus(design, true), new String[]{Net.VCC_NET + "=UNROUTED"});
     }
 
     /**

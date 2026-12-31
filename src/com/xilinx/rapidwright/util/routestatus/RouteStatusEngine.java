@@ -251,7 +251,7 @@ public final class RouteStatusEngine {
             // (if the routing does not reach all the loads, both nets are partially routed)
             entries.status[e.getKey()] = has(entries.status[e.getValue()], ROUTED) ? ROUTED_UNLISTED : PARTIAL;
         }
-        classifyStaticNets(missingTies, staticRouting.getLibraryTies());
+        classifyStaticNets(missingTies, staticRouting);
         markConflicts();
         markInvalidSites(staticEntry);
         series7.markOutputSitePinConflicts();
@@ -572,7 +572,7 @@ public final class RouteStatusEngine {
      * Classifies GND and VCC from their loads: missing ties, loads in several sites without routing,
      * routing without loads, and unplaced loads.
      */
-    private void classifyStaticNets(int missingTies, int libraryTies) {
+    private void classifyStaticNets(int missingTies, StaticRouting staticRouting) {
         if (unroutedVccTies && staticEntry[1] >= 0 && has(entries.status[staticEntry[1]], HAS_ROUTING)) {
             entries.status[staticEntry[1]] = (entries.status[staticEntry[1]] & ~ROUTED) | PARTIAL;
         }
@@ -586,7 +586,8 @@ public final class RouteStatusEngine {
                 continue;
             }
             if (has(entries.status[i], INTRASITE)
-                    && ((libraryTies & (t == 0 ? StaticRouting.GND_TIE : StaticRouting.VCC_TIE)) != 0 || staticNeedsRouting(t))) {
+                    && ((staticRouting.getLibraryTies() & (t == 0 ? StaticRouting.GND_TIE : StaticRouting.VCC_TIE)) != 0
+                            || staticNeedsRouting(t, staticRouting))) {
                 // Not routed, but needs routing
                 entries.status[i] = (entries.status[i] & ~INTRASITE) | UNROUTED;
             }
@@ -614,17 +615,17 @@ public final class RouteStatusEngine {
      * one site, or any is fed from a site pin or is a top level port. (Loads that the site routing of GND
      * ties off inside their site, e.g. at an optional inverter, do not count.)
      */
-    private boolean staticNeedsRouting(int t) {
+    private boolean staticNeedsRouting(int t, StaticRouting staticRouting) {
         if (staticFlats.get(t).stream().anyMatch((flat) -> flat.placedPortLoads > 0)) {
             return true;
         }
         if (t == 0 && entries.nets.get(staticEntry[0]) != null && !entries.nets.get(staticEntry[0]).getSiteInsts().isEmpty()) {
-            return gndLoadsNeedRouting();
+            return gndLoadsNeedRouting(staticRouting);
         }
         Set<SiteInst> sites = new HashSet<>();
         for (FlatNet flat : staticFlats.get(t)) {
-            flat.addPhysicalPinSites(design, sites);
-            if (sites.size() > 1 || (flat.firstSite != null && flat.hasLoadOnSitePin(design))) {
+            flat.addPhysicalPinSites(design, staticRouting, sites);
+            if (sites.size() > 1 || (flat.firstSite != null && flat.hasLoadOnSitePin(design, staticRouting))) {
                 return true;
             }
         }
@@ -635,13 +636,13 @@ public final class RouteStatusEngine {
      * Checks whether the loads of GND that its site routing does not tie off inside their site are
      * in more than one site, or any is fed from a site pin.
      */
-    private boolean gndLoadsNeedRouting() {
+    private boolean gndLoadsNeedRouting(StaticRouting staticRouting) {
         Net gnd = entries.nets.get(staticEntry[0]);
         SiteInst site = null;
         for (FlatNet flat : staticFlats.get(0)) {
             for (LeafPin pin : flat.getLeafPins(design)) {
                 if (pin.isOutput() || !pin.isPlaced()
-                        || StaticRouting.keepsSiteRouting(pin.cell, pin.getName(), NetType.GND)) {
+                        || staticRouting.keepsSiteRouting(pin.cell, pin.getName(), NetType.GND)) {
                     continue;
                 }
                 SiteInst si = pin.cell.getSiteInst();
