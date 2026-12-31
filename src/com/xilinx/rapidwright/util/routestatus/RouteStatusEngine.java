@@ -1080,10 +1080,8 @@ public final class RouteStatusEngine {
                 // clock dividers, see VersalRules.isLeafClockClearPin())
                 return s | NOLOADS;
             }
-            if (flat != null && flat.multipleSites && flat.secondCell != null
-                    && flat.secondCell.getType().startsWith("RAMB")
-                    && flat.leafLoads == 1 && flat.leafDrivers == 1) {
-                // An unused (unmapped) block RAM pin in another site is not a load
+            if (flat != null && flat.hasOnlyUnmappedLoads(design)) {
+                // Unused (unmapped) pins, e.g. of a block RAM, are not loads
                 return s | NOLOADS;
             }
             return s | INTRASITE;

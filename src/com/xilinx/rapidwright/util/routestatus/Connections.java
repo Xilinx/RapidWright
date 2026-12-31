@@ -57,7 +57,10 @@ class Connections {
 
     /** The first site of a placed pin */
     SiteInst firstSite;
-    /** The cells and logical pins found in the first two sites (null cells for top level ports) */
+    /**
+     * The cells and logical pins of the first pin in each of the first two sites, or of the first two
+     * pins if all are in one site (null cells for top level ports)
+     */
     Cell firstCell;
     String firstPin;
     Cell secondCell;
@@ -105,7 +108,7 @@ class Connections {
     }
 
     void addPin(SiteInst si, Cell cell, String pin) {
-        if (multipleSites || si == firstSite) {
+        if (multipleSites) {
             return;
         }
         if (firstSite == null) {
@@ -114,9 +117,11 @@ class Connections {
             firstPin = pin;
             return;
         }
-        secondCell = cell;
-        secondPin = pin;
-        multipleSites = true;
+        multipleSites = si != firstSite;
+        if (multipleSites || secondPin == null) {
+            secondCell = cell;
+            secondPin = pin;
+        }
     }
 
     void addAll(Connections other) {
@@ -129,6 +134,9 @@ class Connections {
             multipleSites = true;
         } else if (other.firstSite != null) {
             addPin(other.firstSite, other.firstCell, other.firstPin);
+            if (other.secondPin != null) {
+                addPin(other.firstSite, other.secondCell, other.secondPin);
+            }
         }
     }
 
