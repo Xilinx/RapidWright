@@ -49,6 +49,7 @@ import java.lang.management.ManagementFactory;
 import java.lang.management.RuntimeMXBean;
 import java.net.URL;
 import java.nio.channels.FileChannel;
+import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
@@ -1149,7 +1150,7 @@ public class FileTools {
     /**
      * Downloads the specified data file and version according to
      * {@link #DATA_VERSION_FILE}. This will overwrite any existing file locally of
-     * the same name. This also validates the download is correct by calculating the
+     * the same name, unless it is already the expected version. This also validates the download is correct by calculating the
      * md5sum of the downloaded file and comparing it to the expected one in
      * {@link #DATA_VERSION_FILE}.
      * 
@@ -1174,7 +1175,8 @@ public class FileTools {
      * The file is downloaded to a temporary file next to the destination, which replaces the
      * destination only once it is valid: so the destination is never left partly written, and
      * other processes that download the same file at the same time do not corrupt each other's
-     * downloads.
+     * downloads. A valid file that another process put there in the meantime is kept, see
+     * {@link #installDataFile(Path, Path, String)}.
      *
      * @param url          The URL of the file
      * @param dst          The local file to download to
@@ -1205,8 +1207,7 @@ public class FileTools {
                 long bytes = Installer.downloadFile(url, tmp.toString());
                 String downloadedMD5 = Installer.calculateMD5OfFile(tmp);
                 if (expectedMD5.equals(downloadedMD5)) {
-                    Files.move(tmp, dst, StandardCopyOption.REPLACE_EXISTING,
-                            StandardCopyOption.ATOMIC_MOVE);
+                    installDataFile(tmp, dst, expectedMD5);
                     return downloadedMD5;
                 }
                 failure = "downloaded " + bytes + " bytes with md5sum " + downloadedMD5
@@ -1225,6 +1226,37 @@ public class FileTools {
         }
         throw new RuntimeException("ERROR: Failed to reliably download file " + dst + " from "
                 + url + " after " + attempts + " attempts (last failure: " + failure + ")");
+    }
+
+    /**
+     * Puts a downloaded file in its place, unless a valid one is already there. Another process
+     * that downloaded the same file may be reading it: on a network file system, replacing it
+     * would make that process fail with "Stale file handle".
+     *
+     * @param tmp         The downloaded file, in the same directory as dst. The caller deletes it.
+     * @param dst         The file to create or replace
+     * @param expectedMD5 The md5sum of tmp
+     * @throws IOException If the file could not be put in its place
+     */
+    private static void installDataFile(Path tmp, Path dst, String expectedMD5) throws IOException {
+        boolean exists;
+        try {
+            // Unlike a check followed by a move, this is a single step for all hosts: it fails if
+            // the file exists
+            Files.createLink(dst, tmp);
+            return;
+        } catch (FileAlreadyExistsException e) {
+            // (Files.exists() may not see a new file of another host yet)
+            exists = true;
+        } catch (IOException | UnsupportedOperationException e) {
+            // Most likely there are no hard links on this file system: check, then move. Another
+            // process can still create the file in between
+            exists = Files.exists(dst);
+        }
+        if (exists && expectedMD5.equals(Installer.calculateMD5OfFile(dst))) {
+            return;
+        }
+        Files.move(tmp, dst, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
     }
 
     /**
