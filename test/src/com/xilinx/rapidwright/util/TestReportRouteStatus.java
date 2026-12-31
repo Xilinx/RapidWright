@@ -32,7 +32,9 @@ import com.xilinx.rapidwright.design.SitePinInst;
 import com.xilinx.rapidwright.design.Unisim;
 import com.xilinx.rapidwright.design.tools.LUTTools;
 import com.xilinx.rapidwright.device.BELPin;
+import com.xilinx.rapidwright.device.Node;
 import com.xilinx.rapidwright.device.PIP;
+import com.xilinx.rapidwright.device.Site;
 import com.xilinx.rapidwright.eco.ECOTools;
 import com.xilinx.rapidwright.edif.EDIFCell;
 import com.xilinx.rapidwright.edif.EDIFCellInst;
@@ -1642,5 +1644,108 @@ public class TestReportRouteStatus {
                 "   ------------------------------------------- : ----------- :",
                 rrs.toString());
         assertNetStatuses(rrs, new String[]{"bb_noload=NOLOADS", "o=HIERPORT,NOLOADS"});
+    }
+
+    /**
+     * Route trees that are a single node without a PIP: they route a site pin that is hard-wired to a
+     * constant, whatever the net, and are islands at other pins (unless some pin has no node at all).
+     * The expected statuses are those that Vivado reports for these designs.
+     * @param netName The net tested, with a source, a routable sink and a hard-wired one.
+     * @param source How the source of the net is routed: by PIPs, by its node alone, or not. OUTPUT is
+     * by PIPs with the node of an unused output site pin as well.
+     * @param sink How its routable sink is routed.
+     * @param hardWired How its hard-wired sink is routed. OTHER is by its node, but it is not a pin of the net.
+     */
+    @ParameterizedTest
+    @CsvSource({
+            "GLOBAL_LOGIC0, PIPS, PIPS, NONE, PARTIAL",
+            "GLOBAL_LOGIC0, PIPS, PIPS, NODE, ROUTED",
+            "GLOBAL_LOGIC0, PIPS, NODE, NODE, ANTENNAS",
+            "GLOBAL_LOGIC0, PIPS, NONE, NODE, PARTIAL",
+            "GLOBAL_LOGIC0, PIPS, NODE, NONE, PARTIAL",
+            "GLOBAL_LOGIC0, OUTPUT, PIPS, NODE, ANTENNAS",
+            "GLOBAL_LOGIC0, OUTPUT, PIPS, NONE, PARTIAL",
+            "GLOBAL_LOGIC0, PIPS, PIPS, OTHER, ROUTED",
+            "GLOBAL_LOGIC1, PIPS, PIPS, NONE, PARTIAL",
+            "GLOBAL_LOGIC1, PIPS, PIPS, NODE, ROUTED",
+            "GLOBAL_LOGIC1, PIPS, PIPS, OTHER, ROUTED",
+            "sig, PIPS, PIPS, NONE, PARTIAL",
+            "sig, PIPS, PIPS, NODE, ROUTED",
+            "sig, PIPS, PIPS, OTHER, ANTENNAS",
+            "sig, NONE, NODE, NODE, PARTIAL",
+            "sig, NODE, NODE, NODE, ANTENNAS",
+            "sig, NODE, NODE, NONE, PARTIAL",
+            "sig, NODE, NONE, NONE, PARTIAL",
+    })
+    public void testReportRouteStatusSingleNodeRoutes(String netName, String source, String sink, String hardWired,
+                                                      NetRouteStatus expected) {
+        Design design = new Design("single_node_routes", "xcsu200p-nbva1089-1-e");
+        Cell lut = design.createAndPlaceCell("lut", Unisim.LUT1, "SLICE_X40Y100/A6LUT");
+        LUTTools.configureLUT(lut, "O=I0");
+        Cell src = design.createAndPlaceCell("src", Unisim.FDRE, "SLICE_X40Y101/AFF");
+        Cell load = design.createAndPlaceCell("load", Unisim.FDRE, "SLICE_X42Y100/AFF");
+        Net clk = design.createNet("clk");
+        Net sig = design.createNet("sig");
+        Net net = netName.equals(Net.GND_NET) ? design.getGndNet()
+                : netName.equals(Net.VCC_NET) ? design.getVccNet() : sig;
+        ECOTools.connectNet(design, src, "Q", sig);
+        Net lutIn = design.createNet("lut_in");
+        ECOTools.connectNet(design, load, "Q", lutIn);
+        ECOTools.connectNet(design, lut, "I0", lutIn);
+        ECOTools.connectNet(design, lut, "O", clk);
+        for (Cell ff : new Cell[]{src, load}) {
+            ECOTools.connectNet(design, ff, "C", clk);
+            ECOTools.connectNet(design, ff, "CE", design.getVccNet());
+            ECOTools.connectNet(design, ff, "R", design.getGndNet());
+        }
+        ECOTools.connectNet(design, src, "D", design.getGndNet());
+        ECOTools.connectNet(design, load, "D", net);
+        RWRoute.routeDesignFullNonTimingDriven(design);
+
+        // An input that is tied to GND in the device, without any PIP to route it with
+        String pinName = "CLB2PHY_CTRL_DLY_TEST_IN";
+        Site site = design.getDevice().getSite("X5PHY_HS_X0Y15");
+        Cell phy = design.createCell("phy", Unisim.XP5PHY_HS);
+        Assertions.assertTrue(design.placeCell(phy, site, site.getBEL("XP5PHY_HS"),
+                Collections.singletonMap(pinName, pinName)));
+        if (!hardWired.equals("OTHER")) {
+            EDIFNet logicalNet = net.isStaticNet()
+                    ? EDIFTools.getStaticNet(net.getType(), design.getTopEDIFCell(), design.getNetlist())
+                    : net.getLogicalNet();
+            logicalNet.createPortInst(pinName, phy);
+            phy.getSiteInst().routeIntraSiteNet(net, site.getBEL(pinName).getPins()[0], phy.getBEL().getPin(pinName));
+        }
+        Node hardWiredNode = site.getConnectedNode(pinName);
+        Assertions.assertTrue(hardWiredNode.isTiedToGnd());
+        Assertions.assertTrue(hardWiredNode.getAllUphillPIPs().isEmpty());
+
+        SitePinInst loadPin = load.getSitePinFromLogicalPin("D", null);
+        if (source.equals("OUTPUT")) {
+            addSingleNodeRoute(net, design.getDevice().getSite("SLICE_X42Y110").getConnectedNode("H_O"));
+        } else if (!source.equals("PIPS")) {
+            net.unroute();
+        } else if (!sink.equals("PIPS")) {
+            DesignTools.unroutePins(net, Collections.singletonList(loadPin));
+        }
+        if (source.equals("NODE")) {
+            addSingleNodeRoute(net, net.getSource().getConnectedNode());
+        }
+        if (sink.equals("NODE")) {
+            addSingleNodeRoute(net, loadPin.getConnectedNode());
+        }
+        if (!hardWired.equals("NONE")) {
+            addSingleNodeRoute(net, hardWiredNode);
+        }
+
+        ReportRouteStatusResult rrs = ReportRouteStatus.reportRouteStatus(design, true);
+        for (NetRouteStatus status : EnumSet.of(NetRouteStatus.ROUTED, NetRouteStatus.PARTIAL, NetRouteStatus.ANTENNAS,
+                NetRouteStatus.GAPS, NetRouteStatus.CONFLICTS)) {
+            Assertions.assertEquals(status == expected, rrs.netsByStatus.get(status).contains(netName), status.toString());
+        }
+        Assertions.assertEquals(expected == NetRouteStatus.ROUTED ? 0 : 1, rrs.netsWithRoutingErrors);
+    }
+
+    private static void addSingleNodeRoute(Net net, Node node) {
+        net.addPIP(new PIP(node.getTile(), node.getWireIndex(), PIP.NULL_END_WIRE_IDX));
     }
 }

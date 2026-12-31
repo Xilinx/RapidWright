@@ -60,6 +60,25 @@ import com.xilinx.rapidwright.edif.compare.EDIFRandomSimEquivalence;
  */
 public class TestEDIFNetlistOptimizer {
 
+    /**
+     * Checks the time of one step of an optimization whose work must be linear. The limit is far above
+     * the time that takes, and below that of a quadratic one, but a long pause (of the machine, or to
+     * collect garbage) can exceed it, too: the optimization is then run again, up to 3 times in total.
+     * @param seconds The limit for the step.
+     * @param step Name of the step (see {@link EDIFOptStats#getTimes()}).
+     * @param run Builds a netlist and optimizes it.
+     */
+    private static void assertStepTakesLessThan(int seconds, String step, Supplier<EDIFOptStats> run) {
+        Map<String, Long> times = null;
+        for (int i = 0; i < 3; i++) {
+            times = run.get().getTimes();
+            if (times.get(step) < seconds * 1_000_000_000L) {
+                return;
+            }
+        }
+        Assertions.fail(step + " takes " + seconds + " s or more: " + times);
+    }
+
     private static Map<String, String> optProbeExpected;
 
     /** Loads Vivado's opt_design -propconst -sweep results for the probes (leaf dumps). */
@@ -406,17 +425,18 @@ public class TestEDIFNetlistOptimizer {
     @ParameterizedTest
     @ValueSource(booleans = {false, true})
     public void testInverterAbsorptionIsLinearInMovedPins(boolean swapNames) {
-        int loads = 250000;
-        EDIFNetlist netlist = inverterPairManyLoads(swapNames ? "B" : "A", swapNames ? "A" : "B",
-                loads);
-        EDIFOptStats stats = EDIFTools.propagateConstants(netlist);
-        // Every load reads 'a' through an absorbed double inversion
-        EDIFCellInst l0 = netlist.getTopCell().getCellInst("L0");
-        Assertions.assertEquals("a", l0.getPortInst("I0").getNet().getName());
-        Assertions.assertEquals("4'h8", l0.getProperty("INIT").getValue());
         // A quadratic update of the moved pins takes several seconds here
-        Assertions.assertTrue(stats.getTimes().get("Constant propagation") < 2_000_000_000L,
-                stats.getTimes().toString());
+        assertStepTakesLessThan(2, "Constant propagation", () -> {
+            int loads = 250000;
+            EDIFNetlist netlist = inverterPairManyLoads(swapNames ? "B" : "A", swapNames ? "A" : "B",
+                    loads);
+            EDIFOptStats stats = EDIFTools.propagateConstants(netlist);
+            // Every load reads 'a' through an absorbed double inversion
+            EDIFCellInst l0 = netlist.getTopCell().getCellInst("L0");
+            Assertions.assertEquals("a", l0.getPortInst("I0").getNet().getName());
+            Assertions.assertEquals("4'h8", l0.getProperty("INIT").getValue());
+            return stats;
+        });
     }
 
     /**
@@ -473,39 +493,41 @@ public class TestEDIFNetlistOptimizer {
     @Test
     public void testBufferRemovalIsLinearInSharedInputFanout() {
         // Many buffers of the same input, each driving its own flip-flop
-        OptProbes.B b = new OptProbes.B("shared_buffers");
-        b.in("clk", "a");
-        int buffers = 64000;
-        for (int i = 0; i < buffers; i++) {
-            b.lut("U" + i, "2", "n" + i, "a");
-            b.fdre("F" + i, "n" + i, "1", "0", "", "0");
-        }
-        EDIFOptStats stats = EDIFTools.propagateConstants(b.nl);
-        Assertions.assertEquals(buffers, stats.getRemoved(EDIFOptStats.Phase.CONSTANT_PROPAGATION));
-        Assertions.assertEquals("a", b.top.getCellInst("F0").getPortInst("D").getNet().getName());
         // A quadratic propagation takes about 30s here
-        Assertions.assertTrue(stats.getTimes().get("Constant propagation") < 3_000_000_000L,
-                stats.getTimes().toString());
+        assertStepTakesLessThan(3, "Constant propagation", () -> {
+            OptProbes.B b = new OptProbes.B("shared_buffers");
+            b.in("clk", "a");
+            int buffers = 64000;
+            for (int i = 0; i < buffers; i++) {
+                b.lut("U" + i, "2", "n" + i, "a");
+                b.fdre("F" + i, "n" + i, "1", "0", "", "0");
+            }
+            EDIFOptStats stats = EDIFTools.propagateConstants(b.nl);
+            Assertions.assertEquals(buffers, stats.getRemoved(EDIFOptStats.Phase.CONSTANT_PROPAGATION));
+            Assertions.assertEquals("a", b.top.getCellInst("F0").getPortInst("D").getNet().getName());
+            return stats;
+        });
     }
 
     @Test
     public void testSweepIsLinearInFanout() {
         // One surviving flip-flop drives many dead LUTs
-        OptProbes.B b = new OptProbes.B("sweep_fanout");
-        b.in("clk", "a", "b");
-        b.out("q");
-        b.fdre("F", "a", "1", "0", "n", "0");
-        b.fdre("G", "n", "1", "0", "q", "0");
-        int loads = 100000;
-        for (int i = 0; i < loads; i++) {
-            b.lut("L" + i, "6", "d" + i, "n", "b");
-        }
-        EDIFOptStats stats = EDIFTools.sweepDeadLogic(b.nl);
-        Assertions.assertEquals(loads, stats.getRemoved(EDIFOptStats.Phase.SWEEP));
-        Assertions.assertNotNull(b.top.getCellInst("F"));
         // A quadratic sweep takes minutes here
-        Assertions.assertTrue(stats.getTimes().get("Sweep") < 5_000_000_000L,
-                stats.getTimes().toString());
+        assertStepTakesLessThan(5, "Sweep", () -> {
+            OptProbes.B b = new OptProbes.B("sweep_fanout");
+            b.in("clk", "a", "b");
+            b.out("q");
+            b.fdre("F", "a", "1", "0", "n", "0");
+            b.fdre("G", "n", "1", "0", "q", "0");
+            int loads = 100000;
+            for (int i = 0; i < loads; i++) {
+                b.lut("L" + i, "6", "d" + i, "n", "b");
+            }
+            EDIFOptStats stats = EDIFTools.sweepDeadLogic(b.nl);
+            Assertions.assertEquals(loads, stats.getRemoved(EDIFOptStats.Phase.SWEEP));
+            Assertions.assertNotNull(b.top.getCellInst("F"));
+            return stats;
+        });
     }
 
     @Test
@@ -746,112 +768,116 @@ public class TestEDIFNetlistOptimizer {
     public void testSweepIsLinearInPreservedNetFanout() {
         // A preserved (DONT_TOUCH) net keeps all its loads live; each live load used to rescan
         // the whole net for its drivers
-        OptProbes.B b = new OptProbes.B("dt_fanout");
-        b.in("clk", "a", "c");
-        b.fdre("F", "a", "1", "0", "n", "0");
-        b.net(b.top, "n").addProperty("DONT_TOUCH", "TRUE");
-        int loads = 100000;
-        for (int i = 0; i < loads; i++) {
-            b.lut("L" + i, "6", "d" + i, "n", "c");
-        }
-        EDIFOptStats stats = EDIFTools.sweepDeadLogic(b.nl);
-        Assertions.assertEquals(0, stats.getRemoved(EDIFOptStats.Phase.SWEEP));
-        Assertions.assertEquals(loads + 1, b.top.getNet("n").getPortInsts().size());
         // A quadratic sweep takes minutes here
-        Assertions.assertTrue(stats.getTimes().get("Sweep") < 3_000_000_000L,
-                stats.getTimes().toString());
+        assertStepTakesLessThan(3, "Sweep", () -> {
+            OptProbes.B b = new OptProbes.B("dt_fanout");
+            b.in("clk", "a", "c");
+            b.fdre("F", "a", "1", "0", "n", "0");
+            b.net(b.top, "n").addProperty("DONT_TOUCH", "TRUE");
+            int loads = 100000;
+            for (int i = 0; i < loads; i++) {
+                b.lut("L" + i, "6", "d" + i, "n", "c");
+            }
+            EDIFOptStats stats = EDIFTools.sweepDeadLogic(b.nl);
+            Assertions.assertEquals(0, stats.getRemoved(EDIFOptStats.Phase.SWEEP));
+            Assertions.assertEquals(loads + 1, b.top.getNet("n").getPortInsts().size());
+            return stats;
+        });
     }
 
     @Test
     public void testEditsAreLinearInHierarchicalFanout() {
         // Net 'a' and its inverse 'n' reach every instance of a shared child; inside each one, a
         // LUT absorbs the inverter and moves onto 'a' (a top-level flip-flop keeps the inverter)
-        OptProbes.B b = new OptProbes.B("hier_fanout");
-        b.in("clk", "a");
-        b.out("q");
-        EDIFCell sub = b.cell("sub");
-        b.in(sub, "x", "w");
-        b.out(sub, "z");
-        b.lut(sub, "L", "6", "z", "x", "w");
-        b.lut("A", "1", "n", "a");
-        b.fdre("F", "n", "1", "0", "q", "0");
-        int subs = 20000;
-        for (int i = 0; i < subs; i++) {
-            b.out("o" + i);
-            b.inst(sub, "u" + i, "x=n", "w=a", "z=o" + i);
-        }
-        Supplier<EDIFNetlist> small = () -> {
-            OptProbes.B c = new OptProbes.B("hier_fanout");
-            c.in("clk", "a");
-            c.out("q");
-            EDIFCell cs = c.cell("sub");
-            c.in(cs, "x", "w");
-            c.out(cs, "z");
-            c.lut(cs, "L", "6", "z", "x", "w");
-            c.lut("A", "1", "n", "a");
-            c.fdre("F", "n", "1", "0", "q", "0");
-            for (int i = 0; i < 3; i++) {
-                c.out("o" + i);
-                c.inst(cs, "u" + i, "x=n", "w=a", "z=o" + i);
-            }
-            return c.nl;
-        };
-        assertOptimizedEquivalent(small, new EDIFOptOptions());
-        EDIFOptStats stats = EDIFTools.optimizeNetlist(b.nl, new EDIFOptOptions());
-        EDIFCellInst l = b.top.getCellInst("u0").getCellType().getCellInst("L");
-        Assertions.assertEquals("4'h9", l.getProperty("INIT").getValue());
         // Searching all segments of 'a' for every instance takes minutes here
-        Assertions.assertTrue(stats.getTimes().get("Apply edits") < 5_000_000_000L,
-                stats.getTimes().toString());
+        assertStepTakesLessThan(5, "Apply edits", () -> {
+            OptProbes.B b = new OptProbes.B("hier_fanout");
+            b.in("clk", "a");
+            b.out("q");
+            EDIFCell sub = b.cell("sub");
+            b.in(sub, "x", "w");
+            b.out(sub, "z");
+            b.lut(sub, "L", "6", "z", "x", "w");
+            b.lut("A", "1", "n", "a");
+            b.fdre("F", "n", "1", "0", "q", "0");
+            int subs = 20000;
+            for (int i = 0; i < subs; i++) {
+                b.out("o" + i);
+                b.inst(sub, "u" + i, "x=n", "w=a", "z=o" + i);
+            }
+            Supplier<EDIFNetlist> small = () -> {
+                OptProbes.B c = new OptProbes.B("hier_fanout");
+                c.in("clk", "a");
+                c.out("q");
+                EDIFCell cs = c.cell("sub");
+                c.in(cs, "x", "w");
+                c.out(cs, "z");
+                c.lut(cs, "L", "6", "z", "x", "w");
+                c.lut("A", "1", "n", "a");
+                c.fdre("F", "n", "1", "0", "q", "0");
+                for (int i = 0; i < 3; i++) {
+                    c.out("o" + i);
+                    c.inst(cs, "u" + i, "x=n", "w=a", "z=o" + i);
+                }
+                return c.nl;
+            };
+            assertOptimizedEquivalent(small, new EDIFOptOptions());
+            EDIFOptStats stats = EDIFTools.optimizeNetlist(b.nl, new EDIFOptOptions());
+            EDIFCellInst l = b.top.getCellInst("u0").getCellType().getCellInst("L");
+            Assertions.assertEquals("4'h9", l.getProperty("INIT").getValue());
+            return stats;
+        });
     }
 
     @Test
     public void testUniquificationIsLinearInCopies() {
         // Each instance of 'sub' absorbs a different inverter (through a new port named after
         // its net), so each needs its own copy of the definition
-        OptProbes.B b = new OptProbes.B("uniq");
-        b.in("clk");
-        EDIFCell sub = b.cell("sub");
-        b.in(sub, "x");
-        b.out(sub, "z");
-        b.lut(sub, "L", "1", "z", "x");
-        int n = 20000;
-        for (int i = 0; i < n; i++) {
-            b.in("a" + i);
-            b.out("o" + i, "q" + i);
-            b.lut("IV" + i, "1", "n" + i, "a" + i);
-            b.fdre("F" + i, "n" + i, "1", "0", "q" + i, "0");
-            b.inst(sub, "u" + i, "x=n" + i, "z=o" + i);
-        }
-        EDIFOptStats stats = EDIFTools.optimizeNetlist(b.nl, new EDIFOptOptions());
-        Assertions.assertEquals(n - 1, stats.getCellsUniquified());
-        Assertions.assertNotSame(b.top.getCellInst("u0").getCellType(),
-                b.top.getCellInst("u" + (n - 1)).getCellType());
         // Searching for a free name from _HD1 for every copy takes about 12s here
-        Assertions.assertTrue(stats.getTimes().get("Apply edits") < 4_000_000_000L,
-                stats.getTimes().toString());
+        assertStepTakesLessThan(4, "Apply edits", () -> {
+            OptProbes.B b = new OptProbes.B("uniq");
+            b.in("clk");
+            EDIFCell sub = b.cell("sub");
+            b.in(sub, "x");
+            b.out(sub, "z");
+            b.lut(sub, "L", "1", "z", "x");
+            int n = 20000;
+            for (int i = 0; i < n; i++) {
+                b.in("a" + i);
+                b.out("o" + i, "q" + i);
+                b.lut("IV" + i, "1", "n" + i, "a" + i);
+                b.fdre("F" + i, "n" + i, "1", "0", "q" + i, "0");
+                b.inst(sub, "u" + i, "x=n" + i, "z=o" + i);
+            }
+            EDIFOptStats stats = EDIFTools.optimizeNetlist(b.nl, new EDIFOptOptions());
+            Assertions.assertEquals(n - 1, stats.getCellsUniquified());
+            Assertions.assertNotSame(b.top.getCellInst("u0").getCellType(),
+                    b.top.getCellInst("u" + (n - 1)).getCellType());
+            return stats;
+        });
     }
 
     @Test
     public void testBufferChainMergesAreLinear() {
         // A chain of buffers, each stage also loading a flip-flop: every stage's net merges into
         // the next one towards the input
-        OptProbes.B b = new OptProbes.B("chain");
-        b.in("a", "clk");
-        int size = 32000;
-        for (int i = 0; i < size; i++) {
-            String in = String.format("n%06d", i + 1);
-            String out = String.format("n%06d", i);
-            b.lut("B" + i, "2", out, i == size - 1 ? "a" : in);
-            b.fdre("F" + i, out, "1", "0", "", "0");
-        }
-        EDIFOptStats stats = EDIFTools.propagateConstants(b.nl);
-        Assertions.assertEquals(size, stats.getRemoved(EDIFOptStats.Phase.CONSTANT_PROPAGATION));
-        // The input port and every flip-flop
-        Assertions.assertEquals(size + 1, b.top.getInternalNet("a").getPortInsts().size());
         // Moving the accumulated loads at every merge takes over a minute here
-        Assertions.assertTrue(stats.getTimes().get("Apply edits") < 5_000_000_000L,
-                stats.getTimes().toString());
+        assertStepTakesLessThan(5, "Apply edits", () -> {
+            OptProbes.B b = new OptProbes.B("chain");
+            b.in("a", "clk");
+            int size = 32000;
+            for (int i = 0; i < size; i++) {
+                String in = String.format("n%06d", i + 1);
+                String out = String.format("n%06d", i);
+                b.lut("B" + i, "2", out, i == size - 1 ? "a" : in);
+                b.fdre("F" + i, out, "1", "0", "", "0");
+            }
+            EDIFOptStats stats = EDIFTools.propagateConstants(b.nl);
+            Assertions.assertEquals(size, stats.getRemoved(EDIFOptStats.Phase.CONSTANT_PROPAGATION));
+            // The input port and every flip-flop
+            Assertions.assertEquals(size + 1, b.top.getInternalNet("a").getPortInsts().size());
+            return stats;
+        });
     }
 
     @Test
