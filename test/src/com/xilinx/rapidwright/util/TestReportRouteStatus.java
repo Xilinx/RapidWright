@@ -1927,6 +1927,10 @@ public class TestReportRouteStatus {
         }
         ReportRouteStatusResult rrs = ReportRouteStatus.reportRouteStatus(design, true);
         assertNetStatuses(rrs, new String[]{Net.VCC_NET + "=HAS_ROUTING,ROUTED"});
+
+        design = createLibraryTies("xcsu200p-nbva1089-1-e", "GND", Unisim.LUT2, "SLICE_X50Y50/A6LUT", "I0", false);
+        design.getCell("tied").getEDIFCellInst().addProperty("PinAttr:I1:KEEP_PRSHELL_DISCONNECT", true);
+        assertNetStatuses(ReportRouteStatus.reportRouteStatus(design, true), new String[]{Net.GND_NET + "=INTRASITE"});
     }
 
     /** Places a cell with some inputs on a constant (without site routing), alone or in a small routed design. */

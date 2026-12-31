@@ -227,14 +227,14 @@ final class StaticRouting {
             Map<String, NetType> defaults = getLibraryDefaults(cell);
             return defaults != null && defaults.keySet().stream().anyMatch((pin) -> isUnconnected(inst, pin));
         }
-        int inputs = 0;
         for (EDIFPort port : inst.getCellType().getPorts()) {
-            inputs += port.isInput() ? port.getWidth() : 0;
+            for (int i = 0; port.isInput() && i < port.getWidth(); i++) {
+                if (isUnconnected(inst, port.isBus() ? port.getPortInstNameFromPort(i) : port.getName())) {
+                    return true;
+                }
+            }
         }
-        for (EDIFPortInst pin : inst.getPortInsts()) {
-            inputs -= (pin.isInput() && pin.getNet() != null) ? 1 : 0;
-        }
-        return inputs > 0;
+        return false;
     }
 
     /**
@@ -288,19 +288,23 @@ final class StaticRouting {
      */
     void findLibraryTies() {
         Map<String, Map<String, NetType>> defaultsByType = new ConcurrentHashMap<>();
+        Map<String, Map<String, NetType>> lutDefaultsByType = new ConcurrentHashMap<>();
         libraryTies = ParallelismTools.stream(design.getSiteInsts().toArray(new SiteInst[0]))
-                .mapToInt((si) -> findLibraryTies(si, defaultsByType)).reduce(0, (a, b) -> a | b);
+                .mapToInt((si) -> findLibraryTies(si, defaultsByType, lutDefaultsByType)).reduce(0, (a, b) -> a | b);
     }
 
-    private int findLibraryTies(SiteInst si, Map<String, Map<String, NetType>> defaultsByType) {
+    private int findLibraryTies(SiteInst si, Map<String, Map<String, NetType>> defaultsByType,
+                                Map<String, Map<String, NetType>> lutDefaultsByType) {
         boolean slice = Utils.isSLICE(si);
         int ties = 0;
         for (Cell cell : si.getCells()) {
             if (cell.isRoutethru() || cell.getBEL() == null || cell.getType() == null) {
                 continue;
             }
-            Map<String, NetType> defaults = defaultsByType.computeIfAbsent(cell.getType(),
-                    (type) -> getTiedDefaults(cell, slice));
+            // (in Versal devices, flip-flops are also placed on other BELs of a slice)
+            boolean all = !slice || cell.getBEL().isFF();
+            Map<String, NetType> defaults = (all ? defaultsByType : lutDefaultsByType)
+                    .computeIfAbsent(cell.getType(), (type) -> getTiedDefaults(cell, all));
             EDIFCellInst inst = (slice && defaults.isEmpty()) ? null : cell.getEDIFCellInst();
             if (inst == null) {
                 continue;
@@ -358,7 +362,8 @@ final class StaticRouting {
 
     /** Checks whether the site pin that leads to a BEL pin needs routing, but neither has it nor is used */
     private boolean isMissingAtSitePin(SiteInst si, BELPin belPin, boolean orTied) {
-        String sitePin = belPin.getConnectedSitePinName();
+        // (inverters with more than two inputs have no known non-inverting pin)
+        String sitePin = (belPin == null) ? null : belPin.getConnectedSitePinName();
         if (sitePin == null || si.getNetFromSiteWire(sitePin) != null || si.getSitePinInst(sitePin) != null) {
             return false;
         }
@@ -369,13 +374,14 @@ final class StaticRouting {
     /**
      * Gets the library defaults of a cell that Vivado ties through routing. In slices, those are only
      * the control inputs of flip-flops, latches, shift registers and LUT RAMs.
+     * @param all Whether to get all defaults: those of a cell on a flip-flop, or outside of slices.
      */
-    private static Map<String, NetType> getTiedDefaults(Cell cell, boolean slice) {
+    private static Map<String, NetType> getTiedDefaults(Cell cell, boolean all) {
         Map<String, NetType> defaults = getLibraryDefaults(cell);
         if (defaults == null || defaults.isEmpty() || UNTIED_TYPES.contains(cell.getType())) {
             return Collections.emptyMap();
         }
-        if (!slice || cell.getBEL().isFF()) {
+        if (all) {
             return defaults;
         }
         Map<String, NetType> tied = new HashMap<>();
