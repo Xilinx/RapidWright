@@ -305,8 +305,8 @@ final class FlatNet extends Connections {
         if (firstSite == null || sites.size() > 1) {
             return;
         }
-        if (hasPhysicalPin(firstCell, firstPin) && !keepsSiteRouting(firstCell)
-                && (!multipleSites || (hasPhysicalPin(secondCell, secondPin) && !keepsSiteRouting(secondCell)))) {
+        if (hasPhysicalPin(firstCell, firstPin) && !keepsSiteRouting(firstCell, firstPin, staticType)
+                && (!multipleSites || (hasPhysicalPin(secondCell, secondPin) && !keepsSiteRouting(secondCell, secondPin, staticType)))) {
             sites.add(firstSite);
             if (multipleSites) {
                 // Any other site will do
@@ -321,7 +321,8 @@ final class FlatNet extends Connections {
             }
         }
         for (LeafPin pin : getLeafPins(design)) {
-            if (pin.isPlaced() && pin.hasPhysicalPin() && !keepsSiteRouting(pin.cell)) {
+            if (pin.isPlaced() && pin.hasPhysicalPin()
+                    && !keepsSiteRouting(pin.cell, pin.getName(), staticType)) {
                 sites.add(pin.cell.getSiteInst());
                 if (sites.size() > 1) {
                     return;
@@ -552,12 +553,12 @@ final class FlatNet extends Connections {
      */
     boolean hasLoadOnSitePin(Design design) {
         for (LeafPin pin : getLeafPins(design)) {
-            if (pin.isOutput() || !pin.isPlaced() || keepsSiteRouting(pin.cell)) {
+            if (pin.isOutput() || !pin.isPlaced() || keepsSiteRouting(pin.cell, pin.getName(), staticType)) {
                 continue;
             }
             for (String physPin : pin.getPhysicalPins()) {
                 BELPin belPin = pin.cell.getBEL().getPin(physPin);
-                if (belPin != null && belPin.getConnectedSitePinName() != null) {
+                if (belPin != null && StaticRouting.isFedFromSitePin(pin.cell, belPin)) {
                     return true;
                 }
             }

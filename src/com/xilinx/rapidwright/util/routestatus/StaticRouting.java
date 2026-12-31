@@ -25,10 +25,15 @@ package com.xilinx.rapidwright.util.routestatus;
 import static com.xilinx.rapidwright.util.routestatus.NodeKeys.nodeKey;
 
 import java.util.ArrayDeque;
+import java.util.Arrays;
+import java.util.Collections;
 import java.util.Deque;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.regex.Pattern;
 
 import com.xilinx.rapidwright.design.Cell;
 import com.xilinx.rapidwright.design.CellPinStaticDefaults;
@@ -37,10 +42,18 @@ import com.xilinx.rapidwright.design.Net;
 import com.xilinx.rapidwright.design.NetType;
 import com.xilinx.rapidwright.design.SiteInst;
 import com.xilinx.rapidwright.design.Unisim;
+import com.xilinx.rapidwright.device.BEL;
+import com.xilinx.rapidwright.device.BELPin;
 import com.xilinx.rapidwright.device.Node;
 import com.xilinx.rapidwright.device.PIP;
 import com.xilinx.rapidwright.device.Series;
 import com.xilinx.rapidwright.device.SitePin;
+import com.xilinx.rapidwright.edif.EDIFCellInst;
+import com.xilinx.rapidwright.edif.EDIFHierCellInst;
+import com.xilinx.rapidwright.edif.EDIFHierPortInst;
+import com.xilinx.rapidwright.edif.EDIFPort;
+import com.xilinx.rapidwright.edif.EDIFPortInst;
+import com.xilinx.rapidwright.util.ParallelismTools;
 import com.xilinx.rapidwright.util.Utils;
 
 /**
@@ -56,7 +69,17 @@ final class StaticRouting {
     /** Limit of the search for the general routing that leads to a site pin (see {@link #needsRouting}) */
     private static final int MAX_NODES_TO_GENERAL_ROUTING = 1000;
 
+    /** Cells on LUTs that are not a LUT (or gate) */
+    private static final Pattern LUT_RAM_TYPES = Pattern.compile("SRL|RAM|CFGLUT");
+
+    /** Cell types with library defaults that Vivado does not tie through routing */
+    private static final Set<String> UNTIED_TYPES = new HashSet<>(Arrays.asList(
+            "BUFR", "BUFCE_ROW", "DPLL", "MMCME5", "XPLL", "RAMD32M64"));
+
     private final Design design;
+
+    /** The ties found by {@link #findLibraryTies()}, and those of them in the netlist as {@link #netTie} */
+    private int libraryTies;
 
     /** The nodes that the routing of GND and VCC leads to, see {@link #isRoutingTo} */
     private Set<Long> staticRoutingEnds;
@@ -67,6 +90,11 @@ final class StaticRouting {
 
     /** Checks whether the routing of GND or VCC leads to a site pin (even without site routing) */
     boolean isRoutingTo(SiteInst si, String sitePinName) {
+        int pinIndex = si.getSite().getPinIndex(sitePinName);
+        return isRoutingTo((pinIndex < 0) ? null : si.getSite().getConnectedNode(pinIndex));
+    }
+
+    private synchronized boolean isRoutingTo(Node node) {
         if (staticRoutingEnds == null) {
             staticRoutingEnds = new HashSet<>();
             // (getGndNet() and getVccNet() would create the nets if absent)
@@ -82,8 +110,6 @@ final class StaticRouting {
                 }
             }
         }
-        int pinIndex = si.getSite().getPinIndex(sitePinName);
-        Node node = (pinIndex < 0) ? null : si.getSite().getConnectedNode(pinIndex);
         return node != null && staticRoutingEnds.contains(nodeKey(node));
     }
 
@@ -97,7 +123,7 @@ final class StaticRouting {
      */
     static boolean needsRouting(Node node) {
         SitePin sitePin = node.getSitePin();
-        if (node.isTied() || sitePin == null || isReachedByGeneralRouting(node)) {
+        if (node.isTied() || sitePin == null || isReachedByGeneralRouting(node, false)) {
             return true;
         }
         if (Utils.isSLICE(sitePin.getSite().getSiteTypeEnum())) {
@@ -108,15 +134,18 @@ final class StaticRouting {
                 || (siteType.equals("X5PHY_HS") && !sitePin.getPinName().equals("CLK_FROM_EXT"));
     }
 
-    /** Checks whether an interconnect tile is found upstream of a node, or there is too much to search. */
-    private static boolean isReachedByGeneralRouting(Node node) {
+    /**
+     * Checks whether an interconnect tile is found upstream of a node, or there is too much to search.
+     * @param orTied Whether a tied node upstream also counts.
+     */
+    private static boolean isReachedByGeneralRouting(Node node, boolean orTied) {
         Set<Node> visited = new HashSet<>();
         Deque<Node> queue = new ArrayDeque<>();
         visited.add(node);
         queue.add(node);
         while (!queue.isEmpty()) {
             for (Node uphill : queue.poll().getAllUphillNodes()) {
-                if (Utils.isInterConnect(uphill.getTile().getTileTypeEnum())
+                if ((orTied && uphill.isTied()) || Utils.isInterConnect(uphill.getTile().getTileTypeEnum())
                         || visited.size() >= MAX_NODES_TO_GENERAL_ROUTING) {
                     return true;
                 }
@@ -133,27 +162,269 @@ final class StaticRouting {
      * its pins on GND and VCC without site routing need no routing. It completes the site routing of
      * I/O logic (bitslices), and of cells with inputs that the cell library ties to a constant if
      * unconnected (as is the enable of the BUFMRCE or BUFHCE that it turns a BUFMR or BUFH into).
+     * In slices, see {@link #keepsSliceSiteRouting}.
      * @param cell A placed cell, or null for a top level port.
+     * @param pin The name of the logical pin of the cell on GND or VCC.
+     * @param constant The type of the net of the pin.
      */
-    static boolean keepsSiteRouting(Cell cell) {
+    static boolean keepsSiteRouting(Cell cell, String pin, NetType constant) {
         if (cell == null) {
             return false;
         }
         SiteInst si = cell.getSiteInst();
         String type = cell.getType();
+        if (Utils.isSLICE(si) && keepsSliceSiteRouting(cell, pin, constant)) {
+            return true;
+        }
         if (si.getSiteTypeEnum().name().startsWith("BITSLICE")
                 || type.equals("BUFMR") || type.equals("BUFH")) {
             return false;
         }
-        Unisim unisim;
-        try {
-            unisim = Unisim.valueOf(type);
-        } catch (IllegalArgumentException e) {
+        if (UNTIED_TYPES.contains(type) && !Utils.isSLICE(si)) {
+            return true;
+        }
+        Map<String, NetType> pins = getLibraryDefaults(cell);
+        return pins != null && pins.isEmpty();
+    }
+
+    /**
+     * Checks whether Vivado leaves the site routing of a cell in a slice as it is stored, although the
+     * given pin on GND or VCC has none. It completes that of LUTs with unconnected inputs, which it ties
+     * to VCC. Otherwise, GND on LUTs, carry blocks, multiplexers and the data input of flip-flops needs
+     * no routing, and in Versal devices neither does VCC (on cells without unconnected inputs).
+     */
+    private static boolean keepsSliceSiteRouting(Cell cell, String pin, NetType constant) {
+        if (LUT_RAM_TYPES.matcher(cell.getType()).lookingAt() || hasSiteRouting(cell, pin)) {
             return false;
         }
+        if (constant == NetType.VCC) {
+            return cell.getSiteInst().getDesign().getSeries() == Series.Versal && !hasUnconnectedInput(cell);
+        }
+        if (cell.getBEL().isLUT()) {
+            return !hasUnconnectedInput(cell);
+        }
+        return !cell.getBEL().isFF() || pin.equals("D");
+    }
+
+    /** Checks whether the site routing of any net leads to a logical pin of a cell */
+    private static boolean hasSiteRouting(Cell cell, String pin) {
+        for (String physPin : RouteStatusNetlist.getPhysicalPins(cell, pin)) {
+            BELPin belPin = cell.getBEL().getPin(physPin);
+            if (belPin != null && cell.getSiteInst().getNetFromSiteWire(belPin.getSiteWireName()) != null) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** Checks whether an input (of a flip-flop: with a library default) of a cell is not connected */
+    private static boolean hasUnconnectedInput(Cell cell) {
+        EDIFCellInst inst = cell.getEDIFCellInst();
+        if (inst == null) {
+            return false;
+        }
+        if (cell.getBEL().isFF()) {
+            Map<String, NetType> defaults = getLibraryDefaults(cell);
+            return defaults != null && defaults.keySet().stream().anyMatch((pin) -> isUnconnected(inst, pin));
+        }
+        int inputs = 0;
+        for (EDIFPort port : inst.getCellType().getPorts()) {
+            inputs += port.isInput() ? port.getWidth() : 0;
+        }
+        for (EDIFPortInst pin : inst.getPortInsts()) {
+            inputs -= (pin.isInput() && pin.getNet() != null) ? 1 : 0;
+        }
+        return inputs > 0;
+    }
+
+    private static boolean isUnconnected(EDIFCellInst inst, String pin) {
+        EDIFPortInst portInst = inst.getPortInst(pin);
+        return portInst == null || portInst.getNet() == null;
+    }
+
+    /**
+     * Gets the constants that the cell library ties the inputs of a cell to if unconnected, by pin name.
+     * @return The constants (may be empty), or null if the type of the cell or the series is unknown.
+     */
+    private static Map<String, NetType> getLibraryDefaults(Cell cell) {
         Map<Unisim, Map<String, NetType>> defaults = CellPinStaticDefaults.getCellPinDefaultsMap()
-                .get(si.getDesign().getSeries());
-        Map<String, NetType> pins = (defaults == null) ? null : defaults.get(unisim);
-        return defaults != null && (pins == null || pins.isEmpty());
+                .get(cell.getSiteInst().getDesign().getSeries());
+        try {
+            Unisim unisim = Unisim.valueOf(cell.getType());
+            return (defaults == null) ? null : defaults.getOrDefault(unisim, Collections.emptyMap());
+        } catch (IllegalArgumentException e) {
+            return null;
+        }
+    }
+
+    /**
+     * Checks whether a BEL pin gets its signal from outside of its site: from a site pin, through an
+     * optional inverter, or as the pin of a flip-flop.
+     */
+    static boolean isFedFromSitePin(Cell cell, BELPin belPin) {
+        return belPin.getConnectedSitePinName() != null || getOptionalInverter(belPin) != null
+                || (cell.getBEL().isFF() && Utils.isSLICE(cell.getSiteInst()));
+    }
+
+    /** Gets the optional inverter that drives a BEL pin, or null */
+    private static BEL getOptionalInverter(BELPin belPin) {
+        for (BELPin driver : belPin.getSiteConns()) {
+            if (driver.isOutput() && !driver.isSitePort() && driver.getBEL().canInvert()) {
+                return driver.getBEL();
+            }
+        }
+        return null;
+    }
+
+    /**
+     * Finds the ties that Vivado adds when it opens the design, and which are then not routed: it ties
+     * the unconnected inputs of placed cells for which the cell library has a default, by site routing
+     * from the site pin. An input behind an optional inverter is tied to VCC at the site pin.
+     */
+    void findLibraryTies() {
+        Map<String, Map<String, NetType>> defaultsByType = new ConcurrentHashMap<>();
+        libraryTies = ParallelismTools.stream(design.getSiteInsts().toArray(new SiteInst[0]))
+                .mapToInt((si) -> findLibraryTies(si, defaultsByType)).reduce(0, (a, b) -> a | b);
+    }
+
+    private int findLibraryTies(SiteInst si, Map<String, Map<String, NetType>> defaultsByType) {
+        boolean slice = Utils.isSLICE(si);
+        int ties = 0;
+        for (Cell cell : si.getCells()) {
+            if (cell.isRoutethru() || cell.getBEL() == null || cell.getType() == null) {
+                continue;
+            }
+            Map<String, NetType> defaults = defaultsByType.computeIfAbsent(cell.getType(),
+                    (type) -> getTiedDefaults(cell, slice));
+            EDIFCellInst inst = (slice && defaults.isEmpty()) ? null : cell.getEDIFCellInst();
+            if (inst == null) {
+                continue;
+            }
+            for (Map.Entry<String, NetType> e : defaults.entrySet()) {
+                if (isUnconnected(inst, e.getKey())) {
+                    ties |= findLibraryTie(cell, e.getKey(), e.getValue());
+                }
+            }
+            if (!slice) {
+                ties |= findUnroutedLoads(cell);
+            }
+        }
+        return ties;
+    }
+
+    /**
+     * Finds the inputs of a placed cell outside of slices on GND or VCC that have no site routing (which
+     * Vivado completes when it opens the design), and whose site pin the routing of GND and VCC does not
+     * lead to. (In Versal devices GND is tied off at optional inverters.) Cells with some site routing are
+     * left out, as Vivado accepts single inputs without it in the designs that it routed.
+     */
+    private int findUnroutedLoads(Cell cell) {
+        SiteInst si = cell.getSiteInst();
+        Map<String, String> pinMappings = cell.getPinMappingsP2L();
+        for (String physPin : pinMappings.keySet()) {
+            BELPin belPin = cell.getBEL().getPin(physPin);
+            if (belPin != null && si.getNetFromSiteWire(belPin.getSiteWireName()) != null) {
+                return 0;
+            }
+        }
+        EDIFHierCellInst inst = null;
+        int ties = 0;
+        for (Map.Entry<String, String> e : pinMappings.entrySet()) {
+            BELPin belPin = cell.getBEL().getPin(e.getKey());
+            if (belPin == null || !belPin.isInput()) {
+                continue;
+            }
+            inst = (inst == null) ? SiteRouting.getLogicalCell(design, cell) : inst;
+            EDIFHierPortInst pin = (inst == null) ? null : inst.getPortInst(e.getValue());
+            NetType constant = (pin == null || pin.getNet() == null) ? null
+                    : RouteStatusNetlist.getStaticType(pin.getHierarchicalNet());
+            if (constant == null) {
+                continue;
+            }
+            BEL inverter = getOptionalInverter(belPin);
+            boolean tiedAtInverter = inverter != null && constant == NetType.GND && design.getSeries() == Series.Versal;
+            if (!tiedAtInverter && !keepsSiteRouting(cell, e.getValue(), constant)
+                    && isMissingAtSitePin(si, (inverter == null) ? belPin : inverter.getNonInvertingPin(), false)) {
+                ties |= (constant == NetType.GND) ? GND_TIE : VCC_TIE;
+            }
+        }
+        return ties;
+    }
+
+    /** Checks whether the site pin that leads to a BEL pin needs routing, but neither has it nor is used */
+    private boolean isMissingAtSitePin(SiteInst si, BELPin belPin, boolean orTied) {
+        String sitePin = belPin.getConnectedSitePinName();
+        if (sitePin == null || si.getNetFromSiteWire(sitePin) != null || si.getSitePinInst(sitePin) != null) {
+            return false;
+        }
+        Node node = SiteRouting.getSitePinNode(si, sitePin);
+        return node != null && !node.isTied() && !isRoutingTo(node) && isReachedByGeneralRouting(node, orTied);
+    }
+
+    /**
+     * Gets the library defaults of a cell that Vivado ties through routing. In slices, those are only
+     * the control inputs of flip-flops, latches, shift registers and LUT RAMs.
+     */
+    private static Map<String, NetType> getTiedDefaults(Cell cell, boolean slice) {
+        Map<String, NetType> defaults = getLibraryDefaults(cell);
+        if (defaults == null || defaults.isEmpty() || UNTIED_TYPES.contains(cell.getType())) {
+            return Collections.emptyMap();
+        }
+        if (!slice || cell.getBEL().isFF()) {
+            return defaults;
+        }
+        Map<String, NetType> tied = new HashMap<>();
+        if (LUT_RAM_TYPES.matcher(cell.getType()).lookingAt()) {
+            for (String pin : new String[]{"CE", "WE"}) {
+                if (defaults.containsKey(pin)) {
+                    tied.put(pin, NetType.VCC);
+                }
+            }
+        }
+        return tied;
+    }
+
+    private static int netTie(int tie) {
+        return tie << 2;
+    }
+
+    private int findLibraryTie(Cell cell, String pin, NetType constant) {
+        SiteInst si = cell.getSiteInst();
+        Set<String> physPins = cell.getAllPhysicalPinMappings(pin);
+        if (physPins == null || physPins.isEmpty()) {
+            physPins = Collections.singleton(pin);
+        }
+        int ties = 0;
+        for (String physPin : physPins) {
+            BELPin belPin = cell.getBEL().getPin(physPin);
+            if (belPin == null || si.getNetFromSiteWire(belPin.getSiteWireName()) != null) {
+                continue;
+            }
+            BEL inverter = getOptionalInverter(belPin);
+            if (!isMissingAtSitePin(si, (inverter == null) ? belPin : inverter.getNonInvertingPin(), true)) {
+                continue;
+            }
+            int tie = (inverter != null || constant == NetType.VCC) ? VCC_TIE : GND_TIE;
+            ties |= tie;
+            // Vivado also connects the inputs of clock buffers (those behind an inverter to both the net
+            // of their default and VCC), and the clocks of block RAMs
+            if (cell.getType().startsWith("BUFG")) {
+                int defaultTie = (constant == NetType.VCC) ? VCC_TIE : GND_TIE;
+                ties |= defaultTie | netTie(defaultTie);
+            } else if (cell.getType().matches("(RAMB|FIFO).*") && pin.contains("CLK")) {
+                ties |= netTie(tie);
+            }
+        }
+        return ties;
+    }
+
+    /** Gets the ties found by {@link #findLibraryTies()} ({@link #VCC_TIE} and {@link #GND_TIE}) */
+    int getLibraryTies() {
+        return libraryTies & (GND_TIE | VCC_TIE);
+    }
+
+    /** Gets those ties for which Vivado connects the input to GND or VCC in the netlist */
+    int getLibraryTiesInNetlist() {
+        return libraryTies >> 2;
     }
 }

@@ -1876,6 +1876,58 @@ public class TestReportRouteStatus {
         }
     }
 
+    /**
+     * Placed cells with unconnected inputs, and with inputs on GND or VCC without site routing. Vivado ties
+     * inputs with a library default when it opens the design, and wants these ties routed. The statuses are
+     * those that Vivado gives.
+     */
+    @ParameterizedTest
+    @CsvSource({
+            // Only placed, next to routing of the constant: the default at the site pin, VCC if inverted
+            "xcsu200p-nbva1089-1-e,GND,DSP_M_DATA,DSP48E2_X0Y10/DSP_M_DATA,'',true,PARTIAL",
+            "xcsu200p-nbva1089-1-e,VCC,DSP_M_DATA,DSP48E2_X0Y10/DSP_M_DATA,'',true,PARTIAL",
+            "xcsu200p-nbva1089-1-e,GND,FDRE,SLICE_X50Y50/AFF,'',true,ROUTED",
+            "xcsu200p-nbva1089-1-e,VCC,FDRE,SLICE_X50Y50/AFF,'',true,PARTIAL",
+            "xcsu200p-nbva1089-1-e,GND,LUT6,SLICE_X50Y50/A6LUT,'',true,ROUTED",
+            "xcsu200p-nbva1089-1-e,GND,CARRY8,SLICE_X50Y50/CARRY8,'',true,ROUTED",
+            // An input on GND or VCC in a slice
+            "xcsu200p-nbva1089-1-e,GND,LUT1,SLICE_X50Y50/A6LUT,I0,false,INTRASITE",
+            "xcsu200p-nbva1089-1-e,GND,LUT2,SLICE_X50Y50/A6LUT,I0 I1,false,INTRASITE",
+            "xcsu200p-nbva1089-1-e,GND,LUT2,SLICE_X50Y50/A6LUT,I0,false,UNROUTED",
+            "xcsu200p-nbva1089-1-e,GND,FDRE,SLICE_X50Y50/AFF,D,false,INTRASITE",
+            "xcsu200p-nbva1089-1-e,GND,FDRE,SLICE_X50Y50/AFF,R,false,UNROUTED",
+            "xcsu200p-nbva1089-1-e,VCC,FDRE,SLICE_X50Y50/AFF,D,false,UNROUTED",
+            "xcsu200p-nbva1089-1-e,GND,CARRY8,SLICE_X50Y50/CARRY8,DI[0],false,INTRASITE",
+            "xcvc1902-vsvd1760-2MP-e-S,GND,LUT1,SLICE_X100Y100/A6LUT,I0,false,INTRASITE",
+            "xcvc1902-vsvd1760-2MP-e-S,VCC,LUT1,SLICE_X100Y100/A6LUT,I0,false,INTRASITE",
+            "xcvc1902-vsvd1760-2MP-e-S,VCC,LUT2,SLICE_X100Y100/A6LUT,I0,false,UNROUTED",
+            "xcvc1902-vsvd1760-2MP-e-S,GND,FDRE,SLICE_X100Y100/AFF,D,false,INTRASITE",
+            "xcvc1902-vsvd1760-2MP-e-S,GND,FDRE,SLICE_X100Y100/AFF,R,false,UNROUTED",
+            "xcvc1902-vsvd1760-2MP-e-S,VCC,FDRE,SLICE_X100Y100/AFF,D,false,UNROUTED",
+    })
+    public void testReportRouteStatusLibraryTies(String part, String constant, Unisim type, String bel, String pins,
+                                                 boolean routed, NetRouteStatus expected) {
+        Design design = createLibraryTies(part, constant, type, bel, pins, routed);
+        ReportRouteStatusResult rrs = ReportRouteStatus.reportRouteStatus(design, true);
+        String netName = constant.equals("GND") ? Net.GND_NET : Net.VCC_NET;
+        assertNetStatuses(rrs, new String[]{netName + (routed ? "=HAS_ROUTING," : "=") + expected});
+    }
+
+    /** Places a cell with some inputs on a constant (without site routing), alone or in a small routed design. */
+    static Design createLibraryTies(String part, String constant, Unisim type, String bel, String pins, boolean routed) {
+        String netName = constant.equals("GND") ? Net.GND_NET : Net.VCC_NET;
+        Design design = routed ? createRoutedDesign(netName) : new Design("library_ties", part);
+        Assertions.assertEquals(part, design.getPartName());
+        Cell cell = design.createAndPlaceCell("tied", type, bel);
+        EDIFNet net = EDIFTools.getStaticNet(NetType.valueOf(constant), design.getTopEDIFCell(), design.getNetlist());
+        for (String pin : pins.isEmpty() ? new String[0] : pins.split(" ")) {
+            EDIFPort port = cell.getEDIFCellInst().getPort(EDIFTools.getRootBusName(pin));
+            net.createPortInst(port, port.isBus() ? port.getPortIndexFromNameIndex(EDIFTools.getPortIndexFromName(pin)) : -1,
+                    cell.getEDIFCellInst());
+        }
+        return design;
+    }
+
     /** A constant on a placed top level output port, without a buffer or routing: Vivado reports it as unrouted. */
     @ParameterizedTest
     @CsvSource({"GND,GLOBAL_LOGIC0", "VCC,GLOBAL_LOGIC1"})

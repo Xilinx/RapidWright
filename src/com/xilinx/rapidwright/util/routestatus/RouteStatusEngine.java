@@ -220,6 +220,15 @@ public final class RouteStatusEngine {
         RouteStatusNetlist flatNetlist = buildNetlist();
         addFlatEntries(flatNetlist);
         addPhysicalEntries(flatNetlist);
+        StaticRouting staticRouting = new StaticRouting(design);
+        staticRouting.findLibraryTies();
+        for (int t = 0; t < 2; t++) {
+            if ((staticRouting.getLibraryTiesInNetlist() & (t == 0 ? StaticRouting.GND_TIE : StaticRouting.VCC_TIE)) != 0) {
+                // (a load of a placed cell)
+                tiedUnconnectedInputs[t] = true;
+                staticLoads[t]++;
+            }
+        }
         addStaticEntries();
         int numEntries = entries.size();
         entries.status = new int[numEntries];
@@ -233,7 +242,7 @@ public final class RouteStatusEngine {
         sitePins.computeSitePinKeys();
         Map<Integer, Integer> sharedRouting = VersalRules.shareClockBufferRouting(design, entries, flatNetlist);
         addStaticLoadSitePins();
-        int missingTies = getMissingTies();
+        int missingTies = getMissingTies(staticRouting) | staticRouting.getLibraryTies();
         if ((missingTies & StaticRouting.VCC_TIE) != 0) {
             unroutedVccTies = true;
         }
@@ -242,7 +251,7 @@ public final class RouteStatusEngine {
             // (if the routing does not reach all the loads, both nets are partially routed)
             entries.status[e.getKey()] = has(entries.status[e.getValue()], ROUTED) ? ROUTED_UNLISTED : PARTIAL;
         }
-        classifyStaticNets(missingTies);
+        classifyStaticNets(missingTies, staticRouting.getLibraryTies());
         markConflicts();
         markInvalidSites(staticEntry);
         series7.markOutputSitePinConflicts();
@@ -563,7 +572,7 @@ public final class RouteStatusEngine {
      * Classifies GND and VCC from their loads: missing ties, loads in several sites without routing,
      * routing without loads, and unplaced loads.
      */
-    private void classifyStaticNets(int missingTies) {
+    private void classifyStaticNets(int missingTies, int libraryTies) {
         if (unroutedVccTies && staticEntry[1] >= 0 && has(entries.status[staticEntry[1]], HAS_ROUTING)) {
             entries.status[staticEntry[1]] = (entries.status[staticEntry[1]] & ~ROUTED) | PARTIAL;
         }
@@ -576,7 +585,8 @@ public final class RouteStatusEngine {
             if (i < 0) {
                 continue;
             }
-            if (has(entries.status[i], INTRASITE) && staticNeedsRouting(t)) {
+            if (has(entries.status[i], INTRASITE)
+                    && ((libraryTies & (t == 0 ? StaticRouting.GND_TIE : StaticRouting.VCC_TIE)) != 0 || staticNeedsRouting(t))) {
                 // Not routed, but needs routing
                 entries.status[i] = (entries.status[i] & ~INTRASITE) | UNROUTED;
             }
@@ -630,7 +640,8 @@ public final class RouteStatusEngine {
         SiteInst site = null;
         for (FlatNet flat : staticFlats.get(0)) {
             for (LeafPin pin : flat.getLeafPins(design)) {
-                if (pin.isOutput() || !pin.isPlaced() || StaticRouting.keepsSiteRouting(pin.cell)) {
+                if (pin.isOutput() || !pin.isPlaced()
+                        || StaticRouting.keepsSiteRouting(pin.cell, pin.getName(), NetType.GND)) {
                     continue;
                 }
                 SiteInst si = pin.cell.getSiteInst();
@@ -639,7 +650,7 @@ public final class RouteStatusEngine {
                     if (belPin == null || isTiedInsideSite(si, belPin, gnd)) {
                         continue;
                     }
-                    if (belPin.getConnectedSitePinName() != null || (site != null && site != si)) {
+                    if (StaticRouting.isFedFromSitePin(pin.cell, belPin) || (site != null && site != si)) {
                         return true;
                     }
                     site = si;
@@ -797,12 +808,12 @@ public final class RouteStatusEngine {
      * unrouted nodes of VCC (GND).
      * @return A combination of {@link StaticRouting#VCC_TIE} and {@link StaticRouting#GND_TIE}.
      */
-    private int getMissingTies() {
+    private int getMissingTies(StaticRouting staticRouting) {
         Series series = design.getDevice().getSeries();
         if (isUltraScale(series)) {
-            return UltraScaleRules.getMissingSliceControlTies(design, new StaticRouting(design));
+            return UltraScaleRules.getMissingSliceControlTies(design, staticRouting);
         }
-        return (series == Series.Series7) ? series7.getMissingTies(new StaticRouting(design)) : 0;
+        return (series == Series.Series7) ? series7.getMissingTies(staticRouting) : 0;
     }
 
     /** Checks whether the design instantiates any primitive (below its top cell). */
