@@ -199,7 +199,8 @@ final class RouteGraph {
         Tile prevTile = null;
         int prevEndWire = -1;
         Node prevEnd = null;
-        for (PIP pip : pips) {
+        for (int i = 0; i < pips.size(); i++) {
+            PIP pip = pips.get(i);
             if (pip.isPIPFixed()) {
                 locked = true;
             }
@@ -218,7 +219,7 @@ final class RouteGraph {
                 prevEnd = end;
             }
             if (start == null || end == null) {
-                if (end == null && start != null && NetTools.isSingleNodeRoute(pip)) {
+                if (end == null && start != null && NetTools.isSingleNodeRoute(pips, i)) {
                     if (loneNodes == null) {
                         loneNodes = new ArrayList<>();
                     }
@@ -694,7 +695,8 @@ final class RouteGraph {
         for (int i = 0; i < nodes.length; i++) {
             boolean lone = isLoneNode(i);
             if (lone && !gapMarkers) {
-                // (static nets can start at any output site pin)
+                // (static nets can start at any output site pin, and at any tied node, even if that is
+                // of an input that is not a pin of the net: such a node was visited as a source)
                 SitePin sitePin = nodeObjects[i].getSitePin();
                 if (search.isSink[i] || search.visited[i] || (isStatic && sitePin != null && !sitePin.isInput())) {
                     lonePins |= !nodeObjects[i].isTied();

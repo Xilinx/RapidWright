@@ -1654,7 +1654,7 @@ public class TestReportRouteStatus {
      * @param source How the source of the net is routed: by PIPs, by its node alone, or not. OUTPUT is
      * by PIPs with the node of an unused output site pin as well.
      * @param sink How its routable sink is routed.
-     * @param hardWired How its hard-wired sink is routed.
+     * @param hardWired How its hard-wired sink is routed. OTHER is by its node, but it is not a pin of the net.
      */
     @ParameterizedTest
     @CsvSource({
@@ -1665,10 +1665,13 @@ public class TestReportRouteStatus {
             "GLOBAL_LOGIC0, PIPS, NODE, NONE, PARTIAL",
             "GLOBAL_LOGIC0, OUTPUT, PIPS, NODE, ANTENNAS",
             "GLOBAL_LOGIC0, OUTPUT, PIPS, NONE, PARTIAL",
+            "GLOBAL_LOGIC0, PIPS, PIPS, OTHER, ROUTED",
             "GLOBAL_LOGIC1, PIPS, PIPS, NONE, PARTIAL",
             "GLOBAL_LOGIC1, PIPS, PIPS, NODE, ROUTED",
+            "GLOBAL_LOGIC1, PIPS, PIPS, OTHER, ROUTED",
             "sig, PIPS, PIPS, NONE, PARTIAL",
             "sig, PIPS, PIPS, NODE, ROUTED",
+            "sig, PIPS, PIPS, OTHER, ANTENNAS",
             "sig, NONE, NODE, NODE, PARTIAL",
             "sig, NODE, NODE, NODE, ANTENNAS",
             "sig, NODE, NODE, NONE, PARTIAL",
@@ -1705,11 +1708,13 @@ public class TestReportRouteStatus {
         Cell phy = design.createCell("phy", Unisim.XP5PHY_HS);
         Assertions.assertTrue(design.placeCell(phy, site, site.getBEL("XP5PHY_HS"),
                 Collections.singletonMap(pinName, pinName)));
-        EDIFNet logicalNet = net.isStaticNet()
-                ? EDIFTools.getStaticNet(net.getType(), design.getTopEDIFCell(), design.getNetlist())
-                : net.getLogicalNet();
-        logicalNet.createPortInst(pinName, phy);
-        phy.getSiteInst().routeIntraSiteNet(net, site.getBEL(pinName).getPins()[0], phy.getBEL().getPin(pinName));
+        if (!hardWired.equals("OTHER")) {
+            EDIFNet logicalNet = net.isStaticNet()
+                    ? EDIFTools.getStaticNet(net.getType(), design.getTopEDIFCell(), design.getNetlist())
+                    : net.getLogicalNet();
+            logicalNet.createPortInst(pinName, phy);
+            phy.getSiteInst().routeIntraSiteNet(net, site.getBEL(pinName).getPins()[0], phy.getBEL().getPin(pinName));
+        }
         Node hardWiredNode = site.getConnectedNode(pinName);
         Assertions.assertTrue(hardWiredNode.isTiedToGnd());
         Assertions.assertTrue(hardWiredNode.getAllUphillPIPs().isEmpty());
@@ -1728,7 +1733,7 @@ public class TestReportRouteStatus {
         if (sink.equals("NODE")) {
             addSingleNodeRoute(net, loadPin.getConnectedNode());
         }
-        if (hardWired.equals("NODE")) {
+        if (!hardWired.equals("NONE")) {
             addSingleNodeRoute(net, hardWiredNode);
         }
 

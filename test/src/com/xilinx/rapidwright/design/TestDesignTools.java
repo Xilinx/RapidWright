@@ -4214,7 +4214,7 @@ public class TestDesignTools {
         Node node = pin.getConnectedNode();
         PIP route = new PIP(node.getTile(), node.getWireIndex(), PIP.NULL_END_WIRE_IDX);
         gnd.addPIP(route);
-        Assertions.assertTrue(NetTools.isSingleNodeRoute(route));
+        Assertions.assertTrue(NetTools.isSingleNodeRoute(gnd.getPIPs(), gnd.getPIPs().size() - 1));
         Assertions.assertFalse(RouterHelper.getNodesOfNet(gnd).contains(null));
         Assertions.assertEquals(0, DesignTools.updatePinsIsRouted(gnd));
         Assertions.assertTrue(pin.isRouted());

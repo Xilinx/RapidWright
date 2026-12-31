@@ -1928,8 +1928,10 @@ public class DesignTools {
             nodeSinkPins.add(sinkPin.getConnectedNode());
         }
         Map<Node, PIP> singleNodeRoutes = new HashMap<>();
-        for (PIP pip : net.getPIPs()) {
-            if (NetTools.isSingleNodeRoute(pip)) {
+        List<PIP> pips = net.getPIPs();
+        for (int i = 0; i < pips.size(); i++) {
+            PIP pip = pips.get(i);
+            if (NetTools.isSingleNodeRoute(pips, i)) {
                 singleNodeRoutes.put(pip.getStartNode(), pip);
                 continue;
             }
@@ -3872,10 +3874,12 @@ public class DesignTools {
             netToPIPs.put(net, new HashSet<>());
             Map<Node,PIP> nodeToDriverPIP = new HashMap<>();
             List<PIP> biPIPs = new ArrayList<>();
-            for (PIP pip : net.getPIPs()) {
+            List<PIP> pips = net.getPIPs();
+            for (int i = 0; i < pips.size(); i++) {
+                PIP pip = pips.get(i);
                 if (pip.isBidirectional()) {
                     biPIPs.add(pip);
-                } else if (NetTools.isSingleNodeRoute(pip)) {
+                } else if (NetTools.isSingleNodeRoute(pips, i)) {
                     nodeToDriverPIP.putIfAbsent(pip.getStartNode(), pip);
                 } else {
                     nodeToDriverPIP.put(pip.getEndNode(), pip);
@@ -3907,7 +3911,7 @@ public class DesignTools {
                     // This SitePinInst connects to a static net. Trace and collect all the PIPs to a source.
                     Node node = sitePinInst.getConnectedNode();
                     PIP lastPIP = nodeToDriverPIP.get(node);
-                    if (lastPIP != null && NetTools.isSingleNodeRoute(lastPIP)) {
+                    if (lastPIP != null && lastPIP.isEndWireNull()) {
                         // The pin is hard-wired: there is no source to trace back to
                         allPIPs.add(lastPIP);
                         continue;
@@ -5709,8 +5713,10 @@ public class DesignTools {
             node2spi.put(node, spi);
         }
 
-        for (PIP pip : net.getPIPs()) {
-            if (NetTools.isSingleNodeRoute(pip) && pip.getStartNode().isTied()) {
+        List<PIP> pips = net.getPIPs();
+        for (int i = 0; i < pips.size(); i++) {
+            PIP pip = pips.get(i);
+            if (NetTools.isSingleNodeRoute(pips, i) && pip.getStartNode().isTied()) {
                 // A hard-wired sink pin is routed by its node alone
                 SitePinInst spi = node2spi.get(pip.getStartNode());
                 if (spi != null && !spi.isOutPin()) {

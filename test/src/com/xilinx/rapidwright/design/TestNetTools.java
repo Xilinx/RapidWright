@@ -386,4 +386,25 @@ public class TestNetTools {
         Assertions.assertEquals("test_net", unroutedNets.get(0).getName());
         Assertions.assertEquals(0, net.getPIPs().size());
     }
+
+    /** Neither a gap nor the node that a gap starts at is a route tree of a single node. */
+    @Test
+    public void testIsSingleNodeRouteGaps() {
+        Design design = RapidWrightDCP.loadDCP("picoblaze_ooc_X10Y235_2022_1.dcp");
+        int gaps = 0;
+        int gapStarts = 0;
+        for (Net net : design.getNets()) {
+            List<PIP> pips = net.getPIPs();
+            for (int i = 0; i < pips.size(); i++) {
+                Assertions.assertFalse(NetTools.isSingleNodeRoute(pips, i));
+                if (pips.get(i).isGapArc()) {
+                    gaps++;
+                } else if (pips.get(i).isEndWireNull()) {
+                    gapStarts++;
+                }
+            }
+        }
+        Assertions.assertEquals(44, gaps);
+        Assertions.assertEquals(1, gapStarts);
+    }
 }
