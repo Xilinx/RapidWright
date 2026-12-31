@@ -1057,12 +1057,12 @@ public class RouteNodeGraph {
     }
 
     /**
-     * Builds the tables of sink drivers ({@link TileTypeInfo#markableSinkWires} and those that it refers to) of each
+     * Builds the tables of sink drivers ({@code TileTypeInfo.markableSinkWires} and those that it refers to) of each
      * tile type that a sink with markable drivers may be in (those not excluded, see {@link #allowedTileEnums}), so
      * that RWRoute.setFinishCosts() need not ask the device for the drivers of each connection's sinks each time it
      * is routed. All tiles of a type have the same drivers for each sink wire, relative to their tile (as found for
      * every sink of xcvu9p, xcku115, xcvu3p, xcku040, xcvu440, xczu7ev, xcv80 and xcvc1902), except beside a row of
-     * another type where a driver is in another tile (see {@link TileTypeInfo#cleanRows}): so each type's tables are
+     * another type where a driver is in another tile (see {@code TileTypeInfo.cleanRows}): so each type's tables are
      * built from one of its tiles in a clean row (see {@link #findSinkDriverTableTile(Tile[][], TileTypeEnum)}), not
      * from Device.getArbitraryTileOfType(), which gives a tile at the edge of the device (whose tables would differ
      * from those of most of its tiles on xcvu9p and xcku115).
@@ -1160,7 +1160,7 @@ public class RouteNodeGraph {
     }
 
     /**
-     * Checks if a device row is clean for a tile type (see {@link TileTypeInfo#cleanRows}).
+     * Checks if a device row is clean for a tile type (see {@code TileTypeInfo.cleanRows}).
      * @param tiles The device's tiles, by row and column.
      * @param row The row.
      * @param tte The tile type.
@@ -1222,7 +1222,7 @@ public class RouteNodeGraph {
     /**
      * Gets the drivers of a sink from the tables built by buildSinkDriverTables(), where they give them: if its
      * drivers are all INODEs, GNODEs, BNODEs or CNODEs and, where any is in another tile, the sink is in a clean row
-     * (see {@link TileTypeInfo#cleanRows}) and there is no PBlock (as RWRoute.setFinishCosts() treats a driver outside
+     * (see {@code TileTypeInfo.cleanRows}) and there is no PBlock (as RWRoute.setFinishCosts() treats a driver outside
      * the PBlock differently depending on whether it has an rnode yet).
      * @param sinkRnode The sink.
      * @return Base wire indices of its drivers (with their tiles given by
@@ -1239,7 +1239,7 @@ public class RouteNodeGraph {
     }
 
     /**
-     * Gets the offsets of the tiles of a sink's drivers (see {@link TileTypeInfo#sinkDriverRowOffsets}), for a sink
+     * Gets the offsets of the tiles of a sink's drivers (see {@code TileTypeInfo.sinkDriverRowOffsets}), for a sink
      * whose drivers are given by {@link #getSinkDriverWires(RouteNode)}.
      * @param sinkRnode The sink.
      * @return Their offsets in device rows, or null if they are all in the sink's tile.
@@ -1254,7 +1254,7 @@ public class RouteNodeGraph {
      * with their sink: an rnode makes its node unavailable to the clock and static net routers (see
      * RWRoute.getGlobalRoutingNodeStatus()), which run after the sinks are created and before signal routing.
      * @param sinkTile The sink's tile.
-     * @param rowOffset The offset of the driver's tile, in device rows (see {@link TileTypeInfo#sinkDriverRowOffsets}).
+     * @param rowOffset The offset of the driver's tile, in device rows (see {@code TileTypeInfo.sinkDriverRowOffsets}).
      * @param wireIndex The driver's base wire index.
      * @return Its rnode.
      */
@@ -1912,7 +1912,7 @@ public class RouteNodeGraph {
     /**
      * Checks if a node ends on the east side of an interconnect tile (otherwise, it is considered to end on the
      * west side): every node of a tile type beside the east side of its INT tile (see
-     * {@link #SITE_TILE_TYPE_ON_EAST_SIDE}), or one given by {@link TileTypeInfo#eastSideWires}.
+     * {@link #SITE_TILE_TYPE_ON_EAST_SIDE}), or one given by {@code TileTypeInfo.eastSideWires}.
      * @param tileTypeEnum Tile type of the node's base wire.
      * @param wireIndex Wire index of the node's base wire.
      * @return True if so.
@@ -1952,7 +1952,7 @@ public class RouteNodeGraph {
 
     /**
      * Checks if a node is to be a {@link RouteNodeType#NON_LOCAL_INHERIT_PREV_SIDE} node (see
-     * {@link TileTypeInfo#inheritPrevSideWires}).
+     * {@code TileTypeInfo.inheritPrevSideWires}).
      * @param tileTypeEnum Tile type of the node's base wire.
      * @param wireIndex Wire index of the node's base wire.
      * @return True if so.
@@ -2003,7 +2003,7 @@ public class RouteNodeGraph {
     }
 
     /**
-     * Places a (base) node on the east side (half) of an INT tile (see {@link TileTypeInfo#eastSideWires}).
+     * Places a (base) node on the east side (half) of an INT tile (see {@code TileTypeInfo.eastSideWires}).
      * @param baseNode Base node in question.
      */
     private void setEastSide(Node baseNode) {

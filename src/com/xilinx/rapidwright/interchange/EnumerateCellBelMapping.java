@@ -761,8 +761,6 @@ public class EnumerateCellBelMapping {
                             }
                         }
 
-                        pinMap.putAll(physCell.getPinMappingsP2L());
-
                         pinMapping = new HashSet<Map.Entry<String, String>>();
                         for (Map.Entry<String, String> pinPair : pinMap.entrySet()) {
                             pinMapping.add(

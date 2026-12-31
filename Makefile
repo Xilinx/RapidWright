@@ -2,6 +2,8 @@
 BIN = bin
 JARFILES = $(wildcard jars/*.jar)
 CLASSPATH = $(subst $(eval ) ,:,$(JARFILES))
+# Compile against the API of Java 8, not only to its class file version (javac of JDK 8 lacks --release)
+JAVAC_RELEASE = $(if $(shell javac --release 8 -version 2>/dev/null),--release 8,-source 8 -target 8)
 
 
 SOURCES := $(shell find ./src -name '*.java'  )
@@ -16,7 +18,7 @@ TMP_HEADER = TMP_HEADER_TXT
 compile: $(CLASSES)
 $(CLASSES): $(SOURCES) $(JARFILES)
 	rm -rf $(BIN)/com
-	javac -source 8 -target 8 $(SOURCES) -d $(BIN) -cp $(CLASSPATH)
+	javac $(JAVAC_RELEASE) $(SOURCES) -d $(BIN) -cp $(CLASSPATH)
 	echo "export CLASSPATH=`pwd`/bin:$(shell echo `pwd`/jars/*.jar | tr ' ' ':')" > $(BIN)/rapidwright_classpath.sh
 
 update_jars:

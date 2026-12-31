@@ -38,6 +38,7 @@ import org.junit.jupiter.api.io.TempDir;
 
 import java.io.IOException;
 import java.nio.file.Path;
+import java.util.Collections;
 
 public class TestPhysNetlistReader {
     private void testRoutethruLUTsHelper(Design d) {
@@ -45,11 +46,13 @@ public class TestPhysNetlistReader {
         Cell a6lut = si.getCell("A6LUT");
         Assertions.assertNotNull(a6lut);
         Assertions.assertTrue(a6lut.isRoutethru());
-        Assertions.assertEquals(a6lut.getPinMappingsP2L().toString(), "{A3=S[0]}");
+        Assertions.assertEquals(Collections.singleton("A3"), a6lut.getUsedPhysicalPins());
+        Assertions.assertEquals("S[0]", a6lut.getLogicalPinMapping("A3"));
         Cell a5lut = si.getCell("A5LUT");
         Assertions.assertNotNull(a5lut);
         Assertions.assertTrue(a5lut.isRoutethru());
-        Assertions.assertEquals(a5lut.getPinMappingsP2L().toString(), "{A1=D}");
+        Assertions.assertEquals(Collections.singleton("A1"), a5lut.getUsedPhysicalPins());
+        Assertions.assertEquals("D", a5lut.getLogicalPinMapping("A1"));
     }
 
     @Test

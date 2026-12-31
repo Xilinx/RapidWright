@@ -106,7 +106,7 @@ public class TimingAndWirelengthReport{
     /**
      * Creates a {@link NetWrapper} Object that consists of a list of {@link Connection} Objects, based on a net.
      * @param net
-     * @return
+     * @return The created {@link NetWrapper}.
      */
     private NetWrapper createNetWrapper(Net net) {
         NetWrapper netWrapper = new NetWrapper(numWireNetsToRoute++, net);

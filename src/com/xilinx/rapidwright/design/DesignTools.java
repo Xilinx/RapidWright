@@ -313,7 +313,9 @@ public class DesignTools {
      * TODO - Work in progress
      * @param inputPin
      * @param inst
-     * @return
+     * @return The output pins of the BEL of the input pin that have a net on their site wire (other than a static
+     * net or {@link Net#USED_NET}) and for which {@link Cell#usesPhysicalPin(String)} is true, empty if no cell is
+     * placed on the BEL.
      */
     public static ArrayList<BELPin> getCorrespondingBELOutputPins(BELPin inputPin, SiteInst inst) {
         ArrayList<BELPin> outputs = new ArrayList<BELPin>();
@@ -2359,7 +2361,7 @@ public class DesignTools {
      * @param cell           The cell of the pin
      * @param logicalPinName The logical pin name source or sink to have routing
      *                       removed.
-     * @returns A list of site pins (if any) that should also be removed from inter-site routing to complete the unroute.
+     * @return A list of site pins (if any) that should also be removed from inter-site routing to complete the unroute.
      */
     public static List<SitePinInst> unrouteCellPinSiteRouting(Cell cell, String logicalPinName) {
         List<SitePinInst> sitePinsToRemove = new ArrayList<>();

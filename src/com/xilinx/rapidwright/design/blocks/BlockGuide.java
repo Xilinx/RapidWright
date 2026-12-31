@@ -160,7 +160,7 @@ public class BlockGuide {
      * implementations from the Impl Guide.  Therefore, if the user changes
      * anything about the impl guide that affects the implementation build,
      * it should restart.
-     * @return
+     * @return The MD5 hash, as a hexadecimal string.
      */
     public String getMD5Hash() {
         if (md5Hash == null) {

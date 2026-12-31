@@ -375,7 +375,8 @@ public class UltraScaleClockRouting {
      * @param clk The clock net to be routed
      * @param startingRouteNode The starting routing track
      * @param centroid The given centroid node
-     * @return
+     * @return The centroid as a route node, whose parents lead back to the starting node, or null if it cannot be
+     * reached.
      */
     public static RouteNode routeToCentroidNode(Net clk, RouteNode startingRouteNode, Node centroid) {
         Queue<RouteNode> q = RouteNode.createPriorityQueue();

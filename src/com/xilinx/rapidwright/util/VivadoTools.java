@@ -171,7 +171,7 @@ public class VivadoTools {
     /**
      * Creates a unique, temporary work directory for Vivado interaction.
      * 
-     * @return
+     * @return The path of the created directory.
      */
     public static Path createTempVivadoToolsWorkDir() {
         Path workDir = FileSystems.getDefault().getPath("vivadoToolsWorkdir" + FileTools.getUniqueProcessAndHostID());

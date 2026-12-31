@@ -364,7 +364,7 @@ public class EDIFPort extends EDIFPropertyObject {
     }
 
     /**
-     * @return
+     * @return True if this port is a bus, false otherwise.
      */
     public boolean isBus() {
         return width > 1 || !getName().equals(busName);

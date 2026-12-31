@@ -2048,7 +2048,7 @@ public class EDIFNetlist extends EDIFName {
 
     /**
      * @param cellInstMap
-     * @return
+     * @return A map from hierarchical net names to the nets of the netlist.
      */
     public HashMap<String, EDIFNet> generateEDIFNetMap(HashMap<String, EDIFCellInst> cellInstMap) {
         HashMap<String,EDIFNet> map = new HashMap<String, EDIFNet>();

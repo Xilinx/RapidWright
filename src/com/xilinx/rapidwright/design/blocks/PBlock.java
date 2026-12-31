@@ -334,7 +334,7 @@ public class PBlock extends ArrayList<PBlockRange> {
 
     /**
      * @param placement
-     * @return
+     * @return The new pblock.
      */
     public PBlock createNewPblockAt(Site placement) {
         PBlockRange slices = null;

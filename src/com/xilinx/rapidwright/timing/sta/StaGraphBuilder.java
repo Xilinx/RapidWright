@@ -283,8 +283,6 @@ public class StaGraphBuilder {
         }
         portPin = new int[portBase[numCells]];
         Arrays.fill(portPin, -1);
-        // (The arc providers may look up the physical nets of cell pins, from several threads)
-        design.getNetlist().getParentNetMap();
         findDataClockBuffers();
 
         // 1. Cell arcs

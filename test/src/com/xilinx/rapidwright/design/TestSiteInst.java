@@ -452,6 +452,7 @@ public class TestSiteInst {
 
         Assertions.assertEquals(expectedSiteNetMappings, origSiteNetMap.size());
         Assertions.assertEquals(expectedUsedSitePIPs, origUsedSitePIPs.size());
+        removeSpareLUTOutputRoutes(si, origSiteNetMap, origUsedSitePIPs);
 
         si.unrouteSite();
 
@@ -484,6 +485,8 @@ public class TestSiteInst {
         Map<Net, List<String>> siteNetMap = si.getNetToSiteWiresMap();
         List<SitePIP> usedSitePIPs = si.getUsedSitePIPs();
 
+        removeSpareLUTOutputRoutes(si, siteNetMap, usedSitePIPs);
+
         Assertions.assertEquals(origSiteNetMap.size(), siteNetMap.size());
         Assertions.assertEquals(origUsedSitePIPs.size(), usedSitePIPs.size());
 
@@ -498,6 +501,48 @@ public class TestSiteInst {
         List<String> origUsedSitePIPNames = getSortedStringList(origUsedSitePIPs);
         List<String> usedSitePIPNames = getSortedStringList(usedSitePIPs);
         Assertions.assertEquals(origUsedSitePIPNames, usedSitePIPNames);
+    }
+
+    /**
+     * Removes the spare routes of 6LUT outputs from the site routing of a Versal SLICE. Vivado 2022.2
+     * (which wrote the checkpoint of this test) routed a 6LUT output on through the second flip-flop
+     * mux and the second output mux of its letter (FFMUXx2.D6 and OUTMUXx2.BYP) to the site wire of
+     * xQ2, without a site pin there. Later Vivado versions do not, and a site router need not either,
+     * so these routes are left out of the comparison. Call it while the site has the site pins that
+     * go with the given site routing.
+     */
+    private static void removeSpareLUTOutputRoutes(SiteInst si, Map<Net, List<String>> siteNetMap,
+            List<SitePIP> usedSitePIPs) {
+        for (char letter = 'A'; letter <= 'H'; letter++) {
+            SitePIP ffMuxPIP = null;
+            SitePIP outMuxPIP = null;
+            for (SitePIP sitePIP : usedSitePIPs) {
+                if (sitePIP.getBELName().equals("FFMUX" + letter + "2") && sitePIP.getInputPinName().equals("D6")) {
+                    ffMuxPIP = sitePIP;
+                } else if (sitePIP.getBELName().equals("OUTMUX" + letter + "2")
+                        && sitePIP.getInputPinName().equals("BYP")) {
+                    outMuxPIP = sitePIP;
+                }
+            }
+            if (ffMuxPIP == null || outMuxPIP == null || si.getSitePinInst(letter + "Q2") != null) {
+                continue;
+            }
+            String lutOutput = ffMuxPIP.getInputPin().getSiteWireName();
+            String ffMuxOutput = ffMuxPIP.getOutputPin().getSiteWireName();
+            String siteOutput = outMuxPIP.getOutputPin().getSiteWireName();
+            if (!outMuxPIP.getInputPin().getSiteWireName().equals(ffMuxOutput)) {
+                continue;
+            }
+            for (List<String> siteWires : siteNetMap.values()) {
+                // Only the net of the LUT output, and only if the whole route is its own
+                if (siteWires.contains(lutOutput) && siteWires.contains(ffMuxOutput) && siteWires.contains(siteOutput)) {
+                    siteWires.remove(ffMuxOutput);
+                    siteWires.remove(siteOutput);
+                    usedSitePIPs.remove(ffMuxPIP);
+                    usedSitePIPs.remove(outMuxPIP);
+                }
+            }
+        }
     }
 
     private List<String> getSortedStringList(List<SitePIP> sitePIPs) {

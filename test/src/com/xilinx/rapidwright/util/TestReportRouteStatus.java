@@ -891,7 +891,7 @@ public class TestReportRouteStatus {
         String[] lut6Pins = lut6Inputs.split(",");
         Cell lut6 = design.createAndPlaceCell("lut6", Unisim.valueOf("LUT" + lut6Pins.length), "SLICE_X86Y67/C6LUT");
         LUTTools.configureLUT(lut6, lut6Pins.length == 2 ? "O=I1 & I0" : "O=I2 & I1 & I0");
-        for (String pin : new ArrayList<>(lut6.getPinMappingsP2L().keySet())) {
+        for (String pin : lut6.getUsedPhysicalPins()) {
             lut6.removePinMapping(pin);
         }
         for (int i = 0; i < lut6Pins.length; i++) {
@@ -902,7 +902,7 @@ public class TestReportRouteStatus {
         if (lut5Cell) {
             Cell lut5 = design.createAndPlaceCell("lut5", Unisim.LUT2, "SLICE_X86Y67/C5LUT");
             LUTTools.configureLUT(lut5, "O=I1 | I0");
-            for (String pin : new ArrayList<>(lut5.getPinMappingsP2L().keySet())) {
+            for (String pin : lut5.getUsedPhysicalPins()) {
                 lut5.removePinMapping(pin);
             }
             lut5.addPinMapping("A2", "I0");

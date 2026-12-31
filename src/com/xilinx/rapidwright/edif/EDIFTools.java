@@ -471,7 +471,7 @@ public class EDIFTools {
     /**
      *
      * @param name
-     * @return
+     * @return The width given by the bus range in the name, or 1 if it has none.
      */
     public static int getWidthOfPortFromName(String name) {
         int lengthRootName = lengthOfNameWithoutBus(name.toCharArray());

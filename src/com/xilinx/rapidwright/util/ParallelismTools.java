@@ -152,7 +152,7 @@ public class ParallelismTools {
      * it is waited for, with {@link #get(Future)}, {@link #join(List)},
      * {@link #joinAll(List)}, {@link #joinOrdered(List)} or the
      * returned Future's own get(), or polled with its isDone(), which executes it on that
-     * thread (see {@link LazyFutureTask}). So a task that is never waited for (or polled)
+     * thread (see {@code LazyFutureTask}). So a task that is never waited for (or polled)
      * is never executed: for one whose result is not needed, use
      * {@link #supplyAsync(Callable)}, which executes it immediately instead. Nor can a
      * timed get() bound how long the task takes: with no other thread to run it, it runs

@@ -94,8 +94,8 @@ final class InvalidSites {
             if (inst == null) {
                 continue;
             }
-            for (String logicalPin : cell.getPinMappingsP2L().values()) {
-                EDIFHierPortInst pin = inst.getPortInst(logicalPin);
+            for (String logicalPin : cell.getPhysicalPinMappings()) {
+                EDIFHierPortInst pin = logicalPin == null ? null : inst.getPortInst(logicalPin);
                 if (pin != null && pin.getNet() != null) {
                     pins.add(pin);
                 }
