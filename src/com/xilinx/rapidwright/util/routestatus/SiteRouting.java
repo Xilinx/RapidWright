@@ -132,6 +132,26 @@ final class SiteRouting {
         return false;
     }
 
+    /** Gets the BEL pin of the input site pin that drives a site wire, or null if none does. */
+    static BELPin getInputSitePort(SiteInst si, String siteWire) {
+        for (BELPin pin : si.getSiteWirePins(siteWire)) {
+            if (pin.isSitePort() && pin.isOutput()) {
+                return pin;
+            }
+        }
+        return null;
+    }
+
+    /** Checks whether a site wire feeds nothing but optional inverters. */
+    static boolean leadsToInvertersOnly(SiteInst si, String siteWire) {
+        for (BELPin pin : si.getSiteWirePins(siteWire)) {
+            if (!pin.isSitePort() && pin.isInput() && !pin.getBELName().contains("INV")) {
+                return false;
+            }
+        }
+        return true;
+    }
+
     /**
      * Checks whether a BEL pin without a cell pin on it needs a static net tied to it: A6 of a LUT
      * must be tied high when its 5LUT is used, or when it is a routethru (e.g. to a carry chain), and

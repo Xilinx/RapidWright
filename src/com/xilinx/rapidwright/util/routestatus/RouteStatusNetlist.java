@@ -244,6 +244,8 @@ final class RouteStatusNetlist {
         boolean insideMacro;
         /** Whether connected to an input port of its (non-top) cell that is unconnected outside it */
         boolean danglingInput;
+        /** See {@link CellInfo#ownConstants} */
+        boolean ownConstant;
 
     }
 
@@ -915,6 +917,7 @@ final class RouteStatusNetlist {
             t.portOnlyOutput = false;
             t.insideMacro = info.insideMacro;
             t.danglingInput = false;
+            t.ownConstant = info.ownConstants[n] || (n == info.keptConstant && prefix.isEmpty());
             t.ownPortOnlyOutput = last == first + 1 && kinds[first] == OWN_PORT && info.ownOutputs[slots[first]];
             boolean childOutput = false;
             boolean ownOutput = false;

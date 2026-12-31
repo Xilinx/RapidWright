@@ -95,6 +95,8 @@ final class FlatNet extends Connections {
      * outside it: Vivado then names the net after a segment outside the macros, and does not tie it
      */
     boolean danglingInput;
+    /** Whether a segment is a constant that Vivado leaves out of GND (VCC), see {@link CellInfo#ownConstants} */
+    boolean ownConstant;
 
     /** The pins on leaf cells, see {@link #getLeafPins(Design)} (or null) */
     private List<LeafPin> leafPins;
@@ -231,6 +233,7 @@ final class FlatNet extends Connections {
             macroLeafLoads += t.leafLoads;
         }
         danglingInput |= t.danglingInput;
+        ownConstant |= t.ownConstant;
         segments++;
         addConnections(t);
         hasOutputChainEnd |= t.childOutputOnly;
@@ -617,14 +620,19 @@ final class FlatNet extends Connections {
         return leafLoads + leafInouts + placedPortLoads;
     }
 
+    /** Checks whether the first placed pin is an input of an output buffer, which is not connected to its pad. */
+    boolean isFirstPinOutputBufferInput() {
+        return firstCell != null && firstCell.getType() != null && firstCell.getType().startsWith("OBUF")
+                && !firstPin.startsWith("O");
+    }
+
     /**
      * Checks whether this is a single segment connected to nothing but a static source, and is
      * named as a bit of a bus (as netlists written by e.g. Yosys have many): Vivado does not merge it
      * into the static net, but reports it as a net internally routed (whether the source is placed
-     * or not).
+     * or not), except for one per cell (see {@link CellInfo#ownConstants}).
      */
     boolean isUnloadedStaticBusBit() {
-        return staticType != null && segments == 1 && getLoads() == 0 && blackBoxLoads == 0 && !hasTopPorts()
-                && RouteStatusNetlist.isBusBit(getName());
+        return ownConstant && RouteStatusNetlist.isBusBit(getName());
     }
 }
