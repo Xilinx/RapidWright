@@ -39,7 +39,12 @@ import java.net.Socket;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.attribute.BasicFileAttributes;
+import java.nio.file.attribute.FileTime;
+import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Random;
 import java.util.concurrent.CountDownLatch;
@@ -56,6 +61,7 @@ import java.util.zip.ZipOutputStream;
 
 import com.github.luben.zstd.Zstd;
 import org.junit.jupiter.api.Assertions;
+import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -301,6 +307,96 @@ public class TestFileTools {
         Assertions.assertEquals(3, requests.get());
         // An invalid download never replaces the file there
         Assertions.assertArrayEquals(existing, Files.readAllBytes(dst));
+        assertNoTemporaryFiles(dir);
+    }
+
+    /**
+     * A valid file that is there when a download ends (another process was faster) is kept, as that process may be
+     * reading it. Any other file is replaced.
+     */
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    public void testDownloadDataFileKeepsOnlyValidFile(boolean valid, @TempDir Path dir) throws IOException {
+        byte[] body = randomBytes(100000);
+        String md5 = Installer.calculateMD5OfStream(new ByteArrayInputStream(body));
+        Path dst = dir.resolve("data.dat");
+        Files.write(dst, valid ? body : "outdated".getBytes(StandardCharsets.US_ASCII));
+        FileTime written = FileTime.fromMillis(1000000000000L);
+        Files.setLastModifiedTime(dst, written);
+        try (ServerSocket server = serveTruncated(body, 0, 0, new AtomicInteger())) {
+            String url = new URL("http", server.getInetAddress().getHostAddress(), server.getLocalPort(), "/data")
+                    .toString();
+            Assertions.assertEquals(md5, FileTools.downloadDataFile(url, dst, md5, 1, 1));
+        }
+        Assertions.assertEquals(valid, written.equals(Files.getLastModifiedTime(dst)));
+        Assertions.assertArrayEquals(body, Files.readAllBytes(dst));
+        assertNoTemporaryFiles(dir);
+    }
+
+    /**
+     * A symbolic link whose target is missing is replaced: there is no file to keep.
+     */
+    @Test
+    public void testDownloadDataFileReplacesDanglingLink(@TempDir Path dir) throws IOException {
+        byte[] body = randomBytes(100000);
+        String md5 = Installer.calculateMD5OfStream(new ByteArrayInputStream(body));
+        Path dst = dir.resolve("data.dat");
+        try {
+            Files.createSymbolicLink(dst, dir.resolve("missing.dat"));
+        } catch (IOException | UnsupportedOperationException e) {
+            Assumptions.assumeTrue(false, "No symbolic links: " + e);
+        }
+        try (ServerSocket server = serveTruncated(body, 0, 0, new AtomicInteger())) {
+            String url = new URL("http", server.getInetAddress().getHostAddress(), server.getLocalPort(), "/data")
+                    .toString();
+            Assertions.assertEquals(md5, FileTools.downloadDataFile(url, dst, md5, 1, 1));
+        }
+        Assertions.assertFalse(Files.isSymbolicLink(dst));
+        Assertions.assertArrayEquals(body, Files.readAllBytes(dst));
+        assertNoTemporaryFiles(dir);
+    }
+
+    /**
+     * Of several downloads of one file at the same time, the first to end creates the file and the others leave it.
+     */
+    @Test
+    public void testDownloadDataFileConcurrently(@TempDir Path dir) throws Exception {
+        byte[] body = randomBytes(100000);
+        String md5 = Installer.calculateMD5OfStream(new ByteArrayInputStream(body));
+        Path dst = dir.resolve("data.dat");
+        Assumptions.assumeTrue(Files.readAttributes(dir, BasicFileAttributes.class).fileKey() != null);
+        // Without hard links, a download may replace the file of another one that ended at the same time
+        Path probe = Files.createFile(dir.resolve("probe"));
+        try {
+            Files.createLink(dir.resolve("probe_link"), probe);
+        } catch (IOException | UnsupportedOperationException e) {
+            Assumptions.assumeTrue(false, "No hard links: " + e);
+        }
+        // The identity of the file as each download finds it when it ends
+        List<Object> fileKeys = Collections.synchronizedList(new ArrayList<>());
+        try (ServerSocket server = serveTruncated(body, 0, 0, new AtomicInteger())) {
+            String url = new URL("http", server.getInetAddress().getHostAddress(), server.getLocalPort(), "/data")
+                    .toString();
+            List<Thread> threads = new ArrayList<>();
+            for (int i = 0; i < 8; i++) {
+                Thread thread = new Thread(() -> {
+                    FileTools.downloadDataFile(url, dst, md5, 1, 1);
+                    try {
+                        fileKeys.add(Files.readAttributes(dst, BasicFileAttributes.class).fileKey());
+                    } catch (IOException e) {
+                        throw new UncheckedIOException(e);
+                    }
+                });
+                threads.add(thread);
+                thread.start();
+            }
+            for (Thread thread : threads) {
+                thread.join();
+            }
+        }
+        Assertions.assertEquals(8, fileKeys.size());
+        Assertions.assertEquals(1, new HashSet<>(fileKeys).size());
+        Assertions.assertArrayEquals(body, Files.readAllBytes(dst));
         assertNoTemporaryFiles(dir);
     }
 
