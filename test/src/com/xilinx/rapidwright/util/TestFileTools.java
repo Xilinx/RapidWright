@@ -334,6 +334,29 @@ public class TestFileTools {
     }
 
     /**
+     * A symbolic link whose target is missing is replaced: there is no file to keep.
+     */
+    @Test
+    public void testDownloadDataFileReplacesDanglingLink(@TempDir Path dir) throws IOException {
+        byte[] body = randomBytes(100000);
+        String md5 = Installer.calculateMD5OfStream(new ByteArrayInputStream(body));
+        Path dst = dir.resolve("data.dat");
+        try {
+            Files.createSymbolicLink(dst, dir.resolve("missing.dat"));
+        } catch (IOException | UnsupportedOperationException e) {
+            Assumptions.assumeTrue(false, "No symbolic links: " + e);
+        }
+        try (ServerSocket server = serveTruncated(body, 0, 0, new AtomicInteger())) {
+            String url = new URL("http", server.getInetAddress().getHostAddress(), server.getLocalPort(), "/data")
+                    .toString();
+            Assertions.assertEquals(md5, FileTools.downloadDataFile(url, dst, md5, 1, 1));
+        }
+        Assertions.assertFalse(Files.isSymbolicLink(dst));
+        Assertions.assertArrayEquals(body, Files.readAllBytes(dst));
+        assertNoTemporaryFiles(dir);
+    }
+
+    /**
      * Of several downloads of one file at the same time, the first to end creates the file and the others leave it.
      */
     @Test
@@ -342,6 +365,13 @@ public class TestFileTools {
         String md5 = Installer.calculateMD5OfStream(new ByteArrayInputStream(body));
         Path dst = dir.resolve("data.dat");
         Assumptions.assumeTrue(Files.readAttributes(dir, BasicFileAttributes.class).fileKey() != null);
+        // Without hard links, a download may replace the file of another one that ended at the same time
+        Path probe = Files.createFile(dir.resolve("probe"));
+        try {
+            Files.createLink(dir.resolve("probe_link"), probe);
+        } catch (IOException | UnsupportedOperationException e) {
+            Assumptions.assumeTrue(false, "No hard links: " + e);
+        }
         // The identity of the file as each download finds it when it ends
         List<Object> fileKeys = Collections.synchronizedList(new ArrayList<>());
         try (ServerSocket server = serveTruncated(body, 0, 0, new AtomicInteger())) {

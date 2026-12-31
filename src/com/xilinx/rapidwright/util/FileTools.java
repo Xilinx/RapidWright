@@ -1246,8 +1246,9 @@ public class FileTools {
             Files.createLink(dst, tmp);
             return;
         } catch (FileAlreadyExistsException e) {
-            // (Files.exists() may not see a new file of another host yet)
-            exists = true;
+            // Files.exists() may not see a new file of another host yet, so ask it only about a
+            // symbolic link: if the target is missing, there is no file to keep
+            exists = !Files.isSymbolicLink(dst) || Files.exists(dst);
         } catch (IOException | UnsupportedOperationException e) {
             // Most likely there are no hard links on this file system: check, then move. Another
             // process can still create the file in between
