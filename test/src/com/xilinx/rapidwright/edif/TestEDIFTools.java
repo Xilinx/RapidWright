@@ -519,4 +519,144 @@ public class TestEDIFTools {
         d.writeCheckpoint(dir.resolve(outputName + ".dcp"));
         Assertions.assertFalse(Files.exists(loadScript));
     }
+
+    @Test
+    public void testGetUnambiguousHierarchicalNetName() {
+        EDIFNetlist nl = EDIFTools.createNewNetlist("top");
+        EDIFLibrary prims = nl.getHDIPrimitivesLibrary();
+        EDIFCell lut1 = new EDIFCell(prims, "LUT1");
+        lut1.createPort("I0", EDIFDirection.INPUT, 1);
+        lut1.createPort("O", EDIFDirection.OUTPUT, 1);
+        EDIFCell fdre = new EDIFCell(prims, "FDRE");
+        fdre.createPort("D", EDIFDirection.INPUT, 1);
+        fdre.createPort("Q", EDIFDirection.OUTPUT, 1);
+
+        EDIFLibrary work = nl.getWorkLibrary();
+        EDIFCell leaf = new EDIFCell(work, "leaf_cell");
+        EDIFPort leafSig = leaf.createPort("sig[2:0]", EDIFDirection.INPUT, 3);
+        EDIFCellInst ff0 = leaf.createChildCellInst("ff0", fdre);
+        EDIFCellInst ff1 = leaf.createChildCellInst("ff1", fdre);
+        EDIFCellInst ff2 = leaf.createChildCellInst("ff2", fdre);
+        EDIFNet leafNet0 = leaf.createNet("sig[0]");
+        leafNet0.createPortInst(leafSig, 2);
+        leafNet0.createPortInst("D", ff0);
+        EDIFNet leafNet1 = leaf.createNet("sig[1]");
+        leafNet1.createPortInst(leafSig, 1);
+        leafNet1.createPortInst("D", ff1);
+        EDIFNet leafNet2 = leaf.createNet("sig[2]");
+        leafNet2.createPortInst(leafSig, 0);
+        leafNet2.createPortInst("D", ff2);
+
+        EDIFCell mid = new EDIFCell(work, "mid_cell");
+        EDIFPort midP = mid.createPort("p[2:0]", EDIFDirection.INPUT, 3);
+        EDIFCellInst uLeaf = mid.createChildCellInst("u_leaf", leaf);
+        EDIFNet midNet0 = mid.createNet("p[0]");
+        midNet0.createPortInst(midP, 2);
+        midNet0.createPortInst(leafSig, 2, uLeaf);
+        EDIFNet midNet1 = mid.createNet("p[1]");
+        midNet1.createPortInst(midP, 1);
+        midNet1.createPortInst(leafSig, 1, uLeaf);
+        EDIFNet midNet2 = mid.createNet("p[2]");
+        midNet2.createPortInst(midP, 0);
+        midNet2.createPortInst(leafSig, 0, uLeaf);
+
+        EDIFCell top = nl.getTopCell();
+        EDIFCellInst uMid = top.createChildCellInst("u_mid", mid);
+        EDIFCellInst drv0 = top.createChildCellInst("drv0", lut1);
+        EDIFCellInst drv1 = top.createChildCellInst("drv1", lut1);
+        EDIFCellInst drv2 = top.createChildCellInst("drv2", lut1);
+        EDIFCellInst drv3 = top.createChildCellInst("drv3", lut1);
+
+        // Net 0: local name in top contains '/' and matches unrelated descendant u_mid/u_leaf/sig[1]
+        EDIFNet topNet0 = top.createNet("u_mid/u_leaf/sig[1]");
+        topNet0.createPortInst("O", drv0);
+        topNet0.createPortInst(midP, 2, uMid);
+
+        // Net 1: local name in top contains '/' but does NOT collide with any descendant net
+        EDIFNet topNet1 = top.createNet("u_mid/u_leaf/sig[4]");
+        topNet1.createPortInst("O", drv1);
+        topNet1.createPortInst(midP, 1, uMid);
+
+        // Net 2: local name in top contains '/' and matches descendant u_mid/u_leaf/sig[2],
+        // which is an alias of the SAME physical net (not shadowed)
+        EDIFNet topNet2 = top.createNet("u_mid/u_leaf/sig[2]");
+        topNet2.createPortInst("O", drv2);
+        topNet2.createPortInst(midP, 0, uMid);
+
+        // Net 3: plain net without embedded '/'
+        EDIFNet topNet3 = top.createNet("plain_net");
+        topNet3.createPortInst("O", drv3);
+
+        EDIFHierCellInst topHier = nl.getTopHierCellInst();
+        EDIFHierNet hNet0 = new EDIFHierNet(topHier, topNet0);
+        EDIFHierNet hNet1 = new EDIFHierNet(topHier, topNet1);
+        EDIFHierNet hNet2 = new EDIFHierNet(topHier, topNet2);
+        EDIFHierNet hNet3 = new EDIFHierNet(topHier, topNet3);
+
+        Assertions.assertTrue(EDIFTools.hasEmbeddedHierSep(hNet0));
+        Assertions.assertTrue(EDIFTools.hasEmbeddedHierSep(hNet1));
+        Assertions.assertTrue(EDIFTools.hasEmbeddedHierSep(hNet2));
+        Assertions.assertFalse(EDIFTools.hasEmbeddedHierSep(hNet3));
+
+        // Confirm raw flat name for hNet0 is indeed shadowed by hNet1's child net
+        EDIFHierNet rawResolved0 = nl.getHierNetFromName(hNet0.getHierarchicalNetName());
+        Assertions.assertEquals(hNet1, nl.getParentNet(rawResolved0));
+
+        // Shadowed net chooses the shallowest unambiguous alias ("u_mid/p[0]") and round-trips to hNet0
+        String safe0 = EDIFTools.getUnambiguousHierarchicalNetName(nl, hNet0);
+        Assertions.assertEquals("u_mid/p[0]", safe0);
+        Assertions.assertEquals(hNet0, nl.getParentNet(nl.getHierNetFromName(safe0)));
+
+        // Non-colliding embedded-slash net keeps its canonical name
+        Assertions.assertEquals("u_mid/u_leaf/sig[4]",
+                EDIFTools.getUnambiguousHierarchicalNetName(nl, hNet1));
+
+        // Same-equivalence-class descendant match keeps its canonical name
+        Assertions.assertEquals("u_mid/u_leaf/sig[2]",
+                EDIFTools.getUnambiguousHierarchicalNetName(nl, hNet2));
+
+        // Plain net fast path keeps its name
+        Assertions.assertEquals("plain_net",
+                EDIFTools.getUnambiguousHierarchicalNetName(nl, hNet3));
+
+        // Verify EDIFTools.getPhysicalNet prefers the unambiguous alias even when an unrelated
+        // physical net exists under the shadowed raw flat name.
+        Design design = new Design("shadow_lookup_test", Device.AWS_F1);
+        design.setNetlist(nl);
+        com.xilinx.rapidwright.design.Net phys0 = design.createNet(safe0);
+        phys0.setLogicalHierNet(hNet0);
+        com.xilinx.rapidwright.design.Net physShadowing = design.createNet(hNet0.getHierarchicalNetName());
+        physShadowing.setLogicalHierNet(hNet1);
+        Assertions.assertSame(phys0, EDIFTools.getPhysicalNet(design, hNet0));
+        // If phys0 is absent, do NOT return the unrelated shadowing net for hNet0
+        design.removeNet(phys0);
+        Assertions.assertNull(EDIFTools.getPhysicalNet(design, hNet0));
+
+        // No-alternative-alias collision: a top-level local-only net named "u_mid/p[0]"
+        // collides with descendant net u_mid/p[0] and has no alternate alias; getPhysicalNet
+        // must still reject the unrelated child physical net rather than returning it.
+        EDIFNet localShadowed = top.createNet("u_mid/p[0]");
+        EDIFHierNet hLocalShadowed = new EDIFHierNet(topHier, localShadowed);
+        Assertions.assertEquals("u_mid/p[0]", EDIFTools.getUnambiguousHierarchicalNetName(nl, hLocalShadowed));
+        com.xilinx.rapidwright.design.Net physChild = design.createNet("u_mid/p[0]");
+        physChild.setLogicalHierNet(hNet0);
+        Assertions.assertNull(EDIFTools.getPhysicalNet(design, hLocalShadowed));
+
+        // Reverse collision on the no-separator fast path: descendant u_mid's net "p[0]" has no
+        // embedded separator, yet must NOT return a physical net named "u_mid/p[0]" owned by the
+        // unrelated top-level net of that name.
+        EDIFHierNet hMidP0 = new EDIFHierNet(topHier.getChild(uMid), midNet0);
+        Assertions.assertFalse(EDIFTools.hasEmbeddedHierSep(hMidP0));
+        Assertions.assertSame(physChild, EDIFTools.getPhysicalNet(design, hMidP0));
+        physChild.setLogicalHierNet(hLocalShadowed);
+        Assertions.assertNull(EDIFTools.getPhysicalNet(design, hMidP0));
+
+        // Relative hierarchy whose first instance embeds '/' must be detected by hasEmbeddedHierSep.
+        EDIFCell relCell = new EDIFCell(work, "rel_cell");
+        EDIFNet relNet = relCell.createNet("sig");
+        EDIFCellInst relInst = top.createChildCellInst("a/b", relCell);
+        EDIFHierCellInst relHier = EDIFHierCellInst.createRelative(relInst);
+        Assertions.assertFalse(relHier.isAbsolute());
+        Assertions.assertTrue(EDIFTools.hasEmbeddedHierSep(new EDIFHierNet(relHier, relNet)));
+    }
 }

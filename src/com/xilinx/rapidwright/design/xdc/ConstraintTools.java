@@ -26,7 +26,6 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
 import java.util.Collections;
-import java.util.Comparator;
 import java.util.EnumMap;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -36,13 +35,10 @@ import java.util.Set;
 import java.util.TreeSet;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
-import java.util.regex.PatternSyntaxException;
 
 import com.xilinx.rapidwright.design.ConstraintGroup;
 import com.xilinx.rapidwright.design.Design;
 import com.xilinx.rapidwright.design.blocks.PBlock;
-import com.xilinx.rapidwright.design.xdc.parser.RegularEdifCellLookup;
-import com.xilinx.rapidwright.design.xdc.parser.XDCTools;
 import com.xilinx.rapidwright.edif.EDIFCell;
 import com.xilinx.rapidwright.edif.EDIFHierCellInst;
 import com.xilinx.rapidwright.edif.EDIFNet;
@@ -50,15 +46,6 @@ import com.xilinx.rapidwright.edif.EDIFNetlist;
 import com.xilinx.rapidwright.edif.EDIFPort;
 import com.xilinx.rapidwright.edif.EDIFPortInst;
 import com.xilinx.rapidwright.edif.EDIFTools;
-
-import tcl.lang.Parser;
-import tcl.lang.TCL;
-import tcl.lang.TclException;
-import tcl.lang.TclList;
-import tcl.lang.TclObject;
-import tcl.lang.TclParse;
-import tcl.lang.TclString;
-import tcl.lang.TclToken;
 
 /**
  * A collection of methods to access design constraints.
@@ -71,7 +58,7 @@ public class ConstraintTools {
         Map<String, PBlock> pblockMap = new HashMap<>();
 
         for (ConstraintGroup cg : ConstraintGroup.values()) {
-            XDCConstraints xdcConstraints = XDCParser.parseXDC(d.getDevice(), d.getXDCConstraints(cg), new RegularEdifCellLookup(d.getNetlist()));
+            XDCConstraints xdcConstraints = XDCParser.parseXDC(d.getDevice(), d.getXDCConstraints(cg), d.getNetlist());
             xdcConstraints.getPBlockConstraints().forEach((k,v)->{
                 pblockMap.put(k, v.getPblock());
             });
@@ -84,7 +71,7 @@ public class ConstraintTools {
         Set<String> clockNets = new HashSet<>();
 
         for (ConstraintGroup cg : ConstraintGroup.values()) {
-            XDCConstraints xdcConstraints = XDCParser.parseXDC(d.getDevice(), d.getXDCConstraints(cg), new RegularEdifCellLookup(d.getNetlist()));
+            XDCConstraints xdcConstraints = XDCParser.parseXDC(d.getDevice(), d.getXDCConstraints(cg), d.getNetlist());
             xdcConstraints.getClockConstraints().values().forEach((v) -> {
                 clockNets.add(v.getPortName());
             });
@@ -256,22 +243,12 @@ public class ConstraintTools {
 
     private static final String SCOPED_TO_CURRENT_INSTANCE = "-scoped_to_current_instance";
 
-    /** The options of get_ports, as Vivado lists them. */
-    private static final List<String> GET_PORTS_OPTIONS = Arrays.asList("-regexp", "-nocase", "-filter",
-            "-of_objects", "-match_style", SCOPED_TO_CURRENT_INSTANCE, "-no_traverse", "-prop_thru_buffers",
-            "-quiet", "-verbose");
+    /** The options of get_ports, as Vivado lists them; the first ones take a value */
+    private static final String[] GET_PORTS_OPTIONS = {"-filter", "-of_objects", "-match_style", "-regexp", "-nocase",
+            SCOPED_TO_CURRENT_INSTANCE, "-no_traverse", "-prop_thru_buffers", "-quiet", "-verbose"};
 
     /** Characters that make Vivado read a get_ports -regexp pattern as a regular expression */
     private static final String REGEXP_CHARS = ".[*+?";
-
-    private static final Pattern MATCHES_NOTHING = Pattern.compile("(?!)");
-
-    /** A bus index, or range, or wildcard in brackets, which Vivado reads as part of a name */
-    private static final Pattern BUS_INDEX = Pattern.compile("\\[(?:\\d+(?::\\d+)?|[*?])\\]");
-
-    /** The options of get_ports that take a value. */
-    private static final Set<String> GET_PORTS_VALUE_OPTIONS =
-            new HashSet<>(Arrays.asList("-filter", "-of_objects", "-match_style"));
 
     /** Queries for objects named relative to the current instance */
     private static final Pattern GET_SCOPED_OBJECTS =
@@ -279,22 +256,6 @@ public class ConstraintTools {
 
     private static final Pattern PBLOCK_COMMAND = Pattern.compile("^(?:create_pblock|add_cells_to_pblock"
             + "|resize_pblock|remove_cells_from_pblock|delete_pblock)\\b|^set_property\\b.*\\[get_pblocks\\s[^\\]]*\\]$");
-
-    /**
-     * @return The option of get_ports that a word names, which Vivado lets be abbreviated as long as
-     *         it is unambiguous, or the word itself if it names none.
-     */
-    private static String getPortsOption(String word) {
-        String option = null;
-        for (String o : GET_PORTS_OPTIONS) {
-            if (o.equals(word)) return o;
-            if (o.startsWith(word)) {
-                if (option != null) return word;
-                option = o;
-            }
-        }
-        return option != null ? option : word;
-    }
 
     /** The ports a get_ports names, sorted into device pins and ports of the circuit */
     private static final class SortedPorts {
@@ -340,12 +301,43 @@ public class ConstraintTools {
             this.start = start;
             this.argsStart = argsStart;
         }
-    }
 
-    /** Token types of Tcl's parser, as in tcl.h */
-    private static final int TCL_TOKEN_TEXT = 4;
-    private static final int TCL_TOKEN_BS = 8;
-    private static final int TCL_TOKEN_COMMAND = 16;
+        /**
+         * Adds an argument.
+         *
+         * @param word    The argument, or null if a command or variable is substituted into it.
+         * @param text    The argument as written.
+         * @param isValue Whether it is the value of the option before it.
+         * @return Whether the next argument is the value of this one.
+         */
+        boolean addWord(String word, String text, boolean isValue) {
+            if (isValue) {
+                options.add(text);
+            } else if (word == null) {
+                indirect = true;
+            } else if (word.startsWith("-")) {
+                String option = XdcOptions.match(word, GET_PORTS_OPTIONS);
+                if (SCOPED_TO_CURRENT_INSTANCE.equals(option)) {
+                    scoped = true;
+                } else if ("-regexp".equals(option)) {
+                    regexp = true;
+                } else if ("-nocase".equals(option)) {
+                    nocase = true;
+                } else {
+                    options.add(text);
+                }
+                indirect |= "-of_objects".equals(option);
+                return option != null && Arrays.asList(GET_PORTS_OPTIONS).indexOf(option) < 3;
+            } else {
+                try {
+                    patterns.addAll(XdcInterpreter.splitList(word));
+                } catch (XdcException e) {
+                    indirect = true;
+                }
+            }
+            return false;
+        }
+    }
 
     /**
      * @param cmd A command, either joined into one line, or with the lines it continues onto
@@ -355,100 +347,39 @@ public class ConstraintTools {
      *         start in.
      */
     private static List<GetPorts> findGetPorts(String cmd) {
-        // Tcl's parser expects a null character after the script
-        char[] script = (cmd + '\0').toCharArray();
         List<GetPorts> found = new ArrayList<>();
-        findGetPorts(script, 0, cmd.length(), false, found);
-        found.sort(Comparator.comparingInt(g -> g.start));
-        return found;
-    }
-
-    /**
-     * Finds each get_ports in the commands of a script, and in the commands substituted into
-     * their words.
-     *
-     * @param script     The script, followed by a null character.
-     * @param from       The index the commands start at.
-     * @param to         The index the commands end at.
-     * @param bracketed  True if the commands are substituted, inside brackets.
-     * @param found      Where to add each get_ports found.
-     */
-    private static void findGetPorts(char[] script, int from, int to, boolean bracketed, List<GetPorts> found) {
-        int open = from - 1;
-        while (from < to) {
-            TclParse parse = Parser.parseCommand(null, script, from, to - from, null, 0, false);
-            if (parse.result != TCL.OK || parse.commandSize <= 0) return;
-            GetPorts getPorts = null;
-            boolean isValue = false;
-            int word = 0;
-            for (int t = 0; t < parse.numTokens; t += 1 + parse.getToken(t).numComponents, word++) {
-                TclToken wordToken = parse.getToken(t);
-                // The word's value, or null if a command or variable is substituted into it
-                StringBuilder value = new StringBuilder();
-                for (int c = t + 1; c <= t + wordToken.numComponents; c++) {
-                    TclToken token = parse.getToken(c);
-                    if (token.type == TCL_TOKEN_COMMAND && value != null && BUS_INDEX.matcher(
-                            new String(script, token.script_index, token.size)).matches()) {
-                        // Vivado reads a bus index after a name, such as bus[1] or bus[*], as is
-                        value.append(script, token.script_index, token.size);
-                    } else if (token.type == TCL_TOKEN_COMMAND) {
-                        findGetPorts(script, token.script_index + 1, token.script_index + token.size - 1, true, found);
-                        value = null;
-                    } else if (value != null && token.type == TCL_TOKEN_TEXT) {
-                        value.append(script, token.script_index, token.size);
-                    } else if (value != null && token.type == TCL_TOKEN_BS) {
-                        // A backslash and newline, with the spaces after it, make a space
-                        char next = script[token.script_index + 1];
-                        value.append(next == '\n' ? ' ' : next);
-                    } else if (token.type != TCL_TOKEN_TEXT && token.type != TCL_TOKEN_BS) {
-                        value = null;
-                    }
-                }
-                if (word == 0) {
-                    if (bracketed && value != null && value.toString().equals("get_ports")) {
-                        getPorts = new GetPorts(open, wordToken.script_index + wordToken.size);
+        TclScanner s = new TclScanner(Arrays.asList(cmd.split("\n", -1)));
+        int end = 0;
+        while (s.next()) {
+            String text = s.commandText();
+            // From positions in the scanner to those in the command
+            int offset = cmd.indexOf(text, end) - s.start;
+            end = offset + s.start + text.length();
+            for (int t = 0; t < s.numTokens; t += TclScanner.SIZE) {
+                if (s.kind(t) != TclScanner.COMMAND) continue;
+                GetPorts getPorts = null;
+                boolean isFirst = true;
+                boolean isValue = false;
+                for (int w = t + TclScanner.SIZE; w < s.next(t); w = s.next(w)) {
+                    if (s.kind(w) == TclScanner.SEPARATOR) {
                         // Only the bracket's sole command can be replaced with the bracket
-                        if (from == open + 1 && parse.commandStart + parse.commandSize >= to) {
-                            getPorts.end = to + 1;
-                        }
-                    }
-                    continue;
-                }
-                if (getPorts == null) continue;
-                String text = new String(script, wordToken.script_index, wordToken.size);
-                if (isValue) {
-                    getPorts.options.add(text);
-                    isValue = false;
-                } else if (value == null) {
-                    getPorts.indirect = true;
-                } else if (value.length() > 0 && value.charAt(0) == '-') {
-                    String option = getPortsOption(value.toString());
-                    if (option.equals(SCOPED_TO_CURRENT_INSTANCE)) {
-                        getPorts.scoped = true;
-                    } else if (option.equals("-regexp")) {
-                        getPorts.regexp = true;
-                    } else if (option.equals("-nocase")) {
-                        getPorts.nocase = true;
-                    } else {
-                        getPorts.options.add(text);
-                    }
-                    getPorts.indirect |= option.equals("-of_objects");
-                    isValue = GET_PORTS_VALUE_OPTIONS.contains(option);
-                } else {
-                    try {
-                        for (TclObject name : TclList.getElements(null, TclString.newInstance(value.toString()))) {
-                            getPorts.patterns.add(name.toString());
-                        }
-                    } catch (TclException e) {
-                        getPorts.indirect = true;
+                        if (getPorts != null) getPorts.end = -1;
+                        isFirst = true;
+                    } else if (isFirst) {
+                        boolean isSole = w == t + TclScanner.SIZE;
+                        isFirst = false;
+                        getPorts = null;
+                        if (!s.is(w, "get_ports")) continue;
+                        getPorts = new GetPorts(s.before(t) + offset, s.tokens[w + TclScanner.END] + offset);
+                        if (isSole) getPorts.end = s.after(t) + offset;
+                        found.add(getPorts);
+                    } else if (getPorts != null) {
+                        isValue = getPorts.addWord(s.text(w), s.rawText(w), isValue);
                     }
                 }
             }
-            if (getPorts != null) {
-                found.add(getPorts);
-            }
-            from = parse.commandStart + parse.commandSize;
         }
+        return found;
     }
 
     /**
@@ -743,15 +674,15 @@ public class ConstraintTools {
             SortedPorts sorted = new SortedPorts();
             getPorts.sorted = sorted;
             for (String pattern : getPorts.patterns) {
-                Pattern regex = portPattern(pattern, getPorts.regexp, getPorts.nocase);
-                if (regex == null) {
+                NamePattern names = portPattern(pattern, getPorts.regexp, getPorts.nocase);
+                if (names == null) {
                     sorted.add(isDevicePin(pattern), Collections.singletonList(pattern));
                     continue;
                 }
                 Set<String> bits = new TreeSet<>();
                 for (Map<String, List<String>> ports : Arrays.asList(topPorts, pins)) {
                     for (Map.Entry<String, List<String>> e : ports.entrySet()) {
-                        if (regex.matcher(e.getKey()).matches()) {
+                        if (names.matches(e.getKey())) {
                             bits.addAll(e.getValue());
                         }
                     }
@@ -774,38 +705,23 @@ public class ConstraintTools {
         }
 
         /**
-         * @return The regular expression that a get_ports pattern matches names with, or null if
-         *         it is a plain name (or not a valid regular expression).
+         * @return What a get_ports pattern matches names with, or null if it is a plain name (or not
+         *         a valid regular expression).
          */
-        private static Pattern portPattern(String pattern, boolean regexp, boolean nocase) {
-            if (regexp) {
-                // As Vivado reads -regexp: without any of these characters, a pattern is a
-                // plain name (case-sensitive even with -nocase), and with an alternation outside
-                // parentheses, it matches nothing
-                if (pattern.chars().noneMatch(c -> REGEXP_CHARS.indexOf(c) >= 0)) return null;
-                if (hasTopLevelAlternation(pattern)) return MATCHES_NOTHING;
-                try {
-                    return Pattern.compile(pattern, nocase ? Pattern.CASE_INSENSITIVE : 0);
-                } catch (PatternSyntaxException e) {
-                    return null;
-                }
+        private static NamePattern portPattern(String pattern, boolean regexp, boolean nocase) {
+            if (!regexp) {
+                return pattern.indexOf('*') < 0 && pattern.indexOf('?') < 0 ? null : NamePattern.glob(pattern);
             }
-            if (pattern.indexOf('*') < 0 && pattern.indexOf('?') < 0) return null;
-            StringBuilder sb = new StringBuilder();
-            int from = 0;
-            for (int i = 0; i < pattern.length(); i++) {
-                char c = pattern.charAt(i);
-                if (c != '*' && c != '?') continue;
-                if (i > from) {
-                    sb.append(Pattern.quote(pattern.substring(from, i)));
-                }
-                sb.append(c == '*' ? ".*" : ".");
-                from = i + 1;
+            // As Vivado reads -regexp: without any of these characters, a pattern is a plain name
+            // (case-sensitive even with -nocase), and with an alternation outside parentheses, it
+            // matches nothing
+            if (pattern.chars().noneMatch(c -> REGEXP_CHARS.indexOf(c) >= 0)) return null;
+            if (hasTopLevelAlternation(pattern)) return NamePattern.glob("");
+            try {
+                return NamePattern.regexp(pattern, nocase);
+            } catch (IllegalArgumentException e) {
+                return null;
             }
-            if (from < pattern.length()) {
-                sb.append(Pattern.quote(pattern.substring(from)));
-            }
-            return Pattern.compile(sb.toString());
         }
 
         /**

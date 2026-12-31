@@ -501,11 +501,17 @@ final class RouteStatusNetlist {
         segmentTable = table;
     }
 
-    /** Gets the net segment with the given full hierarchical name, if its name was of interest. */
+    /**
+     * Gets the net segment with the given full hierarchical name, if its name was of interest.
+     * When a parent cell's local net name embeds the hierarchy separator and flattens to the same
+     * full name as a deeper descendant net, resolves deepest-first (longest {@code seg.prefix})
+     * to match Vivado and {@link EDIFNetlist#getHierNetFromName(String)}.
+     */
     Segment getSegment(String name) {
         prepareSegmentLookup();
         int h = name.hashCode();
         int mask = segmentTable.length - 1;
+        Segment best = null;
         Segment seg;
         for (int i = spread(h) & mask; (seg = segmentTable[i]) != null; i = (i + 1) & mask) {
             if (seg.hash != h) {
@@ -514,10 +520,12 @@ final class RouteStatusNetlist {
             String netName = seg.net.getName();
             if (name.length() == seg.prefix.length() + netName.length() && name.startsWith(seg.prefix)
                     && name.endsWith(netName)) {
-                return seg;
+                if (best == null || seg.prefix.length() > best.prefix.length()) {
+                    best = seg;
+                }
             }
         }
-        return null;
+        return best;
     }
 
     /**

@@ -29,6 +29,7 @@ import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.Path;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
@@ -42,22 +43,25 @@ import java.util.Map;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 import com.xilinx.rapidwright.design.ConstraintGroup;
 import com.xilinx.rapidwright.design.Design;
+import com.xilinx.rapidwright.design.xdc.XdcInterpreter;
+import com.xilinx.rapidwright.design.xdc.XdcObject;
 import com.xilinx.rapidwright.edif.EDIFNetlist;
+import com.xilinx.rapidwright.edif.EDIFTools;
 import com.xilinx.rapidwright.support.RapidWrightDCP;
 
 /**
  * The object queries of the XDC reader compared with Vivado's. The expected objects (in
  * verilog_ethernet_vivado_queries.txt) are the names of the objects that Vivado 2026.1 returns for the listed queries
  * on the public design verilog_ethernet.dcp of RapidWrightDCP, as printed by xdc_queries.tcl (both files in the test
- * resources of this package); a query that Vivado rejects must not be applied by the reader either.
+ * resources of this package), and on a small design with a flattened hierarchy; a query that Vivado rejects must not be
+ * applied by the reader either.
  * <p>
  * Intended differences:
  * <ul>
- * <li>The netlist has no port instance for an unconnected pin of a primitive (e.g. an MMCM's CLKFBOUTB): the
- * expected pins are those Vivado returns that the netlist has.</li>
  * <li>Properties that Vivado computes (PRIMITIVE_LEVEL) are not supported: a filter using them matches no object,
  * with a warning.</li>
  * <li>The clock network does not derive the clock of an MMCM's feedback output (Vivado's mmcm_clkfb), which clocks
@@ -100,9 +104,9 @@ public class TestXdcVivadoReference {
     }
 
     /** The commands of the reference file: queries, and the current_instance commands as text */
-    private static List<Object> readReference() throws IOException {
+    private static List<Object> readReference(String file) throws IOException {
         List<Object> out = new ArrayList<>();
-        try (InputStream in = TestXdcVivadoReference.class.getResourceAsStream("verilog_ethernet_vivado_queries.txt");
+        try (InputStream in = TestXdcVivadoReference.class.getResourceAsStream(file);
              BufferedReader r = new BufferedReader(new InputStreamReader(in, StandardCharsets.UTF_8))) {
             String query = null;
             for (String line; (line = r.readLine()) != null; ) {
@@ -112,7 +116,7 @@ public class TestXdcVivadoReference {
                     query = line.substring(2);
                 } else if (line.startsWith("R ")) {
                     out.add(new Query(query, line.substring(2)));
-                } else if (line.startsWith("E ")) {
+                } else if (line.startsWith("E")) {
                     out.add(new Query(query, null));
                 }
             }
@@ -134,7 +138,6 @@ public class TestXdcVivadoReference {
     public void testQueriesMatchVivado() throws Exception {
         Assumptions.assumeTrue(Files.exists(RapidWrightDCP.getPath(DESIGN)), DESIGN + " not available");
         Design d = RapidWrightDCP.loadDCP(DESIGN);
-        EDIFNetlist netlist = d.getNetlist();
         // The clock queries resolve against the clocks of the design's constraints
         List<String> xdc = new ArrayList<>();
         for (ConstraintGroup g : new ConstraintGroup[]{ConstraintGroup.EARLY, ConstraintGroup.NORMAL,
@@ -145,71 +148,83 @@ public class TestXdcVivadoReference {
             }
         }
         ClockNetwork cn = ClockNetwork.build(d, TimingConstraints.fromDesign(d));
+        Assertions.assertEquals(436, check(d.getNetlist(), xdc, cn, "verilog_ethernet_vivado_queries.txt"));
+    }
 
+    /** Names with a '/' in them, from a hierarchy that was flattened */
+    @Test
+    public void testQueriesMatchVivadoFlattened(@TempDir Path dir) throws Exception {
+        Path edif = dir.resolve("flattened_hierarchy.edf");
+        try (InputStream in = TestXdcVivadoReference.class.getResourceAsStream("flattened_hierarchy.edf")) {
+            Files.copy(in, edif);
+        }
+        Assertions.assertEquals(80, check(EDIFTools.readEdifFile(edif), Collections.emptyList(), null,
+                "flattened_vivado_queries.txt"));
+    }
+
+    /** Runs the queries of a reference file and compares their results, returning their number. */
+    private static int check(EDIFNetlist netlist, List<String> xdc, ClockNetwork cn, String file) throws Exception {
         // The design's constraints first, so that the queries come after every clock definition, then one "probe"
         // command per query
-        List<Object> reference = readReference();
+        List<Object> reference = readReference(file);
         Map<Integer, Object> results = new HashMap<>();
         Map<String, Integer> warnings = new LinkedHashMap<>();
-        XdcInterpreter interp = new XdcInterpreter(new XdcObjectFinder(netlist), (name, args, index) -> {
-            if (name.equals("probe")) {
-                results.put(index, args.get(0));
+        XdcInterpreter interp = new XdcInterpreter(netlist, warnings, new XdcInterpreter.Handler() {
+            @Override
+            public boolean reads(String command, String property) {
+                return command.equals("probe");
             }
-        }, warnings);
-        interp.evalScript(String.join("\n", xdc));
+
+            @Override
+            public void handle(XdcInterpreter.Command command) {
+                List<Object> args = command.evaluate();
+                if (args != null) results.put(command.getIndex(), args.get(0));
+            }
+        });
+        interp.read(xdc);
         int first = interp.getCommandIndex();
-        StringBuilder script = new StringBuilder();
+        List<String> script = new ArrayList<>();
         for (Object o : reference) {
-            script.append(o instanceof Query ? "probe [" + ((Query) o).query + "]" : o).append('\n');
+            script.add(o instanceof Query ? "probe [" + ((Query) o).query + "]" : (String) o);
         }
-        interp.evalScript(script.toString());
+        interp.read(script);
 
         int checked = 0;
         for (int i = 0; i < reference.size(); i++) {
             if (!(reference.get(i) instanceof Query)) continue;
             Query q = (Query) reference.get(i);
             Object result = results.get(first + i);
+            checked++;
             if (q.count < 0) {
                 // Vivado rejects the query: the command using it is not applied
                 Assertions.assertNull(result, q.query);
-                checked++;
                 continue;
             }
             Assertions.assertNotNull(result, q.query + " not applied: " + warnings);
             List<String> actual = new ArrayList<>();
-            boolean pins = false;
-            boolean clocks = false;
-            for (Object o : (List<?>) result) {
-                XdcObject x = (XdcObject) o;
-                if (x.getKind() == XdcObject.Kind.CLOCK) {
-                    clocks = true;
-                    for (int id : cn.resolveClocks(Collections.singletonList(x))) {
+            List<String> expected = q.names == null ? null : new ArrayList<>(q.names);
+            for (Object o : result instanceof List ? (List<?>) result : XdcInterpreter.splitList((String) result)) {
+                if (o instanceof XdcObject && ((XdcObject) o).getKind() == XdcObject.Kind.CLOCK) {
+                    for (int id : cn.resolveClocks(Collections.singletonList((XdcObject) o))) {
                         actual.add(cn.getClock(id).getName());
                     }
+                    expected.removeAll(NOT_DERIVED);
                 } else {
-                    actual.add(x.getName());
-                    pins |= x.getKind() == XdcObject.Kind.PIN;
+                    actual.add(XdcInterpreter.toText(o));
                 }
             }
             Collections.sort(actual);
             if (q.query.contains("PRIMITIVE_LEVEL")) {
                 Assertions.assertEquals(Collections.emptyList(), actual, q.query);
                 Assertions.assertTrue(warnings.containsKey(
-                        "-filter property PRIMITIVE_LEVEL not in the netlist (empty result)"));
+                        "-filter property PRIMITIVE_LEVEL not in the netlist (no object has it)"));
             } else if (q.md5 != null) {
                 Assertions.assertEquals(q.count, actual.size(), q.query);
                 Assertions.assertEquals(q.md5, md5(actual), q.query);
             } else {
-                List<String> expected = new ArrayList<>();
-                for (String n : q.names) {
-                    if ((!pins || netlist.getHierPortInstFromName(n) != null) && !(clocks && NOT_DERIVED.contains(n))) {
-                        expected.add(n);
-                    }
-                }
                 Assertions.assertEquals(expected, actual, q.query);
             }
-            checked++;
         }
-        Assertions.assertEquals(80, checked);
+        return checked;
     }
 }

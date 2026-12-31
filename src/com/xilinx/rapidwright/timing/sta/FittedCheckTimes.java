@@ -60,6 +60,7 @@ public class FittedCheckTimes implements StaClockBinding.CheckTimes {
     private final int setupIdx;
     private final int holdIdx;
     private final Map<String, float[]> cache = new ConcurrentHashMap<>();
+    private final Map<String, Float> nocAxiFallback = new ConcurrentHashMap<>();
     private final Set<String> missing = ConcurrentHashMap.newKeySet();
 
     /**
@@ -198,11 +199,50 @@ public class FittedCheckTimes implements StaClockBinding.CheckTimes {
                 time = t;
             }
         }
+        if (Float.isNaN(time) && !slice && FamilyArcProvider.isNocInterfaceCell(cellType)
+                && "CLK".equals(from) && !tos.isEmpty() && tos.get(0).startsWith("IF_NOC_AXI_")) {
+            // Unobserved IF_NOC_AXI_* input pin on a NoC interface block: derive a fallback check time
+            // from the cell type's observed CLK -> IF_NOC_AXI_* arcs (max for hold, median for setup).
+            time = nocAxiFallbackCheck(cellType, bel, site, from, attrs, setup);
+        }
         if (Float.isNaN(time)) {
             missing.add(cellType + " " + (setup ? "setup" : "hold") + " " + from + "->" + tos.get(0));
             return 0f;
         }
         return time;
+    }
+
+    private float nocAxiFallbackCheck(String cellType, String bel, String site, String from,
+                                      Map<String, String> attrs, boolean setup) {
+        String key = cellType + "|" + bel + "|" + site + "|" + from + "|" + attrs + "|" + setup;
+        Float cached = nocAxiFallback.get(key);
+        if (cached != null) {
+            return cached.floatValue();
+        }
+        Role role = setup ? Role.SETUP : Role.HOLD;
+        int idx = setup ? setupIdx : holdIdx;
+        List<Float> vals = new ArrayList<>();
+        for (FittedCellArcLibrary.ArcKey k : lib.getArcKeys(cellType)) {
+            if (k.getRole() != role || !from.equals(k.getFrom()) || !k.getTo().startsWith("IF_NOC_AXI_")) {
+                continue;
+            }
+            FittedCellArcLibrary.Result r = lib.lookup(cellType, bel, site, role, from, -1, k.getTo(), -1, attrs,
+                    null, null);
+            if (r.getArc() == null || r.getMismatch() >= FittedCellArcLibrary.REGISTER_MISMATCH
+                    || r.getDelays() == null) {
+                continue;
+            }
+            vals.add(lib.scale(r.getDelays()[idx], deviceName, speedGrade, cellType, r.getArc(),
+                    FittedCellArcLibrary.getCategory(cellType, site), role, idx));
+        }
+        float result = Float.NaN;
+        if (!vals.isEmpty()) {
+            Collections.sort(vals);
+            // Conservative max for hold checks; median for setup checks.
+            result = setup ? vals.get(vals.size() / 2) : vals.get(vals.size() - 1);
+        }
+        nocAxiFallback.put(key, result);
+        return result;
     }
 
     /** @return The setup or hold time of a check to one pin, NaN if it has no arc */

@@ -36,6 +36,7 @@ import java.util.Set;
 import java.util.function.Function;
 import java.util.function.Predicate;
 import java.util.stream.Collectors;
+import java.util.stream.IntStream;
 import java.util.stream.Stream;
 
 import org.jetbrains.annotations.NotNull;
@@ -48,20 +49,10 @@ import org.junit.jupiter.params.provider.MethodSource;
 
 import com.xilinx.rapidwright.design.ConstraintGroup;
 import com.xilinx.rapidwright.design.Design;
-import com.xilinx.rapidwright.design.xdc.parser.CellObject;
-import com.xilinx.rapidwright.design.xdc.parser.DesignObject;
-import com.xilinx.rapidwright.design.xdc.parser.EdifCellLookup;
-import com.xilinx.rapidwright.design.xdc.parser.RegularEdifCellLookup;
-import com.xilinx.rapidwright.design.xdc.parser.TclHashIdentifiedObject;
 import com.xilinx.rapidwright.edif.EDIFHierCellInst;
 import com.xilinx.rapidwright.edif.EDIFNetlist;
 import com.xilinx.rapidwright.support.RapidWrightDCP;
 import com.xilinx.rapidwright.util.FileTools;
-
-import tcl.lang.Interp;
-import tcl.lang.TCL;
-import tcl.lang.TclException;
-import tcl.lang.TclObject;
 
 public class TestXDCParser {
 
@@ -87,7 +78,7 @@ public class TestXDCParser {
     public static Stream<Arguments> getSimpleArgs() {
         Stream<Arguments> list = Stream.of(
                 Arguments.of(
-                        (Function<EDIFNetlist, EdifCellLookup<?>>) RegularEdifCellLookup::new,
+                        (Function<EDIFNetlist, EDIFNetlist>) netlist -> netlist,
                         Arrays.asList(
                                 "set_property IDELAY_VALUE 0 [get_cells {phy_rx_ctl_idelay}]",
                                 "set_property IDELAY_VALUE 0 [get_cells {phy_rxd_idelay_0}]",
@@ -109,7 +100,7 @@ public class TestXDCParser {
                         (Predicate<RoundtripMode>) rm -> true
                 ),
                 Arguments.of(
-                        (Function<EDIFNetlist, EdifCellLookup<?>>) netlist -> null,
+                        (Function<EDIFNetlist, EDIFNetlist>) netlist -> null,
                         Arrays.asList(
                                 "set_property IDELAY_VALUE 0 [get_cells {phy_rx_ctl_idelay}]",
                                 "set_property IDELAY_VALUE 0 [get_cells {phy_rxd_idelay_*}]",
@@ -117,13 +108,13 @@ public class TestXDCParser {
                                 "set_property IOSTANDARD LVCMOS25 [get_ports phy_tx_clk]",
                                 "set_property SLEW FAST [get_ports phy_tx_clk]",
                                 "set_property DRIVE 16 [get_ports phy_tx_clk]",
-                                "set_property DUMMY 0 [get_cells [get_cells core_inst/eth_mac_inst/rx_fifo/fifo_inst]/rd_ptr_reg_reg[0]]",
+                                "set_property DUMMY 0 [get_cells {core_inst/eth_mac_inst/rx_fifo/fifo_inst/rd_ptr_reg_reg[0]}]",
                                 "set_input_delay 0 [get_ports uart_rxd]",
                                 "set_false_path -to [get_ports {phy_reset_n test_asdf}]",
                                 "set_output_delay 0 [get_ports phy_reset_n]"
                         ),
-                        6,
-                        2,
+                        5,
+                        3,
                         1,
                         (Predicate<RoundtripMode>) rm -> rm!=RoundtripMode.Roundtrip_with_netlist
                 )
@@ -134,7 +125,7 @@ public class TestXDCParser {
 
     @MethodSource("getSimpleArgs")
     @ParameterizedTest
-    public void testSimple(Function<EDIFNetlist, EdifCellLookup<?>> lookupFactory, List<String> expectedOutput, int unsupportedConstraints, int cellProperties, int pinConstraints, Predicate<RoundtripMode> canHandleRoundtrip, RoundtripMode roundtripMode) {
+    public void testSimple(Function<EDIFNetlist, EDIFNetlist> getKnownNetlist, List<String> expectedOutput, int unsupportedConstraints, int cellProperties, int pinConstraints, Predicate<RoundtripMode> canHandleRoundtrip, RoundtripMode roundtripMode) {
         Assumptions.assumeTrue(canHandleRoundtrip.test(roundtripMode));
         List<String> orig = Arrays.asList(
                 "set_property IDELAY_VALUE 0 [get_cells {phy_rx_ctl_idelay phy_rxd_idelay_*}]",
@@ -147,56 +138,13 @@ public class TestXDCParser {
                 "set_property DUMMY 0 [get_cells \"$fifo_inst/rd_ptr_reg_reg[0]\"]"
         );
         List<String> roundtripped = roundtripMode.doRoundtrip(getEthernetDesign().getNetlist(), orig);
-        XDCConstraints xdcConstraints = XDCParser.parseXDC(getEthernetDesign().getDevice(), roundtripped, lookupFactory.apply(getEthernetDesign().getNetlist()));
+        XDCConstraints xdcConstraints = XDCParser.parseXDC(getEthernetDesign().getDevice(), roundtripped, getKnownNetlist.apply(getEthernetDesign().getNetlist()));
         List<String> actual = xdcConstraints.getAllAsXdc().sorted().collect(Collectors.toList());
         Collections.sort(expectedOutput);
         Assertions.assertEquals(new NicerStringifyList<>(expectedOutput), new NicerStringifyList<>(actual));
         Assertions.assertEquals(unsupportedConstraints, xdcConstraints.getUnsupportedConstraints().size());
         Assertions.assertEquals(cellProperties, xdcConstraints.getCellProperties().size());
         Assertions.assertEquals(pinConstraints, xdcConstraints.getPinConstraints().size());
-    }
-
-    
-    @FunctionalInterface
-    interface TclObjConsumer<T> {
-        void accept(Interp interp, TclObject obj, EDIFNetlist netlist, EdifCellLookup<T> lookup) throws TclException;
-    }
-
-    private void eval(RoundtripMode roundtripMode, String tcl, XDCConstraints constraints, TclObjConsumer<EDIFHierCellInst> downstream) {
-        String roundtripped = roundtripMode.doRoundtrip(getEthernetDesign().getNetlist(), Arrays.asList(tcl)).stream().collect(Collectors.joining("\n"));
-        eval(roundtripped, constraints, downstream);
-    }
-
-    private void eval(String tcl, XDCConstraints constraints, TclObjConsumer<EDIFHierCellInst> downstream) {
-        EDIFNetlist netlist = getEthernetDesign().getNetlist();
-        RegularEdifCellLookup cellLookup = new RegularEdifCellLookup(netlist);
-        eval(tcl, constraints, downstream, netlist, cellLookup);
-    }
-
-
-    private static <T> void eval(String tcl, XDCConstraints constraints, TclObjConsumer<T> downstream, EDIFNetlist netlist, EdifCellLookup<T> cellLookup) {
-        Interp interp = XDCParser.makeTclInterp(constraints, netlist.getDevice(), cellLookup);
-        try {
-            interp.eval(tcl);
-            downstream.accept(interp, interp.getResult(), netlist, cellLookup);
-        } catch (TclException ex) {
-            int code = ex.getCompletionCode();
-            switch (code) {
-                case TCL.ERROR:
-                    throw new RuntimeException(interp.getResult().toString()+" in line "+interp.getErrorLine(), ex);
-                case TCL.BREAK:
-                    throw new RuntimeException(
-                            "invoked \"break\" outside of a loop", ex);
-                case TCL.CONTINUE:
-                    throw new RuntimeException(
-                            "invoked \"continue\" outside of a loop", ex);
-                default:
-                    throw new RuntimeException(
-                            "command returned bad error code: " + code, ex);
-            }
-        } finally {
-            interp.dispose();
-        }
     }
 
     private static Stream<Arguments> getComplexGetterArgs() {
@@ -286,12 +234,23 @@ public class TestXDCParser {
     @ParameterizedTest
     @MethodSource("getComplexGetterArgs")
     public void testComplexGetters(String tcl, List<String> expected) {
-        eval(tcl, null, (interp, res, netlist, cellLookup) -> {
-            DesignObject<EDIFHierCellInst> designObject = DesignObject.<EDIFHierCellInst>unwrapTclObject(interp, interp.getResult(), cellLookup).orElseThrow(()->new RuntimeException("expected design object"));
-            List<EDIFHierCellInst> actual = ((CellObject<EDIFHierCellInst>) designObject).getCells();
-            List<String> actualStr = actual.stream().map(EDIFHierCellInst::toString).sorted().collect(Collectors.toList());
-            Assertions.assertEquals(expected,actualStr);
-        });
+        Object[] value = new Object[1];
+        XdcInterpreter interp = new XdcInterpreter(getEthernetDesign().getNetlist(), new HashMap<>(),
+                new XdcInterpreter.Handler() {
+                    @Override
+                    public boolean reads(String command, String property) {
+                        return command.equals("probe");
+                    }
+
+                    @Override
+                    public void handle(XdcInterpreter.Command command) {
+                        value[0] = command.evaluate().get(0);
+                    }
+                });
+        int last = tcl.lastIndexOf('\n') + 1;
+        interp.read(Arrays.asList((tcl.substring(0, last) + "probe [" + tcl.substring(last) + "]").split("\n")));
+        List<String> actual = ((List<?>) value[0]).stream().map(XdcInterpreter::toText).sorted().collect(Collectors.toList());
+        Assertions.assertEquals(expected, actual);
     }
 
     private static Stream<Arguments> withRoundtripMode(Stream<Arguments> args) {
@@ -358,11 +317,11 @@ public class TestXDCParser {
     @ParameterizedTest
     @MethodSource("getComplexSetterArgs")
     public void testComplexSetters(String tcl, List<String> expected, RoundtripMode roundtripMode) {
-        XDCConstraints constraints = new XDCConstraints();
-        eval(roundtripMode, tcl, constraints, (interp, res, netlist, cellLookup) -> {
-            List<String> actual = constraints.getAllAsXdc().collect(Collectors.toList());
-            Assertions.assertEquals(new NicerStringifyList<>(expected), new NicerStringifyList<>(actual));
-        });
+        EDIFNetlist netlist = getEthernetDesign().getNetlist();
+        List<String> lines = roundtripMode.doRoundtrip(netlist, Arrays.asList(tcl));
+        List<String> actual = XDCParser.parseXDC(netlist.getDevice(), lines, netlist).getAllAsXdc()
+                .collect(Collectors.toList());
+        Assertions.assertEquals(new NicerStringifyList<>(expected), new NicerStringifyList<>(actual));
     }
 
 
@@ -374,33 +333,29 @@ public class TestXDCParser {
         /**
          * Parse constraints with netlist, stringify, then run testcase
          */
-        Roundtrip_with_netlist(RegularEdifCellLookup::new),
+        Roundtrip_with_netlist(n->n),
         /**
          * Parse constraints without netlist, stringify, then run testcase
          */
         Roundtrip_without_netlist(n->null);
 
-        private final Function<EDIFNetlist, EdifCellLookup<?>> lookupFactory;
+        private final Function<EDIFNetlist, EDIFNetlist> getKnownNetlist;
 
 
-        public EdifCellLookup<?> getLookup(EDIFNetlist netlist) {
-            return lookupFactory.apply(netlist);
+        public EDIFNetlist getNetlist(EDIFNetlist netlist) {
+            return getKnownNetlist.apply(netlist);
         }
 
-        RoundtripMode(Function<EDIFNetlist, EdifCellLookup<?>> lookupFactory) {
-            this.lookupFactory = lookupFactory;
+        RoundtripMode(Function<EDIFNetlist, EDIFNetlist> getKnownNetlist) {
+            this.getKnownNetlist = getKnownNetlist;
         }
 
         public List<String> doRoundtrip(EDIFNetlist netlist, List<String> lines) {
-            if (lookupFactory == null) {
+            if (getKnownNetlist == null) {
                 return lines;
             }
-            XDCConstraints xdcConstraints = XDCParser.parseXDC(netlist.getDevice(), lines, lookupFactory.apply(netlist));
-            List<String> res = xdcConstraints.getAllAsXdc().collect(Collectors.toList());
-            for (String line : res) {
-                Assertions.assertFalse(TclHashIdentifiedObject.containsStringifiedObject(line), ()->"Output line contains hash object: "+line);
-            }
-            return res;
+            XDCConstraints xdcConstraints = XDCParser.parseXDC(netlist.getDevice(), lines, getKnownNetlist.apply(netlist));
+            return xdcConstraints.getAllAsXdc().collect(Collectors.toList());
         }
 
         public void doRoundtrip(Design design) {
@@ -426,7 +381,7 @@ public class TestXDCParser {
         String xdcFilename = RapidWrightDCP.getString("verilog_ethernet_source_constraints.xdc");
         List<String> origConstraints = FileTools.getLinesFromTextFile(xdcFilename);
         List<String> afterRoundtrip = roundtripMode.doRoundtrip(netlist, origConstraints);
-        XDCConstraints xdcConstraints = XDCParser.parseXDC(netlist.getDevice(), afterRoundtrip, new RegularEdifCellLookup(netlist));
+        XDCConstraints xdcConstraints = XDCParser.parseXDC(netlist.getDevice(), afterRoundtrip, netlist);
 
 
         Map<String, String> actualReplacements = getReplacementsForActual();
@@ -501,175 +456,26 @@ public class TestXDCParser {
         );
 
         actualReplacements.put(
-                "[get_clocks -of_objects [get_cells {" +
-                        "core_inst/eth_mac_inst/rx_fifo/fifo_inst/rd_ptr_reg_reg[0] " +
-                        "core_inst/eth_mac_inst/rx_fifo/fifo_inst/rd_ptr_reg_reg[10] " +
-                        "core_inst/eth_mac_inst/rx_fifo/fifo_inst/rd_ptr_reg_reg[11] " +
-                        "core_inst/eth_mac_inst/rx_fifo/fifo_inst/rd_ptr_reg_reg[12] " +
-                        "core_inst/eth_mac_inst/rx_fifo/fifo_inst/rd_ptr_reg_reg[1] " +
-                        "core_inst/eth_mac_inst/rx_fifo/fifo_inst/rd_ptr_reg_reg[2] " +
-                        "core_inst/eth_mac_inst/rx_fifo/fifo_inst/rd_ptr_reg_reg[3] " +
-                        "core_inst/eth_mac_inst/rx_fifo/fifo_inst/rd_ptr_reg_reg[4] " +
-                        "core_inst/eth_mac_inst/rx_fifo/fifo_inst/rd_ptr_reg_reg[5] " +
-                        "core_inst/eth_mac_inst/rx_fifo/fifo_inst/rd_ptr_reg_reg[6] " +
-                        "core_inst/eth_mac_inst/rx_fifo/fifo_inst/rd_ptr_reg_reg[7] " +
-                        "core_inst/eth_mac_inst/rx_fifo/fifo_inst/rd_ptr_reg_reg[8] " +
-                        "core_inst/eth_mac_inst/rx_fifo/fifo_inst/rd_ptr_reg_reg[9] " +
-                        "core_inst/eth_mac_inst/rx_fifo/fifo_inst/rd_ptr_gray_reg_reg[0] " +
-                        "core_inst/eth_mac_inst/rx_fifo/fifo_inst/rd_ptr_gray_reg_reg[10] " +
-                        "core_inst/eth_mac_inst/rx_fifo/fifo_inst/rd_ptr_gray_reg_reg[11] " +
-                        "core_inst/eth_mac_inst/rx_fifo/fifo_inst/rd_ptr_gray_reg_reg[12] " +
-                        "core_inst/eth_mac_inst/rx_fifo/fifo_inst/rd_ptr_gray_reg_reg[1] " +
-                        "core_inst/eth_mac_inst/rx_fifo/fifo_inst/rd_ptr_gray_reg_reg[2] " +
-                        "core_inst/eth_mac_inst/rx_fifo/fifo_inst/rd_ptr_gray_reg_reg[3] " +
-                        "core_inst/eth_mac_inst/rx_fifo/fifo_inst/rd_ptr_gray_reg_reg[4] " +
-                        "core_inst/eth_mac_inst/rx_fifo/fifo_inst/rd_ptr_gray_reg_reg[5] " +
-                        "core_inst/eth_mac_inst/rx_fifo/fifo_inst/rd_ptr_gray_reg_reg[6] " +
-                        "core_inst/eth_mac_inst/rx_fifo/fifo_inst/rd_ptr_gray_reg_reg[7] " +
-                        "core_inst/eth_mac_inst/rx_fifo/fifo_inst/rd_ptr_gray_reg_reg[8] " +
-                        "core_inst/eth_mac_inst/rx_fifo/fifo_inst/rd_ptr_gray_reg_reg[9] " +
-                        "core_inst/eth_mac_inst/rx_fifo/fifo_inst/wr_ptr_gray_sync1_reg_reg[0] " +
-                        "core_inst/eth_mac_inst/rx_fifo/fifo_inst/wr_ptr_gray_sync1_reg_reg[10] " +
-                        "core_inst/eth_mac_inst/rx_fifo/fifo_inst/wr_ptr_gray_sync1_reg_reg[11] " +
-                        "core_inst/eth_mac_inst/rx_fifo/fifo_inst/wr_ptr_gray_sync1_reg_reg[12] " +
-                        "core_inst/eth_mac_inst/rx_fifo/fifo_inst/wr_ptr_gray_sync1_reg_reg[1] " +
-                        "core_inst/eth_mac_inst/rx_fifo/fifo_inst/wr_ptr_gray_sync1_reg_reg[2] " +
-                        "core_inst/eth_mac_inst/rx_fifo/fifo_inst/wr_ptr_gray_sync1_reg_reg[3] " +
-                        "core_inst/eth_mac_inst/rx_fifo/fifo_inst/wr_ptr_gray_sync1_reg_reg[4] " +
-                        "core_inst/eth_mac_inst/rx_fifo/fifo_inst/wr_ptr_gray_sync1_reg_reg[5] " +
-                        "core_inst/eth_mac_inst/rx_fifo/fifo_inst/wr_ptr_gray_sync1_reg_reg[6] " +
-                        "core_inst/eth_mac_inst/rx_fifo/fifo_inst/wr_ptr_gray_sync1_reg_reg[7] " +
-                        "core_inst/eth_mac_inst/rx_fifo/fifo_inst/wr_ptr_gray_sync1_reg_reg[8] " +
-                        "core_inst/eth_mac_inst/rx_fifo/fifo_inst/wr_ptr_gray_sync1_reg_reg[9]}]]",
+                "[get_clocks -of_objects [get_cells {" + bits("core_inst/eth_mac_inst/rx_fifo/fifo_inst/", "rd_ptr_reg_reg", "rd_ptr_gray_reg_reg", "wr_ptr_gray_sync1_reg_reg")
+                        + "}]]",
                 "clk_mmcm_out"
         );
 
         actualReplacements.put(
-                "[get_clocks -of_objects [get_cells {core_inst/eth_mac_inst/rx_fifo/fifo_inst/wr_ptr_reg_reg[0] " +
-                        "core_inst/eth_mac_inst/rx_fifo/fifo_inst/wr_ptr_reg_reg[10] " +
-                        "core_inst/eth_mac_inst/rx_fifo/fifo_inst/wr_ptr_reg_reg[11] " +
-                        "core_inst/eth_mac_inst/rx_fifo/fifo_inst/wr_ptr_reg_reg[12] " +
-                        "core_inst/eth_mac_inst/rx_fifo/fifo_inst/wr_ptr_reg_reg[1] " +
-                        "core_inst/eth_mac_inst/rx_fifo/fifo_inst/wr_ptr_reg_reg[2] " +
-                        "core_inst/eth_mac_inst/rx_fifo/fifo_inst/wr_ptr_reg_reg[3] " +
-                        "core_inst/eth_mac_inst/rx_fifo/fifo_inst/wr_ptr_reg_reg[4] " +
-                        "core_inst/eth_mac_inst/rx_fifo/fifo_inst/wr_ptr_reg_reg[5] " +
-                        "core_inst/eth_mac_inst/rx_fifo/fifo_inst/wr_ptr_reg_reg[6] " +
-                        "core_inst/eth_mac_inst/rx_fifo/fifo_inst/wr_ptr_reg_reg[7] " +
-                        "core_inst/eth_mac_inst/rx_fifo/fifo_inst/wr_ptr_reg_reg[8] " +
-                        "core_inst/eth_mac_inst/rx_fifo/fifo_inst/wr_ptr_reg_reg[9] " +
-                        "core_inst/eth_mac_inst/rx_fifo/fifo_inst/wr_ptr_gray_reg_reg[0] " +
-                        "core_inst/eth_mac_inst/rx_fifo/fifo_inst/wr_ptr_gray_reg_reg[10] " +
-                        "core_inst/eth_mac_inst/rx_fifo/fifo_inst/wr_ptr_gray_reg_reg[11] " +
-                        "core_inst/eth_mac_inst/rx_fifo/fifo_inst/wr_ptr_gray_reg_reg[12] " +
-                        "core_inst/eth_mac_inst/rx_fifo/fifo_inst/wr_ptr_gray_reg_reg[1] " +
-                        "core_inst/eth_mac_inst/rx_fifo/fifo_inst/wr_ptr_gray_reg_reg[2] " +
-                        "core_inst/eth_mac_inst/rx_fifo/fifo_inst/wr_ptr_gray_reg_reg[3] " +
-                        "core_inst/eth_mac_inst/rx_fifo/fifo_inst/wr_ptr_gray_reg_reg[4] " +
-                        "core_inst/eth_mac_inst/rx_fifo/fifo_inst/wr_ptr_gray_reg_reg[5] " +
-                        "core_inst/eth_mac_inst/rx_fifo/fifo_inst/wr_ptr_gray_reg_reg[6] " +
-                        "core_inst/eth_mac_inst/rx_fifo/fifo_inst/wr_ptr_gray_reg_reg[7] " +
-                        "core_inst/eth_mac_inst/rx_fifo/fifo_inst/wr_ptr_gray_reg_reg[8] " +
-                        "core_inst/eth_mac_inst/rx_fifo/fifo_inst/wr_ptr_gray_reg_reg[9] " +
-                        "core_inst/eth_mac_inst/rx_fifo/fifo_inst/rd_ptr_gray_sync1_reg_reg[0] " +
-                        "core_inst/eth_mac_inst/rx_fifo/fifo_inst/rd_ptr_gray_sync1_reg_reg[10] " +
-                        "core_inst/eth_mac_inst/rx_fifo/fifo_inst/rd_ptr_gray_sync1_reg_reg[11] " +
-                        "core_inst/eth_mac_inst/rx_fifo/fifo_inst/rd_ptr_gray_sync1_reg_reg[12] " +
-                        "core_inst/eth_mac_inst/rx_fifo/fifo_inst/rd_ptr_gray_sync1_reg_reg[1] " +
-                        "core_inst/eth_mac_inst/rx_fifo/fifo_inst/rd_ptr_gray_sync1_reg_reg[2] " +
-                        "core_inst/eth_mac_inst/rx_fifo/fifo_inst/rd_ptr_gray_sync1_reg_reg[3] " +
-                        "core_inst/eth_mac_inst/rx_fifo/fifo_inst/rd_ptr_gray_sync1_reg_reg[4] " +
-                        "core_inst/eth_mac_inst/rx_fifo/fifo_inst/rd_ptr_gray_sync1_reg_reg[5] " +
-                        "core_inst/eth_mac_inst/rx_fifo/fifo_inst/rd_ptr_gray_sync1_reg_reg[6] " +
-                        "core_inst/eth_mac_inst/rx_fifo/fifo_inst/rd_ptr_gray_sync1_reg_reg[7] " +
-                        "core_inst/eth_mac_inst/rx_fifo/fifo_inst/rd_ptr_gray_sync1_reg_reg[8] " +
-                        "core_inst/eth_mac_inst/rx_fifo/fifo_inst/rd_ptr_gray_sync1_reg_reg[9]}]]",
+                "[get_clocks -of_objects [get_cells {" + bits("core_inst/eth_mac_inst/rx_fifo/fifo_inst/", "wr_ptr_reg_reg", "wr_ptr_gray_reg_reg", "rd_ptr_gray_sync1_reg_reg")
+                        + "}]]",
                 "phy_rx_clk"
         );
 
         actualReplacements.put(
-                "[get_clocks -of_objects [get_cells {core_inst/eth_mac_inst/tx_fifo/fifo_inst/rd_ptr_reg_reg[0] " +
-                        "core_inst/eth_mac_inst/tx_fifo/fifo_inst/rd_ptr_reg_reg[10] " +
-                        "core_inst/eth_mac_inst/tx_fifo/fifo_inst/rd_ptr_reg_reg[11] " +
-                        "core_inst/eth_mac_inst/tx_fifo/fifo_inst/rd_ptr_reg_reg[12] " +
-                        "core_inst/eth_mac_inst/tx_fifo/fifo_inst/rd_ptr_reg_reg[1] " +
-                        "core_inst/eth_mac_inst/tx_fifo/fifo_inst/rd_ptr_reg_reg[2] " +
-                        "core_inst/eth_mac_inst/tx_fifo/fifo_inst/rd_ptr_reg_reg[3] " +
-                        "core_inst/eth_mac_inst/tx_fifo/fifo_inst/rd_ptr_reg_reg[4] " +
-                        "core_inst/eth_mac_inst/tx_fifo/fifo_inst/rd_ptr_reg_reg[5] " +
-                        "core_inst/eth_mac_inst/tx_fifo/fifo_inst/rd_ptr_reg_reg[6] " +
-                        "core_inst/eth_mac_inst/tx_fifo/fifo_inst/rd_ptr_reg_reg[7] " +
-                        "core_inst/eth_mac_inst/tx_fifo/fifo_inst/rd_ptr_reg_reg[8] " +
-                        "core_inst/eth_mac_inst/tx_fifo/fifo_inst/rd_ptr_reg_reg[9] " +
-                        "core_inst/eth_mac_inst/tx_fifo/fifo_inst/rd_ptr_gray_reg_reg[0] " +
-                        "core_inst/eth_mac_inst/tx_fifo/fifo_inst/rd_ptr_gray_reg_reg[10] " +
-                        "core_inst/eth_mac_inst/tx_fifo/fifo_inst/rd_ptr_gray_reg_reg[11] " +
-                        "core_inst/eth_mac_inst/tx_fifo/fifo_inst/rd_ptr_gray_reg_reg[12] " +
-                        "core_inst/eth_mac_inst/tx_fifo/fifo_inst/rd_ptr_gray_reg_reg[1] " +
-                        "core_inst/eth_mac_inst/tx_fifo/fifo_inst/rd_ptr_gray_reg_reg[2] " +
-                        "core_inst/eth_mac_inst/tx_fifo/fifo_inst/rd_ptr_gray_reg_reg[3] " +
-                        "core_inst/eth_mac_inst/tx_fifo/fifo_inst/rd_ptr_gray_reg_reg[4] " +
-                        "core_inst/eth_mac_inst/tx_fifo/fifo_inst/rd_ptr_gray_reg_reg[5] " +
-                        "core_inst/eth_mac_inst/tx_fifo/fifo_inst/rd_ptr_gray_reg_reg[6] " +
-                        "core_inst/eth_mac_inst/tx_fifo/fifo_inst/rd_ptr_gray_reg_reg[7] " +
-                        "core_inst/eth_mac_inst/tx_fifo/fifo_inst/rd_ptr_gray_reg_reg[8] " +
-                        "core_inst/eth_mac_inst/tx_fifo/fifo_inst/rd_ptr_gray_reg_reg[9] " +
-                        "core_inst/eth_mac_inst/tx_fifo/fifo_inst/wr_ptr_gray_sync1_reg_reg[0] " +
-                        "core_inst/eth_mac_inst/tx_fifo/fifo_inst/wr_ptr_gray_sync1_reg_reg[10] " +
-                        "core_inst/eth_mac_inst/tx_fifo/fifo_inst/wr_ptr_gray_sync1_reg_reg[11] " +
-                        "core_inst/eth_mac_inst/tx_fifo/fifo_inst/wr_ptr_gray_sync1_reg_reg[12] " +
-                        "core_inst/eth_mac_inst/tx_fifo/fifo_inst/wr_ptr_gray_sync1_reg_reg[1] " +
-                        "core_inst/eth_mac_inst/tx_fifo/fifo_inst/wr_ptr_gray_sync1_reg_reg[2] " +
-                        "core_inst/eth_mac_inst/tx_fifo/fifo_inst/wr_ptr_gray_sync1_reg_reg[3] " +
-                        "core_inst/eth_mac_inst/tx_fifo/fifo_inst/wr_ptr_gray_sync1_reg_reg[4] " +
-                        "core_inst/eth_mac_inst/tx_fifo/fifo_inst/wr_ptr_gray_sync1_reg_reg[5] " +
-                        "core_inst/eth_mac_inst/tx_fifo/fifo_inst/wr_ptr_gray_sync1_reg_reg[6] " +
-                        "core_inst/eth_mac_inst/tx_fifo/fifo_inst/wr_ptr_gray_sync1_reg_reg[7] " +
-                        "core_inst/eth_mac_inst/tx_fifo/fifo_inst/wr_ptr_gray_sync1_reg_reg[8] " +
-                        "core_inst/eth_mac_inst/tx_fifo/fifo_inst/wr_ptr_gray_sync1_reg_reg[9]}]]",
+                "[get_clocks -of_objects [get_cells {" + bits("core_inst/eth_mac_inst/tx_fifo/fifo_inst/", "rd_ptr_reg_reg", "rd_ptr_gray_reg_reg", "wr_ptr_gray_sync1_reg_reg")
+                        + "}]]",
                 "clk_mmcm_out"
         );
 
         actualReplacements.put(
-                "[get_clocks -of_objects [get_cells {core_inst/eth_mac_inst/tx_fifo/fifo_inst/wr_ptr_reg_reg[0] " +
-                        "core_inst/eth_mac_inst/tx_fifo/fifo_inst/wr_ptr_reg_reg[10] " +
-                        "core_inst/eth_mac_inst/tx_fifo/fifo_inst/wr_ptr_reg_reg[11] " +
-                        "core_inst/eth_mac_inst/tx_fifo/fifo_inst/wr_ptr_reg_reg[12] " +
-                        "core_inst/eth_mac_inst/tx_fifo/fifo_inst/wr_ptr_reg_reg[1] " +
-                        "core_inst/eth_mac_inst/tx_fifo/fifo_inst/wr_ptr_reg_reg[2] " +
-                        "core_inst/eth_mac_inst/tx_fifo/fifo_inst/wr_ptr_reg_reg[3] " +
-                        "core_inst/eth_mac_inst/tx_fifo/fifo_inst/wr_ptr_reg_reg[4] " +
-                        "core_inst/eth_mac_inst/tx_fifo/fifo_inst/wr_ptr_reg_reg[5] " +
-                        "core_inst/eth_mac_inst/tx_fifo/fifo_inst/wr_ptr_reg_reg[6] " +
-                        "core_inst/eth_mac_inst/tx_fifo/fifo_inst/wr_ptr_reg_reg[7] " +
-                        "core_inst/eth_mac_inst/tx_fifo/fifo_inst/wr_ptr_reg_reg[8] " +
-                        "core_inst/eth_mac_inst/tx_fifo/fifo_inst/wr_ptr_reg_reg[9] " +
-                        "core_inst/eth_mac_inst/tx_fifo/fifo_inst/wr_ptr_gray_reg_reg[0] " +
-                        "core_inst/eth_mac_inst/tx_fifo/fifo_inst/wr_ptr_gray_reg_reg[10] " +
-                        "core_inst/eth_mac_inst/tx_fifo/fifo_inst/wr_ptr_gray_reg_reg[11] " +
-                        "core_inst/eth_mac_inst/tx_fifo/fifo_inst/wr_ptr_gray_reg_reg[12] " +
-                        "core_inst/eth_mac_inst/tx_fifo/fifo_inst/wr_ptr_gray_reg_reg[1] " +
-                        "core_inst/eth_mac_inst/tx_fifo/fifo_inst/wr_ptr_gray_reg_reg[2] " +
-                        "core_inst/eth_mac_inst/tx_fifo/fifo_inst/wr_ptr_gray_reg_reg[3] " +
-                        "core_inst/eth_mac_inst/tx_fifo/fifo_inst/wr_ptr_gray_reg_reg[4] " +
-                        "core_inst/eth_mac_inst/tx_fifo/fifo_inst/wr_ptr_gray_reg_reg[5] " +
-                        "core_inst/eth_mac_inst/tx_fifo/fifo_inst/wr_ptr_gray_reg_reg[6] " +
-                        "core_inst/eth_mac_inst/tx_fifo/fifo_inst/wr_ptr_gray_reg_reg[7] " +
-                        "core_inst/eth_mac_inst/tx_fifo/fifo_inst/wr_ptr_gray_reg_reg[8] " +
-                        "core_inst/eth_mac_inst/tx_fifo/fifo_inst/wr_ptr_gray_reg_reg[9] " +
-                        "core_inst/eth_mac_inst/tx_fifo/fifo_inst/rd_ptr_gray_sync1_reg_reg[0] " +
-                        "core_inst/eth_mac_inst/tx_fifo/fifo_inst/rd_ptr_gray_sync1_reg_reg[10] " +
-                        "core_inst/eth_mac_inst/tx_fifo/fifo_inst/rd_ptr_gray_sync1_reg_reg[11] " +
-                        "core_inst/eth_mac_inst/tx_fifo/fifo_inst/rd_ptr_gray_sync1_reg_reg[12] " +
-                        "core_inst/eth_mac_inst/tx_fifo/fifo_inst/rd_ptr_gray_sync1_reg_reg[1] " +
-                        "core_inst/eth_mac_inst/tx_fifo/fifo_inst/rd_ptr_gray_sync1_reg_reg[2] " +
-                        "core_inst/eth_mac_inst/tx_fifo/fifo_inst/rd_ptr_gray_sync1_reg_reg[3] " +
-                        "core_inst/eth_mac_inst/tx_fifo/fifo_inst/rd_ptr_gray_sync1_reg_reg[4] " +
-                        "core_inst/eth_mac_inst/tx_fifo/fifo_inst/rd_ptr_gray_sync1_reg_reg[5] " +
-                        "core_inst/eth_mac_inst/tx_fifo/fifo_inst/rd_ptr_gray_sync1_reg_reg[6] " +
-                        "core_inst/eth_mac_inst/tx_fifo/fifo_inst/rd_ptr_gray_sync1_reg_reg[7] " +
-                        "core_inst/eth_mac_inst/tx_fifo/fifo_inst/rd_ptr_gray_sync1_reg_reg[8] " +
-                        "core_inst/eth_mac_inst/tx_fifo/fifo_inst/rd_ptr_gray_sync1_reg_reg[9]}]]",
+                "[get_clocks -of_objects [get_cells {" + bits("core_inst/eth_mac_inst/tx_fifo/fifo_inst/", "wr_ptr_reg_reg", "wr_ptr_gray_reg_reg", "rd_ptr_gray_sync1_reg_reg")
+                        + "}]]",
                 "clk_mmcm_out"
         );
 
@@ -702,6 +508,16 @@ public class TestXDCParser {
         return actualReplacements;
     }
 
+
+    /**
+     * @return The names of all 13 bits of some registers of an instance, sorted as they are written
+     */
+    private static String bits(String inst, String... registers) {
+        return Arrays.stream(registers)
+                .flatMap(r -> IntStream.range(0, 13).mapToObj(i -> inst + r + "[" + i + "]"))
+                .sorted()
+                .collect(Collectors.joining(" "));
+    }
 
     String streamExpand(String line, String from, String to, boolean[] changed) {
         int i = line.indexOf(from);
@@ -738,214 +554,48 @@ public class TestXDCParser {
         );
         expands.put(
                 "get_cells {core_inst/eth_mac_inst/rx_fifo/fifo_inst/rd_ptr_gray_sync1_reg_reg[*]}",
-                "get_cells {core_inst/eth_mac_inst/rx_fifo/fifo_inst/rd_ptr_gray_sync1_reg_reg[0] " +
-                        "core_inst/eth_mac_inst/rx_fifo/fifo_inst/rd_ptr_gray_sync1_reg_reg[10] " +
-                        "core_inst/eth_mac_inst/rx_fifo/fifo_inst/rd_ptr_gray_sync1_reg_reg[11] " +
-                        "core_inst/eth_mac_inst/rx_fifo/fifo_inst/rd_ptr_gray_sync1_reg_reg[12] " +
-                        "core_inst/eth_mac_inst/rx_fifo/fifo_inst/rd_ptr_gray_sync1_reg_reg[1] " +
-                        "core_inst/eth_mac_inst/rx_fifo/fifo_inst/rd_ptr_gray_sync1_reg_reg[2] " +
-                        "core_inst/eth_mac_inst/rx_fifo/fifo_inst/rd_ptr_gray_sync1_reg_reg[3] " +
-                        "core_inst/eth_mac_inst/rx_fifo/fifo_inst/rd_ptr_gray_sync1_reg_reg[4] " +
-                        "core_inst/eth_mac_inst/rx_fifo/fifo_inst/rd_ptr_gray_sync1_reg_reg[5] " +
-                        "core_inst/eth_mac_inst/rx_fifo/fifo_inst/rd_ptr_gray_sync1_reg_reg[6] " +
-                        "core_inst/eth_mac_inst/rx_fifo/fifo_inst/rd_ptr_gray_sync1_reg_reg[7] " +
-                        "core_inst/eth_mac_inst/rx_fifo/fifo_inst/rd_ptr_gray_sync1_reg_reg[8] " +
-                        "core_inst/eth_mac_inst/rx_fifo/fifo_inst/rd_ptr_gray_sync1_reg_reg[9]}"
+                "get_cells {" + bits("core_inst/eth_mac_inst/rx_fifo/fifo_inst/", "rd_ptr_gray_sync1_reg_reg")
+                        + "}"
         );
         expands.put(
                 "get_cells {{core_inst/eth_mac_inst/rx_fifo/fifo_inst/rd_ptr_reg_reg[*]} {core_inst/eth_mac_inst/rx_fifo/fifo_inst/rd_ptr_gray_reg_reg[*]}}",
-                "get_cells {core_inst/eth_mac_inst/rx_fifo/fifo_inst/rd_ptr_reg_reg[0] " +
-                        "core_inst/eth_mac_inst/rx_fifo/fifo_inst/rd_ptr_reg_reg[10] " +
-                        "core_inst/eth_mac_inst/rx_fifo/fifo_inst/rd_ptr_reg_reg[11] " +
-                        "core_inst/eth_mac_inst/rx_fifo/fifo_inst/rd_ptr_reg_reg[12] " +
-                        "core_inst/eth_mac_inst/rx_fifo/fifo_inst/rd_ptr_reg_reg[1] " +
-                        "core_inst/eth_mac_inst/rx_fifo/fifo_inst/rd_ptr_reg_reg[2] " +
-                        "core_inst/eth_mac_inst/rx_fifo/fifo_inst/rd_ptr_reg_reg[3] " +
-                        "core_inst/eth_mac_inst/rx_fifo/fifo_inst/rd_ptr_reg_reg[4] " +
-                        "core_inst/eth_mac_inst/rx_fifo/fifo_inst/rd_ptr_reg_reg[5] " +
-                        "core_inst/eth_mac_inst/rx_fifo/fifo_inst/rd_ptr_reg_reg[6] " +
-                        "core_inst/eth_mac_inst/rx_fifo/fifo_inst/rd_ptr_reg_reg[7] " +
-                        "core_inst/eth_mac_inst/rx_fifo/fifo_inst/rd_ptr_reg_reg[8] " +
-                        "core_inst/eth_mac_inst/rx_fifo/fifo_inst/rd_ptr_reg_reg[9] " +
-                        "core_inst/eth_mac_inst/rx_fifo/fifo_inst/rd_ptr_gray_reg_reg[0] " +
-                        "core_inst/eth_mac_inst/rx_fifo/fifo_inst/rd_ptr_gray_reg_reg[10] " +
-                        "core_inst/eth_mac_inst/rx_fifo/fifo_inst/rd_ptr_gray_reg_reg[11] " +
-                        "core_inst/eth_mac_inst/rx_fifo/fifo_inst/rd_ptr_gray_reg_reg[12] " +
-                        "core_inst/eth_mac_inst/rx_fifo/fifo_inst/rd_ptr_gray_reg_reg[1] " +
-                        "core_inst/eth_mac_inst/rx_fifo/fifo_inst/rd_ptr_gray_reg_reg[2] " +
-                        "core_inst/eth_mac_inst/rx_fifo/fifo_inst/rd_ptr_gray_reg_reg[3] " +
-                        "core_inst/eth_mac_inst/rx_fifo/fifo_inst/rd_ptr_gray_reg_reg[4] " +
-                        "core_inst/eth_mac_inst/rx_fifo/fifo_inst/rd_ptr_gray_reg_reg[5] " +
-                        "core_inst/eth_mac_inst/rx_fifo/fifo_inst/rd_ptr_gray_reg_reg[6] " +
-                        "core_inst/eth_mac_inst/rx_fifo/fifo_inst/rd_ptr_gray_reg_reg[7] " +
-                        "core_inst/eth_mac_inst/rx_fifo/fifo_inst/rd_ptr_gray_reg_reg[8] " +
-                        "core_inst/eth_mac_inst/rx_fifo/fifo_inst/rd_ptr_gray_reg_reg[9]}"
+                "get_cells {" + bits("core_inst/eth_mac_inst/rx_fifo/fifo_inst/", "rd_ptr_reg_reg", "rd_ptr_gray_reg_reg")
+                        + "}"
         );
         expands.put(
                 "get_cells {core_inst/eth_mac_inst/rx_fifo/fifo_inst/wr_ptr_gray_sync1_reg_reg[*]}",
-                "get_cells {core_inst/eth_mac_inst/rx_fifo/fifo_inst/wr_ptr_gray_sync1_reg_reg[0] " +
-                        "core_inst/eth_mac_inst/rx_fifo/fifo_inst/wr_ptr_gray_sync1_reg_reg[10] " +
-                        "core_inst/eth_mac_inst/rx_fifo/fifo_inst/wr_ptr_gray_sync1_reg_reg[11] " +
-                        "core_inst/eth_mac_inst/rx_fifo/fifo_inst/wr_ptr_gray_sync1_reg_reg[12] " +
-                        "core_inst/eth_mac_inst/rx_fifo/fifo_inst/wr_ptr_gray_sync1_reg_reg[1] " +
-                        "core_inst/eth_mac_inst/rx_fifo/fifo_inst/wr_ptr_gray_sync1_reg_reg[2] " +
-                        "core_inst/eth_mac_inst/rx_fifo/fifo_inst/wr_ptr_gray_sync1_reg_reg[3] " +
-                        "core_inst/eth_mac_inst/rx_fifo/fifo_inst/wr_ptr_gray_sync1_reg_reg[4] " +
-                        "core_inst/eth_mac_inst/rx_fifo/fifo_inst/wr_ptr_gray_sync1_reg_reg[5] " +
-                        "core_inst/eth_mac_inst/rx_fifo/fifo_inst/wr_ptr_gray_sync1_reg_reg[6] " +
-                        "core_inst/eth_mac_inst/rx_fifo/fifo_inst/wr_ptr_gray_sync1_reg_reg[7] " +
-                        "core_inst/eth_mac_inst/rx_fifo/fifo_inst/wr_ptr_gray_sync1_reg_reg[8] " +
-                        "core_inst/eth_mac_inst/rx_fifo/fifo_inst/wr_ptr_gray_sync1_reg_reg[9]}"
+                "get_cells {" + bits("core_inst/eth_mac_inst/rx_fifo/fifo_inst/", "wr_ptr_gray_sync1_reg_reg")
+                        + "}"
         );
         expands.put(
                 "get_cells {core_inst/eth_mac_inst/tx_fifo/fifo_inst/rd_ptr_gray_sync1_reg_reg[*]}",
-                "get_cells {core_inst/eth_mac_inst/tx_fifo/fifo_inst/rd_ptr_gray_sync1_reg_reg[0] " +
-                        "core_inst/eth_mac_inst/tx_fifo/fifo_inst/rd_ptr_gray_sync1_reg_reg[10] " +
-                        "core_inst/eth_mac_inst/tx_fifo/fifo_inst/rd_ptr_gray_sync1_reg_reg[11] " +
-                        "core_inst/eth_mac_inst/tx_fifo/fifo_inst/rd_ptr_gray_sync1_reg_reg[12] " +
-                        "core_inst/eth_mac_inst/tx_fifo/fifo_inst/rd_ptr_gray_sync1_reg_reg[1] " +
-                        "core_inst/eth_mac_inst/tx_fifo/fifo_inst/rd_ptr_gray_sync1_reg_reg[2] " +
-                        "core_inst/eth_mac_inst/tx_fifo/fifo_inst/rd_ptr_gray_sync1_reg_reg[3] " +
-                        "core_inst/eth_mac_inst/tx_fifo/fifo_inst/rd_ptr_gray_sync1_reg_reg[4] " +
-                        "core_inst/eth_mac_inst/tx_fifo/fifo_inst/rd_ptr_gray_sync1_reg_reg[5] " +
-                        "core_inst/eth_mac_inst/tx_fifo/fifo_inst/rd_ptr_gray_sync1_reg_reg[6] " +
-                        "core_inst/eth_mac_inst/tx_fifo/fifo_inst/rd_ptr_gray_sync1_reg_reg[7] " +
-                        "core_inst/eth_mac_inst/tx_fifo/fifo_inst/rd_ptr_gray_sync1_reg_reg[8] " +
-                        "core_inst/eth_mac_inst/tx_fifo/fifo_inst/rd_ptr_gray_sync1_reg_reg[9]}"
+                "get_cells {" + bits("core_inst/eth_mac_inst/tx_fifo/fifo_inst/", "rd_ptr_gray_sync1_reg_reg")
+                        + "}"
         );
         expands.put(
                 "get_cells {{core_inst/eth_mac_inst/tx_fifo/fifo_inst/rd_ptr_reg_reg[*]} " +
                         "{core_inst/eth_mac_inst/tx_fifo/fifo_inst/rd_ptr_gray_reg_reg[*]}}",
-                "get_cells {core_inst/eth_mac_inst/tx_fifo/fifo_inst/rd_ptr_reg_reg[0] " +
-                        "core_inst/eth_mac_inst/tx_fifo/fifo_inst/rd_ptr_reg_reg[10] " +
-                        "core_inst/eth_mac_inst/tx_fifo/fifo_inst/rd_ptr_reg_reg[11] " +
-                        "core_inst/eth_mac_inst/tx_fifo/fifo_inst/rd_ptr_reg_reg[12] " +
-                        "core_inst/eth_mac_inst/tx_fifo/fifo_inst/rd_ptr_reg_reg[1] " +
-                        "core_inst/eth_mac_inst/tx_fifo/fifo_inst/rd_ptr_reg_reg[2] " +
-                        "core_inst/eth_mac_inst/tx_fifo/fifo_inst/rd_ptr_reg_reg[3] " +
-                        "core_inst/eth_mac_inst/tx_fifo/fifo_inst/rd_ptr_reg_reg[4] " +
-                        "core_inst/eth_mac_inst/tx_fifo/fifo_inst/rd_ptr_reg_reg[5] " +
-                        "core_inst/eth_mac_inst/tx_fifo/fifo_inst/rd_ptr_reg_reg[6] " +
-                        "core_inst/eth_mac_inst/tx_fifo/fifo_inst/rd_ptr_reg_reg[7] " +
-                        "core_inst/eth_mac_inst/tx_fifo/fifo_inst/rd_ptr_reg_reg[8] " +
-                        "core_inst/eth_mac_inst/tx_fifo/fifo_inst/rd_ptr_reg_reg[9] " +
-                        "core_inst/eth_mac_inst/tx_fifo/fifo_inst/rd_ptr_gray_reg_reg[0] " +
-                        "core_inst/eth_mac_inst/tx_fifo/fifo_inst/rd_ptr_gray_reg_reg[10] " +
-                        "core_inst/eth_mac_inst/tx_fifo/fifo_inst/rd_ptr_gray_reg_reg[11] " +
-                        "core_inst/eth_mac_inst/tx_fifo/fifo_inst/rd_ptr_gray_reg_reg[12] " +
-                        "core_inst/eth_mac_inst/tx_fifo/fifo_inst/rd_ptr_gray_reg_reg[1] " +
-                        "core_inst/eth_mac_inst/tx_fifo/fifo_inst/rd_ptr_gray_reg_reg[2] " +
-                        "core_inst/eth_mac_inst/tx_fifo/fifo_inst/rd_ptr_gray_reg_reg[3] " +
-                        "core_inst/eth_mac_inst/tx_fifo/fifo_inst/rd_ptr_gray_reg_reg[4] " +
-                        "core_inst/eth_mac_inst/tx_fifo/fifo_inst/rd_ptr_gray_reg_reg[5] " +
-                        "core_inst/eth_mac_inst/tx_fifo/fifo_inst/rd_ptr_gray_reg_reg[6] " +
-                        "core_inst/eth_mac_inst/tx_fifo/fifo_inst/rd_ptr_gray_reg_reg[7] " +
-                        "core_inst/eth_mac_inst/tx_fifo/fifo_inst/rd_ptr_gray_reg_reg[8] " +
-                        "core_inst/eth_mac_inst/tx_fifo/fifo_inst/rd_ptr_gray_reg_reg[9]}"
+                "get_cells {" + bits("core_inst/eth_mac_inst/tx_fifo/fifo_inst/", "rd_ptr_reg_reg", "rd_ptr_gray_reg_reg")
+                        + "}"
         );
         expands.put(
                 "get_cells {core_inst/eth_mac_inst/tx_fifo/fifo_inst/wr_ptr_gray_sync1_reg_reg[*]}",
-                "get_cells {core_inst/eth_mac_inst/tx_fifo/fifo_inst/wr_ptr_gray_sync1_reg_reg[0] " +
-                        "core_inst/eth_mac_inst/tx_fifo/fifo_inst/wr_ptr_gray_sync1_reg_reg[10] " +
-                        "core_inst/eth_mac_inst/tx_fifo/fifo_inst/wr_ptr_gray_sync1_reg_reg[11] " +
-                        "core_inst/eth_mac_inst/tx_fifo/fifo_inst/wr_ptr_gray_sync1_reg_reg[12] " +
-                        "core_inst/eth_mac_inst/tx_fifo/fifo_inst/wr_ptr_gray_sync1_reg_reg[1] " +
-                        "core_inst/eth_mac_inst/tx_fifo/fifo_inst/wr_ptr_gray_sync1_reg_reg[2] " +
-                        "core_inst/eth_mac_inst/tx_fifo/fifo_inst/wr_ptr_gray_sync1_reg_reg[3] " +
-                        "core_inst/eth_mac_inst/tx_fifo/fifo_inst/wr_ptr_gray_sync1_reg_reg[4] " +
-                        "core_inst/eth_mac_inst/tx_fifo/fifo_inst/wr_ptr_gray_sync1_reg_reg[5] " +
-                        "core_inst/eth_mac_inst/tx_fifo/fifo_inst/wr_ptr_gray_sync1_reg_reg[6] " +
-                        "core_inst/eth_mac_inst/tx_fifo/fifo_inst/wr_ptr_gray_sync1_reg_reg[7] " +
-                        "core_inst/eth_mac_inst/tx_fifo/fifo_inst/wr_ptr_gray_sync1_reg_reg[8] " +
-                        "core_inst/eth_mac_inst/tx_fifo/fifo_inst/wr_ptr_gray_sync1_reg_reg[9]}"
+                "get_cells {" + bits("core_inst/eth_mac_inst/tx_fifo/fifo_inst/", "wr_ptr_gray_sync1_reg_reg")
+                        + "}"
         );
         expands.put(
                 "get_cells -quiet {{core_inst/eth_mac_inst/rx_fifo/fifo_inst/wr_ptr_reg_reg[*]} " +
                         "{core_inst/eth_mac_inst/rx_fifo/fifo_inst/wr_ptr_gray_reg_reg[*]} " +
                         "{core_inst/eth_mac_inst/rx_fifo/fifo_inst/wr_ptr_sync_gray_reg_reg[*]}}",
-                "get_cells {core_inst/eth_mac_inst/rx_fifo/fifo_inst/wr_ptr_reg_reg[0] " +
-                        "core_inst/eth_mac_inst/rx_fifo/fifo_inst/wr_ptr_reg_reg[10] " +
-                        "core_inst/eth_mac_inst/rx_fifo/fifo_inst/wr_ptr_reg_reg[11] " +
-                        "core_inst/eth_mac_inst/rx_fifo/fifo_inst/wr_ptr_reg_reg[12] " +
-                        "core_inst/eth_mac_inst/rx_fifo/fifo_inst/wr_ptr_reg_reg[1] " +
-                        "core_inst/eth_mac_inst/rx_fifo/fifo_inst/wr_ptr_reg_reg[2] " +
-                        "core_inst/eth_mac_inst/rx_fifo/fifo_inst/wr_ptr_reg_reg[3] " +
-                        "core_inst/eth_mac_inst/rx_fifo/fifo_inst/wr_ptr_reg_reg[4] " +
-                        "core_inst/eth_mac_inst/rx_fifo/fifo_inst/wr_ptr_reg_reg[5] " +
-                        "core_inst/eth_mac_inst/rx_fifo/fifo_inst/wr_ptr_reg_reg[6] " +
-                        "core_inst/eth_mac_inst/rx_fifo/fifo_inst/wr_ptr_reg_reg[7] " +
-                        "core_inst/eth_mac_inst/rx_fifo/fifo_inst/wr_ptr_reg_reg[8] " +
-                        "core_inst/eth_mac_inst/rx_fifo/fifo_inst/wr_ptr_reg_reg[9] " +
-                        "core_inst/eth_mac_inst/rx_fifo/fifo_inst/wr_ptr_gray_reg_reg[0] " +
-                        "core_inst/eth_mac_inst/rx_fifo/fifo_inst/wr_ptr_gray_reg_reg[10] " +
-                        "core_inst/eth_mac_inst/rx_fifo/fifo_inst/wr_ptr_gray_reg_reg[11] " +
-                        "core_inst/eth_mac_inst/rx_fifo/fifo_inst/wr_ptr_gray_reg_reg[12] " +
-                        "core_inst/eth_mac_inst/rx_fifo/fifo_inst/wr_ptr_gray_reg_reg[1] " +
-                        "core_inst/eth_mac_inst/rx_fifo/fifo_inst/wr_ptr_gray_reg_reg[2] " +
-                        "core_inst/eth_mac_inst/rx_fifo/fifo_inst/wr_ptr_gray_reg_reg[3] " +
-                        "core_inst/eth_mac_inst/rx_fifo/fifo_inst/wr_ptr_gray_reg_reg[4] " +
-                        "core_inst/eth_mac_inst/rx_fifo/fifo_inst/wr_ptr_gray_reg_reg[5] " +
-                        "core_inst/eth_mac_inst/rx_fifo/fifo_inst/wr_ptr_gray_reg_reg[6] " +
-                        "core_inst/eth_mac_inst/rx_fifo/fifo_inst/wr_ptr_gray_reg_reg[7] " +
-                        "core_inst/eth_mac_inst/rx_fifo/fifo_inst/wr_ptr_gray_reg_reg[8] " +
-                        "core_inst/eth_mac_inst/rx_fifo/fifo_inst/wr_ptr_gray_reg_reg[9] " +
-                        "core_inst/eth_mac_inst/rx_fifo/fifo_inst/wr_ptr_sync_gray_reg_reg[0] " +
-                        "core_inst/eth_mac_inst/rx_fifo/fifo_inst/wr_ptr_sync_gray_reg_reg[10] " +
-                        "core_inst/eth_mac_inst/rx_fifo/fifo_inst/wr_ptr_sync_gray_reg_reg[11] " +
-                        "core_inst/eth_mac_inst/rx_fifo/fifo_inst/wr_ptr_sync_gray_reg_reg[12] " +
-                        "core_inst/eth_mac_inst/rx_fifo/fifo_inst/wr_ptr_sync_gray_reg_reg[1] " +
-                        "core_inst/eth_mac_inst/rx_fifo/fifo_inst/wr_ptr_sync_gray_reg_reg[2] " +
-                        "core_inst/eth_mac_inst/rx_fifo/fifo_inst/wr_ptr_sync_gray_reg_reg[3] " +
-                        "core_inst/eth_mac_inst/rx_fifo/fifo_inst/wr_ptr_sync_gray_reg_reg[4] " +
-                        "core_inst/eth_mac_inst/rx_fifo/fifo_inst/wr_ptr_sync_gray_reg_reg[5] " +
-                        "core_inst/eth_mac_inst/rx_fifo/fifo_inst/wr_ptr_sync_gray_reg_reg[6] " +
-                        "core_inst/eth_mac_inst/rx_fifo/fifo_inst/wr_ptr_sync_gray_reg_reg[7] " +
-                        "core_inst/eth_mac_inst/rx_fifo/fifo_inst/wr_ptr_sync_gray_reg_reg[8] " +
-                        "core_inst/eth_mac_inst/rx_fifo/fifo_inst/wr_ptr_sync_gray_reg_reg[9]}"
+                "get_cells {" + bits("core_inst/eth_mac_inst/rx_fifo/fifo_inst/", "wr_ptr_reg_reg", "wr_ptr_gray_reg_reg", "wr_ptr_sync_gray_reg_reg")
+                        + "}"
         );
         expands.put(
                 "get_cells -quiet {{core_inst/eth_mac_inst/tx_fifo/fifo_inst/wr_ptr_reg_reg[*]} " +
                         "{core_inst/eth_mac_inst/tx_fifo/fifo_inst/wr_ptr_gray_reg_reg[*]} " +
                         "{core_inst/eth_mac_inst/tx_fifo/fifo_inst/wr_ptr_sync_gray_reg_reg[*]}}",
-                "get_cells {core_inst/eth_mac_inst/tx_fifo/fifo_inst/wr_ptr_reg_reg[0] " +
-                        "core_inst/eth_mac_inst/tx_fifo/fifo_inst/wr_ptr_reg_reg[10] " +
-                        "core_inst/eth_mac_inst/tx_fifo/fifo_inst/wr_ptr_reg_reg[11] " +
-                        "core_inst/eth_mac_inst/tx_fifo/fifo_inst/wr_ptr_reg_reg[12] " +
-                        "core_inst/eth_mac_inst/tx_fifo/fifo_inst/wr_ptr_reg_reg[1] " +
-                        "core_inst/eth_mac_inst/tx_fifo/fifo_inst/wr_ptr_reg_reg[2] " +
-                        "core_inst/eth_mac_inst/tx_fifo/fifo_inst/wr_ptr_reg_reg[3] " +
-                        "core_inst/eth_mac_inst/tx_fifo/fifo_inst/wr_ptr_reg_reg[4] " +
-                        "core_inst/eth_mac_inst/tx_fifo/fifo_inst/wr_ptr_reg_reg[5] " +
-                        "core_inst/eth_mac_inst/tx_fifo/fifo_inst/wr_ptr_reg_reg[6] " +
-                        "core_inst/eth_mac_inst/tx_fifo/fifo_inst/wr_ptr_reg_reg[7] " +
-                        "core_inst/eth_mac_inst/tx_fifo/fifo_inst/wr_ptr_reg_reg[8] " +
-                        "core_inst/eth_mac_inst/tx_fifo/fifo_inst/wr_ptr_reg_reg[9] " +
-                        "core_inst/eth_mac_inst/tx_fifo/fifo_inst/wr_ptr_gray_reg_reg[0] " +
-                        "core_inst/eth_mac_inst/tx_fifo/fifo_inst/wr_ptr_gray_reg_reg[10] " +
-                        "core_inst/eth_mac_inst/tx_fifo/fifo_inst/wr_ptr_gray_reg_reg[11] " +
-                        "core_inst/eth_mac_inst/tx_fifo/fifo_inst/wr_ptr_gray_reg_reg[12] " +
-                        "core_inst/eth_mac_inst/tx_fifo/fifo_inst/wr_ptr_gray_reg_reg[1] " +
-                        "core_inst/eth_mac_inst/tx_fifo/fifo_inst/wr_ptr_gray_reg_reg[2] " +
-                        "core_inst/eth_mac_inst/tx_fifo/fifo_inst/wr_ptr_gray_reg_reg[3] " +
-                        "core_inst/eth_mac_inst/tx_fifo/fifo_inst/wr_ptr_gray_reg_reg[4] " +
-                        "core_inst/eth_mac_inst/tx_fifo/fifo_inst/wr_ptr_gray_reg_reg[5] " +
-                        "core_inst/eth_mac_inst/tx_fifo/fifo_inst/wr_ptr_gray_reg_reg[6] " +
-                        "core_inst/eth_mac_inst/tx_fifo/fifo_inst/wr_ptr_gray_reg_reg[7] " +
-                        "core_inst/eth_mac_inst/tx_fifo/fifo_inst/wr_ptr_gray_reg_reg[8] " +
-                        "core_inst/eth_mac_inst/tx_fifo/fifo_inst/wr_ptr_gray_reg_reg[9] " +
-                        "core_inst/eth_mac_inst/tx_fifo/fifo_inst/wr_ptr_sync_gray_reg_reg[0] " +
-                        "core_inst/eth_mac_inst/tx_fifo/fifo_inst/wr_ptr_sync_gray_reg_reg[10] " +
-                        "core_inst/eth_mac_inst/tx_fifo/fifo_inst/wr_ptr_sync_gray_reg_reg[11] " +
-                        "core_inst/eth_mac_inst/tx_fifo/fifo_inst/wr_ptr_sync_gray_reg_reg[12] " +
-                        "core_inst/eth_mac_inst/tx_fifo/fifo_inst/wr_ptr_sync_gray_reg_reg[1] " +
-                        "core_inst/eth_mac_inst/tx_fifo/fifo_inst/wr_ptr_sync_gray_reg_reg[2] " +
-                        "core_inst/eth_mac_inst/tx_fifo/fifo_inst/wr_ptr_sync_gray_reg_reg[3] " +
-                        "core_inst/eth_mac_inst/tx_fifo/fifo_inst/wr_ptr_sync_gray_reg_reg[4] " +
-                        "core_inst/eth_mac_inst/tx_fifo/fifo_inst/wr_ptr_sync_gray_reg_reg[5] " +
-                        "core_inst/eth_mac_inst/tx_fifo/fifo_inst/wr_ptr_sync_gray_reg_reg[6] " +
-                        "core_inst/eth_mac_inst/tx_fifo/fifo_inst/wr_ptr_sync_gray_reg_reg[7] " +
-                        "core_inst/eth_mac_inst/tx_fifo/fifo_inst/wr_ptr_sync_gray_reg_reg[8] " +
-                        "core_inst/eth_mac_inst/tx_fifo/fifo_inst/wr_ptr_sync_gray_reg_reg[9]}"
+                "get_cells {" + bits("core_inst/eth_mac_inst/tx_fifo/fifo_inst/", "wr_ptr_reg_reg", "wr_ptr_gray_reg_reg", "wr_ptr_sync_gray_reg_reg")
+                        + "}"
         );
         expands.put(
                 "get_cells -quiet -hier -regexp {.*/sync_reg_reg\\[\\d+\\]} -filter {PARENT == sync_reset_inst}",
@@ -1083,10 +733,10 @@ public class TestXDCParser {
 
         for (ConstraintGroup cg : ConstraintGroup.values()) {
             List<String> sourceText = design.getXDCConstraints(cg);
-            EdifCellLookup<?> lookup = mode.getLookup(netlist);
-            XDCConstraints xdcConstraints = XDCParser.parseXDC(design.getDevice(), sourceText, lookup);
+            EDIFNetlist known = mode.getNetlist(netlist);
+            XDCConstraints xdcConstraints = XDCParser.parseXDC(design.getDevice(), sourceText, known);
             List<String> stringified = xdcConstraints.getAllAsXdc().collect(Collectors.toList());
-            XDCConstraints reparse = XDCParser.parseXDC(design.getDevice(), stringified, lookup);
+            XDCConstraints reparse = XDCParser.parseXDC(design.getDevice(), stringified, known);
             Assertions.assertEquals(new NicerStringifyList<>(stringified), new NicerStringifyList<>(reparse.getAllAsXdc().collect(Collectors.toList())));
         }
 

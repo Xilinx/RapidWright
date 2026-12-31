@@ -406,7 +406,9 @@ public class RouterHelper {
         for (PIP pip : net.getPIPs()) {
             Node end = pip.getEndNode();
             Node start = pip.getStartNode();
-            nodes.add(end);
+            if (end != null) {
+                nodes.add(end);
+            }
             nodes.add(start);
         }
 

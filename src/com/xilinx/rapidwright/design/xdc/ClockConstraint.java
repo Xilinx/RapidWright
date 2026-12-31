@@ -22,6 +22,7 @@
 
 package com.xilinx.rapidwright.design.xdc;
 
+import java.util.Collections;
 import java.util.Locale;
 
 /**
@@ -32,8 +33,15 @@ public class ClockConstraint implements Constraint<ClockConstraint>{
     private double period;
 
     private String portName;
+    /** The edges, as a Tcl list, or null for a rising one at 0 and a falling one after half the period */
+    private final String waveform;
 
     public ClockConstraint(String clockName, double period, String portName) {
+        this(clockName, period, portName, null);
+    }
+
+    ClockConstraint(String clockName, double period, String portName, String waveform) {
+        this.waveform = waveform;
         this.clockName = clockName;
         this.period = period;
         this.portName = portName;
@@ -41,7 +49,7 @@ public class ClockConstraint implements Constraint<ClockConstraint>{
 
     @Override
     public ClockConstraint clone() {
-        return new ClockConstraint(clockName, period, portName);
+        return new ClockConstraint(clockName, period, portName, waveform);
     }
 
     public String getClockName() {
@@ -62,7 +70,10 @@ public class ClockConstraint implements Constraint<ClockConstraint>{
 
     public String asXdc() {
         String periodString = String.format(Locale.US, "%.3f", period);
-        return "create_clock -period "+periodString+" -name "+clockName+" [get_ports "+portName+"]";
+        String waveformString = waveform == null ? "" : " -waveform {" + waveform + "}";
+        return "create_clock -period " + periodString + waveformString
+                + (clockName == null ? "" : " -name " + XDCTools.quotedName(clockName)) + " "
+                + XDCTools.formatObjectQuery("get_ports", Collections.singletonList(portName), true);
     }
 
     public String getPortName() {

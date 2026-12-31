@@ -316,7 +316,18 @@ public class NOCClient implements Serializable {
      */
     public boolean isDDRC() {
         return compType.equals(ComponentType.DDRC)
-            || compType.equals(ComponentType.DDR5E);
+            || compType.equals(ComponentType.DDR5)
+            || compType.equals(ComponentType.DDR5C)
+            || compType.equals(ComponentType.DDR5E)
+            || compType.equals(ComponentType.DDR5X);
+    }
+
+    /**
+     * Checks if this client is a DDR or HBM memory controller, each port of which has a destination ID of its own.
+     * @return True if this is a memory controller with several NoC ports, false otherwise.
+     */
+    boolean isMultiPortMemoryController() {
+        return isDDRC() || compType.equals(ComponentType.HBMMC);
     }
 
     /**

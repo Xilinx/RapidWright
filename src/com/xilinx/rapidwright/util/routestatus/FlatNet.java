@@ -28,6 +28,7 @@ import static com.xilinx.rapidwright.util.routestatus.RouteStatusNetlist.getSite
 import static com.xilinx.rapidwright.util.routestatus.RouteStatusNetlist.hasPhysicalPin;
 import static com.xilinx.rapidwright.util.routestatus.SiteRouting.getSitePinNode;
 import static com.xilinx.rapidwright.util.routestatus.SiteRouting.isClockBufferSite;
+import static com.xilinx.rapidwright.util.routestatus.StaticRouting.keepsSiteRouting;
 
 import java.util.ArrayList;
 import java.util.Collections;
@@ -297,14 +298,15 @@ final class FlatNet extends Connections {
     }
 
     /**
-     * Gets the sites of the placed pins with a physical pin, adding them to the given set
-     * until it has more than one.
+     * Gets the sites of the placed pins of a static net with a physical pin, adding them to the given
+     * set until it has more than one (see {@link StaticRouting#keepsSiteRouting} for the exceptions).
      */
     void addPhysicalPinSites(Design design, Set<SiteInst> sites) {
         if (firstSite == null || sites.size() > 1) {
             return;
         }
-        if (hasPhysicalPin(firstCell, firstPin) && (!multipleSites || hasPhysicalPin(secondCell, secondPin))) {
+        if (hasPhysicalPin(firstCell, firstPin) && !keepsSiteRouting(firstCell)
+                && (!multipleSites || (hasPhysicalPin(secondCell, secondPin) && !keepsSiteRouting(secondCell)))) {
             sites.add(firstSite);
             if (multipleSites) {
                 // Any other site will do
@@ -319,7 +321,7 @@ final class FlatNet extends Connections {
             }
         }
         for (LeafPin pin : getLeafPins(design)) {
-            if (pin.isPlaced() && pin.hasPhysicalPin()) {
+            if (pin.isPlaced() && pin.hasPhysicalPin() && !keepsSiteRouting(pin.cell)) {
                 sites.add(pin.cell.getSiteInst());
                 if (sites.size() > 1) {
                     return;
@@ -509,6 +511,31 @@ final class FlatNet extends Connections {
         return any;
     }
 
+    /**
+     * Checks whether the driver has a physical pin, but none of the loads has (e.g. the write enables
+     * of a block RAM that its data width leaves unused).
+     */
+    boolean hasOnlyUnmappedLoads(Design design) {
+        if (leafDrivers != 1 || leafLoads == 0 || leafInouts > 0 || blackBoxLoads > 0 || hasTopPorts()) {
+            return false;
+        }
+        if (hasPhysicalPin(firstCell, firstPin) && hasPhysicalPin(secondCell, secondPin)) {
+            // At least one of the two is a load
+            return false;
+        }
+        boolean driven = false;
+        for (LeafPin pin : getLeafPins(design)) {
+            if (!pin.isPlaced() || !pin.hasPhysicalPin()) {
+                continue;
+            }
+            if (!pin.isOutput()) {
+                return false;
+            }
+            driven = true;
+        }
+        return driven;
+    }
+
     /** Checks whether any placed load is on a LUT input. */
     boolean hasLoadOnLutInput(Design design) {
         for (LeafPin pin : getLeafPins(design)) {
@@ -519,10 +546,13 @@ final class FlatNet extends Connections {
         return false;
     }
 
-    /** Checks whether any placed load pin is on a BEL pin that is fed from a site pin. */
+    /**
+     * Checks whether any placed load pin of a static net is on a BEL pin that is fed from a site pin (see
+     * {@link StaticRouting#keepsSiteRouting} for the exceptions).
+     */
     boolean hasLoadOnSitePin(Design design) {
         for (LeafPin pin : getLeafPins(design)) {
-            if (pin.isOutput() || !pin.isPlaced()) {
+            if (pin.isOutput() || !pin.isPlaced() || keepsSiteRouting(pin.cell)) {
                 continue;
             }
             for (String physPin : pin.getPhysicalPins()) {

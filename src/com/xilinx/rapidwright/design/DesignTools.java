@@ -1929,7 +1929,14 @@ public class DesignTools {
         for (SitePinInst sinkPin : overrideNetPins ? pins : net.getSinkPins()) {
             nodeSinkPins.add(sinkPin.getConnectedNode());
         }
-        for (PIP pip : net.getPIPs()) {
+        Map<Node, PIP> singleNodeRoutes = new HashMap<>();
+        List<PIP> pips = net.getPIPs();
+        for (int i = 0; i < pips.size(); i++) {
+            PIP pip = pips.get(i);
+            if (NetTools.isSingleNodeRoute(pips, i)) {
+                singleNodeRoutes.put(pip.getStartNode(), pip);
+                continue;
+            }
             Node endNode = pip.isReversed() ? pip.getStartNode() : pip.getEndNode();
             Node startNode = pip.isReversed() ? pip.getEndNode() : pip.getStartNode();
 
@@ -1950,6 +1957,10 @@ public class DesignTools {
             if (p.getSiteInst() == null || p.getSite() == null) continue;
             if (!overrideNetPins && p.getNet() != net) continue;
             Node sink = p.getConnectedNode();
+            PIP singleNodeRoute = singleNodeRoutes.get(sink);
+            if (singleNodeRoute != null) {
+                toRemove.add(singleNodeRoute);
+            }
             Integer fanoutCount = fanout.get(sink);
             if (fanoutCount == null) {
                 // Pin is not routed
@@ -3865,9 +3876,13 @@ public class DesignTools {
             netToPIPs.put(net, new HashSet<>());
             Map<Node,PIP> nodeToDriverPIP = new HashMap<>();
             List<PIP> biPIPs = new ArrayList<>();
-            for (PIP pip : net.getPIPs()) {
+            List<PIP> pips = net.getPIPs();
+            for (int i = 0; i < pips.size(); i++) {
+                PIP pip = pips.get(i);
                 if (pip.isBidirectional()) {
                     biPIPs.add(pip);
+                } else if (NetTools.isSingleNodeRoute(pips, i)) {
+                    nodeToDriverPIP.putIfAbsent(pip.getStartNode(), pip);
                 } else {
                     nodeToDriverPIP.put(pip.getEndNode(), pip);
                 }
@@ -3897,6 +3912,12 @@ public class DesignTools {
                     Set<PIP> allPIPs = netToPIPs.get(net);
                     // This SitePinInst connects to a static net. Trace and collect all the PIPs to a source.
                     Node node = sitePinInst.getConnectedNode();
+                    PIP lastPIP = nodeToDriverPIP.get(node);
+                    if (lastPIP != null && lastPIP.isEndWireNull()) {
+                        // The pin is hard-wired: there is no source to trace back to
+                        allPIPs.add(lastPIP);
+                        continue;
+                    }
                     SitePin sitePin = node.getSitePin();
                     // Backtrack through routing nodes (no SitePin)
                     while ((sitePin == null) || sitePin.isInput()) {
@@ -5692,6 +5713,20 @@ public class DesignTools {
         for (SitePinInst spi : net.getPins()) {
             Node node = spi.getConnectedNode();
             node2spi.put(node, spi);
+        }
+
+        List<PIP> pips = net.getPIPs();
+        for (int i = 0; i < pips.size(); i++) {
+            PIP pip = pips.get(i);
+            if (NetTools.isSingleNodeRoute(pips, i) && pip.getStartNode().isTied()) {
+                // A hard-wired sink pin is routed by its node alone
+                SitePinInst spi = node2spi.get(pip.getStartNode());
+                if (spi != null && !spi.isOutPin()) {
+                    node2spi.remove(pip.getStartNode());
+                    spi.setRouted(true);
+                    numUnroutedSinkPins--;
+                }
+            }
         }
 
         Queue<NetTools.NodeTree> queue = new ArrayDeque<>();

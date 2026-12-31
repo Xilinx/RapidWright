@@ -95,6 +95,15 @@ public final class ClockNodeDelayModel {
                 c = DATA_CLASS;
             } else {
                 int idx = name == null ? -1 : params.getClassIndex(name);
+                if (idx < 0 && name != null && name.startsWith("CLK_VDISTR_")) {
+                    // Fallback when a timing data set omits higher-level vertical distribution
+                    // spine classes (e.g. CLK_VDISTR_LVL2): use the closest vertical distribution
+                    // spine class present in the parameters rather than 0 ps.
+                    idx = params.getClassIndex("CLK_VDISTR_LVL1");
+                    if (idx < 0) {
+                        idx = params.getClassIndex("CLK_VDISTR");
+                    }
+                }
                 if (idx < 0) {
                     unknownClasses.add(String.valueOf(name));
                     c = UNKNOWN_CLASS;

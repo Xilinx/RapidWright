@@ -142,6 +142,11 @@ public class EDIFNetlist extends EDIFName {
     public static final EDIFPropertyValue DEFAULT_PROP_VALUE = new EDIFPropertyValue(IOStandard.DEFAULT.name(), EDIFValueType.STRING);
 
     static {
+        // Pseudo differential standards, driven by two single ended buffers. The true differential
+        // ones (LVDS, LVDS_25, SUB_LVDS, RSDS_25, TMDS_33, MINI_LVDS_25, PPDS_25) and MIPI_DPHY_DCI
+        // have a differential driver. LVDS15, MIPI_DPHY and DIFF_LVSTL* are in the list for the XP5IO
+        // banks of UltraScale+ devices, whose differential outputs have two drivers (Versal, where
+        // they differ, is not in this map).
         EnumSet<IOStandard> obufExpansion = EnumSet.of(
                                                 IOStandard.BLVDS_25,
                                                 IOStandard.DEFAULT,
@@ -152,9 +157,17 @@ public class EDIFNetlist extends EDIFName {
                                                 IOStandard.DIFF_HSTL_I_DCI_12,
                                                 IOStandard.DIFF_HSTL_I_DCI_18,
                                                 IOStandard.DIFF_HSTL_II,
+                                                IOStandard.DIFF_HSTL_II_DCI,
+                                                IOStandard.DIFF_HSTL_II_DCI_18,
+                                                IOStandard.DIFF_HSTL_II_T_DCI,
+                                                IOStandard.DIFF_HSTL_II_T_DCI_18,
                                                 IOStandard.DIFF_HSTL_II_18,
                                                 IOStandard.DIFF_HSUL_12,
                                                 IOStandard.DIFF_HSUL_12_DCI,
+                                                IOStandard.DIFF_LVSTL055_11,
+                                                IOStandard.DIFF_LVSTL05_10,
+                                                IOStandard.DIFF_LVSTL06_12,
+                                                IOStandard.DIFF_LVSTL_11,
                                                 IOStandard.DIFF_MOBILE_DDR,
                                                 IOStandard.DIFF_POD10,
                                                 IOStandard.DIFF_POD10_DCI,
@@ -162,18 +175,24 @@ public class EDIFNetlist extends EDIFName {
                                                 IOStandard.DIFF_POD12_DCI,
                                                 IOStandard.DIFF_SSTL12,
                                                 IOStandard.DIFF_SSTL12_DCI,
+                                                IOStandard.DIFF_SSTL12_T_DCI,
                                                 IOStandard.DIFF_SSTL135,
                                                 IOStandard.DIFF_SSTL135_DCI,
                                                 IOStandard.DIFF_SSTL135_II,
                                                 IOStandard.DIFF_SSTL135_R,
+                                                IOStandard.DIFF_SSTL135_T_DCI,
                                                 IOStandard.DIFF_SSTL15,
                                                 IOStandard.DIFF_SSTL15_DCI,
                                                 IOStandard.DIFF_SSTL15_II,
                                                 IOStandard.DIFF_SSTL15_R,
+                                                IOStandard.DIFF_SSTL15_T_DCI,
                                                 IOStandard.DIFF_SSTL18_I,
                                                 IOStandard.DIFF_SSTL18_I_DCI,
                                                 IOStandard.DIFF_SSTL18_II,
-                                                IOStandard.MIPI_DPHY_DCI
+                                                IOStandard.DIFF_SSTL18_II_DCI,
+                                                IOStandard.DIFF_SSTL18_II_T_DCI,
+                                                IOStandard.LVDS15,
+                                                IOStandard.MIPI_DPHY
                                             );
 
         macroExpandExceptionMap = new HashMap<>();

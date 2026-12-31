@@ -701,6 +701,10 @@ public class PartialRouter extends RWRoute {
                 boolean startAdded = nodes.add(start);
                 boolean startPreserved = routingGraph.unpreserve(start);
                 assert(startAdded == startPreserved);
+                if (end == null) {
+                    // A PIP with only a start node (see preserveNet())
+                    continue;
+                }
 
                 boolean endAdded = nodes.add(end);
                 boolean endPreserved = routingGraph.unpreserve(end);
@@ -723,14 +727,17 @@ public class PartialRouter extends RWRoute {
 
                 if (pip.isPIPFixed()) {
                     // Do not unpreserve locked nodes
-                    RouteNode rend = routingGraph.getNode(end);
-                    assert(rend == null);
+                    assert(end == null || routingGraph.getNode(end) == null);
                     continue;
                 }
 
                 boolean startAdded = nodes.add(start);
                 boolean startPreserved = routingGraph.unpreserve(start);
                 assert(startAdded == startPreserved);
+                if (end == null) {
+                    // A PIP with only a start node (see preserveNet())
+                    continue;
+                }
 
                 boolean endAdded = nodes.add(end);
                 boolean endPreserved = routingGraph.unpreserve(end);

@@ -27,7 +27,7 @@
  * <ul>
  * <li>{@link com.xilinx.rapidwright.timing.clock.TimingConstraints}: the clock-related XDC constraints
  * (clocks, generated clocks, clock groups, path exceptions, uncertainty, jitter, clock latency and
- * case analysis), read by a small Tcl interpreter ({@link com.xilinx.rapidwright.timing.clock.XdcInterpreter}).</li>
+ * case analysis), read by a small Tcl interpreter ({@link com.xilinx.rapidwright.design.xdc.XdcInterpreter}).</li>
  * <li>{@link com.xilinx.rapidwright.timing.clock.ClockNetwork}: the clocks propagated through the
  * netlist to the clock pins, with the clocks that clock buffers, generators (MMCM, PLL, XPLL, X5PLL,
  * DPLL), dividers and GT transceivers derive, as Vivado names and aligns them.</li>

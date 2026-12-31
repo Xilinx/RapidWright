@@ -46,6 +46,7 @@ import static com.xilinx.rapidwright.util.routestatus.NodeKeys.nodeKey;
 import static com.xilinx.rapidwright.util.routestatus.NodeKeys.sortedDistinct;
 import static com.xilinx.rapidwright.util.routestatus.SitePinClaims.getStaleSitePinKeys;
 import static com.xilinx.rapidwright.util.routestatus.SiteRouting.MAX_SITE_ROUTING_DEPTH;
+import static com.xilinx.rapidwright.util.routestatus.SiteRouting.getSitePinNode;
 import static com.xilinx.rapidwright.util.routestatus.SiteRouting.getSitePinNodes;
 import static com.xilinx.rapidwright.util.routestatus.SiteRouting.hasStaleSitePin;
 import static com.xilinx.rapidwright.util.routestatus.SiteRouting.isBlockRamSite;
@@ -600,10 +601,13 @@ public final class RouteStatusEngine {
 
     /**
      * Checks whether a static net (0 for GND, 1 for VCC) needs routing: if its loads are not all in
-     * one site, or any is fed from a site pin. (Loads that the site routing of GND ties off inside
-     * their site, e.g. at an optional inverter, do not count.)
+     * one site, or any is fed from a site pin or is a top level port. (Loads that the site routing of GND
+     * ties off inside their site, e.g. at an optional inverter, do not count.)
      */
     private boolean staticNeedsRouting(int t) {
+        if (staticFlats.get(t).stream().anyMatch((flat) -> flat.placedPortLoads > 0)) {
+            return true;
+        }
         if (t == 0 && entries.nets.get(staticEntry[0]) != null && !entries.nets.get(staticEntry[0]).getSiteInsts().isEmpty()) {
             return gndLoadsNeedRouting();
         }
@@ -626,7 +630,7 @@ public final class RouteStatusEngine {
         SiteInst site = null;
         for (FlatNet flat : staticFlats.get(0)) {
             for (LeafPin pin : flat.getLeafPins(design)) {
-                if (pin.isOutput() || !pin.isPlaced()) {
+                if (pin.isOutput() || !pin.isPlaced() || StaticRouting.keepsSiteRouting(pin.cell)) {
                     continue;
                 }
                 SiteInst si = pin.cell.getSiteInst();
@@ -1061,7 +1065,10 @@ public final class RouteStatusEngine {
                 && design.getDevice().getSeries() == Series.Versal) {
             // (in Versal devices, GND is tied off at optional inverters: their site pins need no
             // routing)
-            usesInputSitePin = hasSitePinNotToInverter(net);
+            usesInputSitePin = hasRoutableSitePinNotToInverter(net);
+        } else if (usesInputSitePin && net != null && net.isStaticNet()) {
+            usesInputSitePin = Arrays.stream(entries.sitePinKeys[entry])
+                    .anyMatch((key) -> StaticRouting.needsRouting(NodeKeys.getNode(key, design.getDevice())));
         }
         if (has(s, UNPLACED)) {
             // A net with some unplaced pins is reported as such instead of being routed, unrouted or
@@ -1080,10 +1087,8 @@ public final class RouteStatusEngine {
                 // clock dividers, see VersalRules.isLeafClockClearPin())
                 return s | NOLOADS;
             }
-            if (flat != null && flat.multipleSites && flat.secondCell != null
-                    && flat.secondCell.getType().startsWith("RAMB")
-                    && flat.leafLoads == 1 && flat.leafDrivers == 1) {
-                // An unused (unmapped) block RAM pin in another site is not a load
+            if (flat != null && flat.hasOnlyUnmappedLoads(design)) {
+                // Unused (unmapped) pins, e.g. of a block RAM, are not loads
                 return s | NOLOADS;
             }
             return s | INTRASITE;
@@ -1091,21 +1096,27 @@ public final class RouteStatusEngine {
         return s | UNROUTED;
     }
 
-    /** Checks whether the site routing of a net enters a site at a site pin that does not only feed inverters. */
-    private static boolean hasSitePinNotToInverter(Net net) {
+    /**
+     * Checks whether the site routing of GND enters a site at a site pin that needs routing (see
+     * {@link StaticRouting#needsRouting}) and does not only feed inverters.
+     */
+    private static boolean hasRoutableSitePinNotToInverter(Net net) {
         for (SiteInst si : net.getSiteInsts()) {
             for (String siteWire : si.getSiteWiresFromNet(net)) {
-                boolean fromSitePin = false;
+                BELPin sitePort = null;
                 boolean toInverterOnly = true;
                 for (BELPin pin : si.getSiteWirePins(siteWire)) {
                     if (pin.isSitePort()) {
-                        fromSitePin |= pin.isOutput();
+                        sitePort = pin.isOutput() ? pin : sitePort;
                     } else if (pin.isInput() && !pin.getBELName().contains("INV")) {
                         toInverterOnly = false;
                     }
                 }
-                if (fromSitePin && !toInverterOnly) {
-                    return true;
+                if (sitePort != null && !toInverterOnly) {
+                    Node node = getSitePinNode(si, sitePort.getName());
+                    if (node == null || StaticRouting.needsRouting(node)) {
+                        return true;
+                    }
                 }
             }
         }
@@ -1171,8 +1182,15 @@ public final class RouteStatusEngine {
         if (graph.reachedSinks < graph.sinks && sitePinKeys != null) {
             // Site routing is sometimes left behind (e.g. static ties for LUT pins, or where routing
             // bounces through a site pin) where no placed cell uses it: such site pins are not loads
-            long[] staleSitePinKeys = getStaleSitePinKeys(net, aliases, isStatic ? net.getType() : null);
-            graph.analyze(net, aliases, isStatic, sitePinKeys, staleSitePinKeys, partitionPinKeys, placedSource);
+            long[] notLoads = getStaleSitePinKeys(net, aliases, isStatic ? net.getType() : null);
+            if (isStatic) {
+                // Neither are unrouted site pins that no constant can be routed to
+                long[] unroutable = Arrays.stream(sitePinKeys).filter((key) -> !graph.contains(key)
+                        && !StaticRouting.needsRouting(NodeKeys.getNode(key, design.getDevice()))).toArray();
+                notLoads = concat(notLoads, unroutable);
+                notLoads = sortedDistinct(notLoads, notLoads.length);
+            }
+            graph.analyze(net, aliases, isStatic, sitePinKeys, notLoads, partitionPinKeys, placedSource);
         } else if (graph.leafSinks != null && hasStaleSitePin(net, aliases, graph.leafSinks)) {
             // Neither is a site pin (even with a SitePinInst) where routing ends, if the net's site
             // routing from it reaches no placed cell: the routing to it is an antenna
