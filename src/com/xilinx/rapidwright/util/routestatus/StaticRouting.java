@@ -299,7 +299,8 @@ final class StaticRouting {
         boolean slice = Utils.isSLICE(si);
         int ties = 0;
         for (Cell cell : si.getCells()) {
-            if (cell.isRoutethru() || cell.getBEL() == null || cell.getType() == null) {
+            if (cell.isRoutethru() || cell.getBEL() == null || cell.getType() == null
+                    || Cell.LOCKED.equals(cell.getName())) {
                 continue;
             }
             if (slice && !routesVccInSlices && (cell.getBEL().getName().endsWith("5LUT")
@@ -367,16 +368,12 @@ final class StaticRouting {
 
     /** Gets the type of the flat net that a net is part of, visiting each flat net only once (as they may be huge) */
     private NetType getFlatNetType(EDIFHierNet net) {
-        NetType type = flatNetTypes.get(net);
+        NetType type = getNetType(net);
+        type = (type == NetType.WIRE) ? flatNetTypes.get(net) : type;
         if (type == null) {
             List<EDIFHierNet> segments = RouteStatusNetlist.getSegments(net);
-            type = NetType.WIRE;
-            for (EDIFHierNet segment : segments) {
-                if (segment.getNet().isGND() || segment.getNet().isVCC()) {
-                    type = segment.getNet().isVCC() ? NetType.VCC : NetType.GND;
-                    break;
-                }
-            }
+            type = segments.stream().map(StaticRouting::getNetType).filter(NetType::isStaticNetType).findFirst()
+                    .orElse(NetType.WIRE);
             for (EDIFHierNet segment : segments) {
                 flatNetTypes.put(segment, type);
             }
@@ -384,16 +381,21 @@ final class StaticRouting {
         return type;
     }
 
+    private static NetType getNetType(EDIFHierNet net) {
+        return net.getNet().isVCC() ? NetType.VCC : net.getNet().isGND() ? NetType.GND : NetType.WIRE;
+    }
+
     /**
      * Checks whether the site pin that leads to a BEL pin needs routing, but neither has it nor is used.
-     * @param constant The net of the site routing from the site pin to the cell, or null if there is none. The site
-     *                 pin may be used by it if it is GND or VCC.
+     * @param cellNet The net on the pin of the cell, or null if there is none. If it is GND or VCC, the site pin may
+     *                be used by a constant (the other one if there is an optional inverter in between).
      */
-    private boolean isMissingAtSitePin(SiteInst si, BELPin belPin, boolean orTied, Net constant) {
+    private boolean isMissingAtSitePin(SiteInst si, BELPin belPin, boolean orTied, Net cellNet) {
         // (inverters with more than two inputs have no known non-inverting pin)
         String sitePin = (belPin == null) ? null : belPin.getConnectedSitePinName();
-        if (sitePin == null || si.getNetFromSiteWire(sitePin) != constant || (constant != null && !constant.isStaticNet())
-                || (constant == null && si.getSitePinInst(sitePin) != null)) {
+        Net net = (sitePin == null) ? null : si.getNetFromSiteWire(sitePin);
+        if (sitePin == null || (cellNet == null ? net != null || si.getSitePinInst(sitePin) != null
+                : net == null || !net.isStaticNet() || !cellNet.isStaticNet())) {
             return false;
         }
         Node node = SiteRouting.getSitePinNode(si, sitePin);

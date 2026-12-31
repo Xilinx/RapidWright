@@ -1928,12 +1928,20 @@ public class TestReportRouteStatus {
         Design design = createLibraryTies("xcsu200p-nbva1089-1-e", constant, type, bel, "", true);
         Cell cell = design.getCell("tied");
         SiteInst si = cell.getSiteInst();
-        for (String pin : CellPinStaticDefaults.getCellPinDefaultsMap().get(design.getSeries()).get(type).keySet()) {
-            BELPin belPin = cell.getBEL().getPin(cell.getPhysicalPinMapping(pin) == null ? pin : cell.getPhysicalPinMapping(pin));
-            // (all of these inputs are on VCC at the site pin, some of them inverted)
+        for (Map.Entry<String, NetType> e : CellPinStaticDefaults.getCellPinDefaultsMap().get(design.getSeries()).get(type).entrySet()) {
+            String physPin = cell.getPhysicalPinMapping(e.getKey());
+            BELPin belPin = cell.getBEL().getPin(physPin == null ? e.getKey() : physPin);
+            // (all of these inputs are on VCC at the site pin, and inverted for GND)
             BELPin source = belPin.getSourcePin();
-            BELPin sitePin = source.isSitePort() ? source : source.getBEL().getNonInvertingPin().getSourcePin();
-            Assertions.assertTrue(si.routeIntraSiteNet(design.getVccNet(), sitePin, belPin), pin);
+            if (e.getValue() == NetType.GND) {
+                BELPin inverting = source.getBEL().getInvertingPin();
+                Assertions.assertTrue(si.routeIntraSiteNet(design.getVccNet(), inverting.getSourcePin(), inverting), e.getKey());
+                si.addSitePIP(source.getBELName(), inverting.getName());
+                Assertions.assertTrue(si.routeIntraSiteNet(design.getGndNet(), source, belPin), e.getKey());
+            } else {
+                BELPin sitePin = source.isSitePort() ? source : source.getBEL().getNonInvertingPin().getSourcePin();
+                Assertions.assertTrue(si.routeIntraSiteNet(design.getVccNet(), sitePin, belPin), e.getKey());
+            }
         }
         ReportRouteStatusResult rrs = ReportRouteStatus.reportRouteStatus(design, true);
         String netName = constant.equals("GND") ? Net.GND_NET : Net.VCC_NET;
