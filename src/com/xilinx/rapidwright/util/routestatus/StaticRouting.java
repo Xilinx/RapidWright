@@ -432,11 +432,17 @@ final class StaticRouting {
 
     private int findLibraryTie(Cell cell, String pin, NetType constant) {
         SiteInst si = cell.getSiteInst();
+        String type = cell.getType();
+        int defaultTie = (constant == NetType.VCC) ? VCC_TIE : GND_TIE;
+        // Vivado also connects the inputs of clock buffers to the net of their default, and the clocks of
+        // block RAMs to VCC (which is inverted in the site), even if they are routed already
+        boolean clockBuffer = type.startsWith("BUFG") && !type.equals("BUFG_GT_SYNC");
+        int ties = clockBuffer ? netTie(defaultTie)
+                : (type.matches("(RAMB|FIFO).*") && pin.contains("CLK")) ? netTie(VCC_TIE) : 0;
         Set<String> physPins = cell.getAllPhysicalPinMappings(pin);
         if (physPins == null || physPins.isEmpty()) {
             physPins = Collections.singleton(pin);
         }
-        int ties = 0;
         for (String physPin : physPins) {
             BELPin belPin = cell.getBEL().getPin(physPin);
             if (belPin == null) {
@@ -447,16 +453,8 @@ final class StaticRouting {
                     si.getNetFromSiteWire(belPin.getSiteWireName()))) {
                 continue;
             }
-            int tie = (inverter != null || constant == NetType.VCC) ? VCC_TIE : GND_TIE;
-            ties |= tie;
-            // Vivado also connects the inputs of clock buffers (those behind an inverter to both the net
-            // of their default and VCC), and the clocks of block RAMs
-            if (cell.getType().startsWith("BUFG")) {
-                int defaultTie = (constant == NetType.VCC) ? VCC_TIE : GND_TIE;
-                ties |= defaultTie | netTie(defaultTie);
-            } else if (cell.getType().matches("(RAMB|FIFO).*") && pin.contains("CLK")) {
-                ties |= netTie(tie);
-            }
+            // (clock buffers need both the net of the default and VCC if there is an inverter)
+            ties |= ((inverter != null) ? VCC_TIE : defaultTie) | (clockBuffer ? defaultTie : 0);
         }
         return ties;
     }

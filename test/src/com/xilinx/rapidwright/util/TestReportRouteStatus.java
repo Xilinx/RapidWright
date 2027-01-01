@@ -70,6 +70,7 @@ import java.util.EnumSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
 public class TestReportRouteStatus {
@@ -1946,6 +1947,45 @@ public class TestReportRouteStatus {
         ReportRouteStatusResult rrs = ReportRouteStatus.reportRouteStatus(design, true);
         String netName = constant.equals("GND") ? Net.GND_NET : Net.VCC_NET;
         assertNetStatuses(rrs, new String[]{netName + "=HAS_ROUTING," + expected});
+    }
+
+    /**
+     * A clock buffer alone in a design, with the given ones of its unconnected inputs routed (all from VCC, inverted
+     * in the site for GND). Vivado connects all of them in the netlist, so that it reports GND and VCC even if they
+     * have no other loads. The statuses are those that Vivado gives.
+     */
+    @ParameterizedTest
+    @CsvSource({
+            "BUFGCE_DIV,BUFGCE_DIV_X0Y15/BUFGCE_DIV,CE CLR,INTRASITE,'HAS_ROUTING,ROUTED'",
+            "BUFGCE_DIV,BUFGCE_DIV_X0Y15/BUFGCE_DIV,CLR,INTRASITE,'HAS_ROUTING,PARTIAL'",
+            "BUFGCE_DIV,BUFGCE_DIV_X0Y15/BUFGCE_DIV,CE,UNROUTED,'HAS_ROUTING,PARTIAL'",
+            "BUFGCE_DIV,BUFGCE_DIV_X0Y15/BUFGCE_DIV,'',UNROUTED,UNROUTED",
+            "BUFGCE,BUFGCE_HDIO_X3Y7/BUFCE,CE,,'HAS_ROUTING,ROUTED'",
+            "BUFGCE,BUFGCE_HDIO_X3Y7/BUFCE,'',,UNROUTED",
+            // (the clocks of block RAMs are connected to VCC)
+            "RAMB36E2,RAMB36_X3Y47/RAMB36E2,'',,UNROUTED",
+    })
+    public void testReportRouteStatusRoutedClockBufferDefaults(Unisim type, String bel, String routedPins, String gnd,
+                                                               String vcc) {
+        Design design = new Design("clock_buffer", "xcsu200p-nbva1089-1-e");
+        Cell cell = design.createAndPlaceCell("buffer", type, bel);
+        SiteInst si = cell.getSiteInst();
+        for (String pin : routedPins.isEmpty() ? new String[0] : routedPins.split(" ")) {
+            String physPin = cell.getPhysicalPinMapping(pin);
+            BELPin belPin = cell.getBEL().getPin(physPin == null ? pin : physPin);
+            BELPin sitePin = belPin.getSourcePin().getBEL().getNonInvertingPin().getSourcePin();
+            Assertions.assertTrue(si.routeIntraSiteNet(design.getVccNet(), sitePin, belPin), pin);
+            design.getVccNet().createPin(sitePin.getBELName(), si);
+        }
+        if (!routedPins.isEmpty()) {
+            RWRoute.routeDesignFullNonTimingDriven(design);
+        }
+        Map<String, EnumSet<NetRouteStatus>> statuses = ReportRouteStatus.reportRouteStatus(design, true).getNetStatuses();
+        for (String[] e : new String[][]{{Net.GND_NET, gnd}, {Net.VCC_NET, vcc}}) {
+            EnumSet<NetRouteStatus> expected = (e[1] == null) ? null : Arrays.stream(e[1].split(","))
+                    .map(NetRouteStatus::valueOf).collect(Collectors.toCollection(() -> EnumSet.noneOf(NetRouteStatus.class)));
+            Assertions.assertEquals(expected, statuses.get(e[0]), e[0]);
+        }
     }
 
     /** VCC on a LUT needs no routing, unless the design has a flip-flop (except in 7-series) or a 5-input LUT. */
