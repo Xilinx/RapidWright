@@ -23,6 +23,7 @@
 package com.xilinx.rapidwright.util;
 
 import com.xilinx.rapidwright.design.Cell;
+import com.xilinx.rapidwright.design.CellPinStaticDefaults;
 import com.xilinx.rapidwright.design.Design;
 import com.xilinx.rapidwright.design.DesignTools;
 import com.xilinx.rapidwright.design.Net;
@@ -69,6 +70,7 @@ import java.util.EnumSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
 public class TestReportRouteStatus {
@@ -1874,6 +1876,172 @@ public class TestReportRouteStatus {
             Assertions.assertTrue(cell.getSiteInst().routeIntraSiteNet(net,
                     site.getBEL(pin.getConnectedSitePinName()).getPins()[0], pin));
         }
+    }
+
+    /**
+     * Placed cells with unconnected inputs, and with inputs on GND or VCC without site routing. Vivado ties
+     * inputs with a library default when it opens the design, and wants these ties routed. The statuses are
+     * those that Vivado gives.
+     */
+    @ParameterizedTest
+    @CsvSource({
+            // Only placed, next to routing of the constant: the default at the site pin, VCC if inverted
+            "xcsu200p-nbva1089-1-e,GND,DSP_M_DATA,DSP48E2_X0Y10/DSP_M_DATA,'',true,PARTIAL",
+            "xcsu200p-nbva1089-1-e,VCC,DSP_M_DATA,DSP48E2_X0Y10/DSP_M_DATA,'',true,PARTIAL",
+            "xcsu200p-nbva1089-1-e,GND,FDRE,SLICE_X50Y50/AFF,'',true,ROUTED",
+            "xcsu200p-nbva1089-1-e,VCC,FDRE,SLICE_X50Y50/AFF,'',true,PARTIAL",
+            "xcsu200p-nbva1089-1-e,GND,LUT6,SLICE_X50Y50/A6LUT,'',true,ROUTED",
+            "xcsu200p-nbva1089-1-e,GND,CARRY8,SLICE_X50Y50/CARRY8,'',true,ROUTED",
+            // An input on GND or VCC in a slice
+            "xcsu200p-nbva1089-1-e,GND,LUT1,SLICE_X50Y50/A6LUT,I0,false,INTRASITE",
+            "xcsu200p-nbva1089-1-e,GND,LUT2,SLICE_X50Y50/A6LUT,I0 I1,false,INTRASITE",
+            "xcsu200p-nbva1089-1-e,GND,LUT2,SLICE_X50Y50/A6LUT,I0,false,UNROUTED",
+            "xcsu200p-nbva1089-1-e,GND,FDRE,SLICE_X50Y50/AFF,D,false,INTRASITE",
+            "xcsu200p-nbva1089-1-e,GND,FDRE,SLICE_X50Y50/AFF,R,false,UNROUTED",
+            "xcsu200p-nbva1089-1-e,VCC,FDRE,SLICE_X50Y50/AFF,D,false,UNROUTED",
+            "xcsu200p-nbva1089-1-e,GND,CARRY8,SLICE_X50Y50/CARRY8,DI[0],false,INTRASITE",
+            "xcvc1902-vsvd1760-2MP-e-S,GND,LUT1,SLICE_X100Y100/A6LUT,I0,false,INTRASITE",
+            "xcvc1902-vsvd1760-2MP-e-S,VCC,LUT1,SLICE_X100Y100/A6LUT,I0,false,INTRASITE",
+            "xcvc1902-vsvd1760-2MP-e-S,VCC,LUT2,SLICE_X100Y100/A6LUT,I0,false,UNROUTED",
+            "xcvc1902-vsvd1760-2MP-e-S,GND,FDRE,SLICE_X100Y100/AFF,D,false,INTRASITE",
+            "xcvc1902-vsvd1760-2MP-e-S,GND,FDRE,SLICE_X100Y100/AFF,R,false,UNROUTED",
+            "xcvc1902-vsvd1760-2MP-e-S,VCC,FDRE,SLICE_X100Y100/AFF,D,false,UNROUTED",
+    })
+    public void testReportRouteStatusLibraryTies(String part, String constant, Unisim type, String bel, String pins,
+                                                 boolean routed, NetRouteStatus expected) {
+        Design design = createLibraryTies(part, constant, type, bel, pins, routed);
+        ReportRouteStatusResult rrs = ReportRouteStatus.reportRouteStatus(design, true);
+        String netName = constant.equals("GND") ? Net.GND_NET : Net.VCC_NET;
+        assertNetStatuses(rrs, new String[]{netName + (routed ? "=HAS_ROUTING," : "=") + expected});
+    }
+
+    /** Site routing of the library default to unconnected inputs is no tie, if no routing leads to the site pins. */
+    @ParameterizedTest
+    @CsvSource({
+            "GND,BUFGCE_DIV,BUFGCE_DIV_X0Y15/BUFGCE_DIV,PARTIAL",
+            "VCC,BUFGCE_DIV,BUFGCE_DIV_X0Y15/BUFGCE_DIV,PARTIAL",
+            "GND,BUFGCE,BUFGCE_HDIO_X3Y7/BUFCE,ROUTED",
+            "VCC,BUFGCE,BUFGCE_HDIO_X3Y7/BUFCE,PARTIAL",
+            "GND,FDRE,SLICE_X50Y50/AFF,ROUTED",
+            "VCC,FDRE,SLICE_X50Y50/AFF,PARTIAL",
+    })
+    public void testReportRouteStatusSiteRoutedLibraryTies(String constant, Unisim type, String bel, NetRouteStatus expected) {
+        Design design = createLibraryTies("xcsu200p-nbva1089-1-e", constant, type, bel, "", true);
+        Cell cell = design.getCell("tied");
+        SiteInst si = cell.getSiteInst();
+        for (Map.Entry<String, NetType> e : CellPinStaticDefaults.getCellPinDefaultsMap().get(design.getSeries()).get(type).entrySet()) {
+            String physPin = cell.getPhysicalPinMapping(e.getKey());
+            BELPin belPin = cell.getBEL().getPin(physPin == null ? e.getKey() : physPin);
+            // (all of these inputs are on VCC at the site pin, and inverted for GND)
+            BELPin source = belPin.getSourcePin();
+            if (e.getValue() == NetType.GND) {
+                BELPin inverting = source.getBEL().getInvertingPin();
+                Assertions.assertTrue(si.routeIntraSiteNet(design.getVccNet(), inverting.getSourcePin(), inverting), e.getKey());
+                si.addSitePIP(source.getBELName(), inverting.getName());
+                Assertions.assertTrue(si.routeIntraSiteNet(design.getGndNet(), source, belPin), e.getKey());
+            } else {
+                BELPin sitePin = source.isSitePort() ? source : source.getBEL().getNonInvertingPin().getSourcePin();
+                Assertions.assertTrue(si.routeIntraSiteNet(design.getVccNet(), sitePin, belPin), e.getKey());
+            }
+        }
+        ReportRouteStatusResult rrs = ReportRouteStatus.reportRouteStatus(design, true);
+        String netName = constant.equals("GND") ? Net.GND_NET : Net.VCC_NET;
+        assertNetStatuses(rrs, new String[]{netName + "=HAS_ROUTING," + expected});
+    }
+
+    /**
+     * A clock buffer alone in a design, with the given ones of its unconnected inputs routed (all from VCC, inverted
+     * in the site for GND). Vivado connects all of them in the netlist, so that it reports GND and VCC even if they
+     * have no other loads. The statuses are those that Vivado gives.
+     */
+    @ParameterizedTest
+    @CsvSource({
+            "BUFGCE_DIV,BUFGCE_DIV_X0Y15/BUFGCE_DIV,CE CLR,INTRASITE,'HAS_ROUTING,ROUTED'",
+            "BUFGCE_DIV,BUFGCE_DIV_X0Y15/BUFGCE_DIV,CLR,INTRASITE,'HAS_ROUTING,PARTIAL'",
+            "BUFGCE_DIV,BUFGCE_DIV_X0Y15/BUFGCE_DIV,CE,UNROUTED,'HAS_ROUTING,PARTIAL'",
+            "BUFGCE_DIV,BUFGCE_DIV_X0Y15/BUFGCE_DIV,'',UNROUTED,UNROUTED",
+            "BUFGCE,BUFGCE_HDIO_X3Y7/BUFCE,CE,,'HAS_ROUTING,ROUTED'",
+            "BUFGCE,BUFGCE_HDIO_X3Y7/BUFCE,'',,UNROUTED",
+            // (the clocks of block RAMs are connected to VCC)
+            "RAMB36E2,RAMB36_X3Y47/RAMB36E2,'',,UNROUTED",
+    })
+    public void testReportRouteStatusRoutedClockBufferDefaults(Unisim type, String bel, String routedPins, String gnd,
+                                                               String vcc) {
+        Design design = new Design("clock_buffer", "xcsu200p-nbva1089-1-e");
+        Cell cell = design.createAndPlaceCell("buffer", type, bel);
+        SiteInst si = cell.getSiteInst();
+        for (String pin : routedPins.isEmpty() ? new String[0] : routedPins.split(" ")) {
+            String physPin = cell.getPhysicalPinMapping(pin);
+            BELPin belPin = cell.getBEL().getPin(physPin == null ? pin : physPin);
+            BELPin sitePin = belPin.getSourcePin().getBEL().getNonInvertingPin().getSourcePin();
+            Assertions.assertTrue(si.routeIntraSiteNet(design.getVccNet(), sitePin, belPin), pin);
+            design.getVccNet().createPin(sitePin.getBELName(), si);
+        }
+        if (!routedPins.isEmpty()) {
+            RWRoute.routeDesignFullNonTimingDriven(design);
+        }
+        Map<String, EnumSet<NetRouteStatus>> statuses = ReportRouteStatus.reportRouteStatus(design, true).getNetStatuses();
+        for (String[] e : new String[][]{{Net.GND_NET, gnd}, {Net.VCC_NET, vcc}}) {
+            EnumSet<NetRouteStatus> expected = (e[1] == null) ? null : Arrays.stream(e[1].split(","))
+                    .map(NetRouteStatus::valueOf).collect(Collectors.toCollection(() -> EnumSet.noneOf(NetRouteStatus.class)));
+            Assertions.assertEquals(expected, statuses.get(e[0]), e[0]);
+        }
+    }
+
+    /** VCC on a LUT needs no routing, unless the design has a flip-flop (except in 7-series) or a 5-input LUT. */
+    @ParameterizedTest
+    @CsvSource({
+            "xcsu200p-nbva1089-1-e,SLICE_X50Y50,SLICE_X50Y60,UNROUTED",
+            "xcvc1902-vsvd1760-2MP-e-S,SLICE_X100Y100,SLICE_X110Y110,UNROUTED",
+            "xc7k70tfbg676-1,SLICE_X50Y50,SLICE_X50Y60,INTRASITE",
+    })
+    public void testReportRouteStatusVccInSlices(String part, String lutSite, String otherSite, NetRouteStatus withFlipFlop) {
+        Design design = createLibraryTies(part, "VCC", Unisim.LUT1, lutSite + "/A6LUT", "I0", false);
+        assertNetStatuses(ReportRouteStatus.reportRouteStatus(design, true), new String[]{Net.VCC_NET + "=INTRASITE"});
+        Cell ff = design.createAndPlaceCell("ff", Unisim.FDRE, otherSite + "/AFF");
+        EDIFNet signal = design.createNet("signal").getLogicalNet();
+        for (String pin : new String[]{"C", "CE", "D", "R", "Q"}) {
+            signal.createPortInst(pin, ff);
+        }
+        assertNetStatuses(ReportRouteStatus.reportRouteStatus(design, true), new String[]{Net.VCC_NET + "=" + withFlipFlop});
+        design.removeCell(ff);
+        design.createAndPlaceCell("lut5", Unisim.LUT1, otherSite + "/A5LUT");
+        assertNetStatuses(ReportRouteStatus.reportRouteStatus(design, true), new String[]{Net.VCC_NET + "=UNROUTED"});
+    }
+
+    /**
+     * Inputs that are marked as disconnected on purpose, as in an abstract shell, need no routing. (Vivado reports so
+     * for the abstract shells that it writes, but it ties these inputs in a design made like this one.)
+     */
+    @Test
+    public void testReportRouteStatusAbstractShell() {
+        Design design = createLibraryTies("xcsu200p-nbva1089-1-e", "VCC", Unisim.FDRE, "SLICE_X50Y50/AFF", "", true);
+        for (String pin : new String[]{"CE", "R"}) {
+            ReportRouteStatusResult rrs = ReportRouteStatus.reportRouteStatus(design, true);
+            assertNetStatuses(rrs, new String[]{Net.VCC_NET + "=HAS_ROUTING,PARTIAL"});
+            design.getCell("tied").getEDIFCellInst().addProperty("PinAttr:" + pin + ":KEEP_PRSHELL_DISCONNECT", true);
+        }
+        ReportRouteStatusResult rrs = ReportRouteStatus.reportRouteStatus(design, true);
+        assertNetStatuses(rrs, new String[]{Net.VCC_NET + "=HAS_ROUTING,ROUTED"});
+
+        design = createLibraryTies("xcsu200p-nbva1089-1-e", "GND", Unisim.LUT2, "SLICE_X50Y50/A6LUT", "I0", false);
+        design.getCell("tied").getEDIFCellInst().addProperty("PinAttr:I1:KEEP_PRSHELL_DISCONNECT", true);
+        assertNetStatuses(ReportRouteStatus.reportRouteStatus(design, true), new String[]{Net.GND_NET + "=INTRASITE"});
+    }
+
+    /** Places a cell with some inputs on a constant (without site routing), alone or in a small routed design. */
+    static Design createLibraryTies(String part, String constant, Unisim type, String bel, String pins, boolean routed) {
+        String netName = constant.equals("GND") ? Net.GND_NET : Net.VCC_NET;
+        Design design = routed ? createRoutedDesign(netName) : new Design("library_ties", part);
+        Assertions.assertEquals(part, design.getPartName());
+        Cell cell = design.createAndPlaceCell("tied", type, bel);
+        EDIFNet net = EDIFTools.getStaticNet(NetType.valueOf(constant), design.getTopEDIFCell(), design.getNetlist());
+        for (String pin : pins.isEmpty() ? new String[0] : pins.split(" ")) {
+            EDIFPort port = cell.getEDIFCellInst().getPort(EDIFTools.getRootBusName(pin));
+            net.createPortInst(port, port.isBus() ? port.getPortIndexFromNameIndex(EDIFTools.getPortIndexFromName(pin)) : -1,
+                    cell.getEDIFCellInst());
+        }
+        return design;
     }
 
     /** A constant on a placed top level output port, without a buffer or routing: Vivado reports it as unrouted. */
