@@ -69,6 +69,7 @@ import java.util.EnumSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.TreeSet;
 import java.util.stream.Stream;
 
 public class TestReportRouteStatus {
@@ -1931,5 +1932,102 @@ public class TestReportRouteStatus {
 
     private static void addSingleNodeRoute(Net net, Node node) {
         net.addPIP(new PIP(node.getTile(), node.getWireIndex(), PIP.NULL_END_WIRE_IDX));
+    }
+
+    /**
+     * Constants that drive nothing, on nets named as bits of a bus: nets of their own, except for one per cell (other
+     * than the top cell), which is a part of GND. That is one on a port of the cell, else the one whose source has the
+     * last name. These are the statuses that Vivado gives.
+     */
+    @ParameterizedTest
+    @CsvSource({"false,true,inst/o[0] inst/o[1] top[3]", "true,true,inst/o[1] inst/o[2] top[3]",
+            "false,false,inst/o[0] inst/o[1] top[3]"})
+    public void testReportRouteStatusConstantsWithoutLoads(boolean onPort, boolean loadInTop, String ownNets) {
+        Design design = createConstantsWithoutLoads(onPort, loadInTop);
+        ReportRouteStatusResult rrs = ReportRouteStatus.reportRouteStatus(design, true);
+        Set<String> found = new TreeSet<>(rrs.getNetStatuses().keySet());
+        found.remove(Net.GND_NET);
+        Assertions.assertEquals(ownNets, String.join(" ", found));
+    }
+
+    static Design createConstantsWithoutLoads(boolean onPort, boolean loadInTop) {
+        Design design = new Design("constants_without_loads", "xcvu3p-ffvc1517-2-e");
+        EDIFCell cell = new EDIFCell(design.getNetlist().getWorkLibrary(), "cell");
+        for (int i = 0; i < 3; i++) {
+            createConstantWithoutLoad(design, cell, "o[" + i + "]", "GND_" + i);
+        }
+        if (onPort) {
+            cell.getNet("o[0]").createPortInst(cell.createPort("p", EDIFDirection.OUTPUT, 1));
+        }
+        cell.createCellInst("inst", design.getTopEDIFCell());
+        createConstantWithoutLoad(design, design.getTopEDIFCell(), "top[3]", "GND_3");
+        Cell ff = design.createAndPlaceCell("ff", Unisim.FDRE, "SLICE_X40Y101/AFF");
+        if (loadInTop) {
+            EDIFTools.getStaticNet(NetType.GND, design.getTopEDIFCell(), design.getNetlist()).createPortInst("R", ff);
+        }
+        return design;
+    }
+
+    private static void createConstantWithoutLoad(Design design, EDIFCell cell, String net, String source) {
+        EDIFCell gnd = design.getNetlist().getHDIPrimitive(Unisim.GND);
+        cell.createNet(net).createPortInst("G", cell.createChildCellInst(source, gnd));
+    }
+
+    /**
+     * GND at the inverters of a Versal slice: made from VCC, whose routing leads to the site pins. Without that, GND is
+     * not routed there. With all inputs of the flip-flop on GND, others are reached by the routing of GND (and VCC is
+     * not used by the netlist). These are the statuses that Vivado gives.
+     */
+    @ParameterizedTest
+    @CsvSource({"false,true,INTRASITE", "false,false,UNROUTED", "true,true,'HAS_ROUTING,ROUTED'",
+            "true,false,'HAS_ROUTING,PARTIAL'"})
+    public void testReportRouteStatusGroundAtInverters(boolean allOnGnd, boolean routeVcc, String gndStatus) {
+        Design design = createGroundAtInverters(allOnGnd, routeVcc);
+        ReportRouteStatusResult rrs = ReportRouteStatus.reportRouteStatus(design, true);
+        assertNetStatuses(rrs, new String[]{"GLOBAL_LOGIC0=" + gndStatus});
+        Assertions.assertEquals(0, rrs.netsWithResourceConflicts);
+    }
+
+    static Design createGroundAtInverters(boolean allOnGnd, boolean routeVcc) {
+        Design design = new Design("ground_at_inverters", "vp1202");
+        design.setAutoIOBuffers(false);
+        Cell ff = design.createAndPlaceCell("ff", Unisim.FDRE, "SLICE_X86Y67/AFF");
+        ECOTools.connectNet(design, ff, "R", design.getGndNet());
+        if (allOnGnd) {
+            for (String pin : new String[]{"C", "CE", "D"}) {
+                ECOTools.connectNet(design, ff, pin, design.getGndNet());
+            }
+        } else {
+            Net feedback = design.createNet("feedback");
+            ECOTools.connectNet(design, ff, "D", feedback);
+            ECOTools.connectNet(design, ff, "Q", feedback);
+            ECOTools.connectNet(design, ff, "CE", design.getVccNet());
+        }
+        RWRoute.routeDesignFullNonTimingDriven(design);
+        if (!routeVcc) {
+            design.getVccNet().getPIPs().clear();
+        }
+        return design;
+    }
+
+    /**
+     * An input port that is not placed, and leads to the input of a placed output buffer: it is not placed on the pad
+     * of the buffer. This is the status that Vivado gives.
+     */
+    @Test
+    public void testReportRouteStatusUnplacedPortToOutputBuffer() {
+        Design design = createUnplacedPortToOutputBuffer();
+        assertNetStatuses(ReportRouteStatus.reportRouteStatus(design, true), new String[]{"in=HIERPORT"});
+    }
+
+    static Design createUnplacedPortToOutputBuffer() {
+        Design design = new Design("unplaced_port", "xcvu3p-ffvc1517-2-e");
+        design.setAutoIOBuffers(false);
+        Net net = design.createNet("in");
+        net.getLogicalNet().createPortInst(design.getTopEDIFCell().createPort("in", EDIFDirection.INPUT, 1));
+        net.getLogicalNet().createPortInst("I", design.createAndPlaceCell("buf", Unisim.OBUF, "IOB_X0Y130/OUTBUF"));
+        net.getLogicalNet().createPortInst("D", design.createAndPlaceCell("ff", Unisim.FDRE, "SLICE_X40Y101/AFF"));
+        design.routeSites();
+        return design;
     }
 }

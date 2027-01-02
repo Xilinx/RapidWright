@@ -87,6 +87,14 @@ final class CellInfo {
     final String[] leafPinNames;
     /** Per net, the static source type driving it from within this cell, if any */
     final NetType[] staticTypes;
+    /**
+     * Per net, whether it connects to nothing but a constant source, and Vivado does not take it as a
+     * part of GND (VCC) if it is named as a bit of a bus. It takes one of the constants of each cell
+     * (other than the top cell) as such, whether GND or VCC: any that is used, else {@link #keptConstant}.
+     */
+    final boolean[] ownConstants;
+    /** The net of the constant source with the last name if no constant of the cell is used, or -1 */
+    final int keptConstant;
     final EDIFCellInst[] children;
     final boolean[] childIsLeaf;
     /** Total number of instances in this cell's subtree */
@@ -152,6 +160,35 @@ final class CellInfo {
         slots = new int[total];
         leafPinNames = new String[total];
         concatenate(chunks);
+        ownConstants = new boolean[nets.length];
+        keptConstant = findOwnConstants();
+    }
+
+    /** Finds {@link #ownConstants}, and returns {@link #keptConstant}. */
+    private int findOwnConstants() {
+        int kept = -1;
+        String keptName = null;
+        boolean used = false;
+        for (int n = 0; n < nets.length; n++) {
+            if (staticTypes[n] == null) {
+                continue;
+            }
+            if (start[n + 1] - start[n] > 1) {
+                used = true;
+                continue;
+            }
+            ownConstants[n] = true;
+            String name = nets[n].getPortInsts().get(0).getCellInst().getName();
+            if (keptName == null || name.compareTo(keptName) > 0) {
+                kept = n;
+                keptName = name;
+            }
+        }
+        if (used || kept < 0) {
+            return -1;
+        }
+        ownConstants[kept] = false;
+        return kept;
     }
 
     /**

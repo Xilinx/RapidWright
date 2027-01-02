@@ -125,6 +125,9 @@ public final class RouteStatusEngine {
     /** Set when the VCC net has unrouted ties to enable pins (of nets without a physical net) */
     private volatile boolean unroutedVccTies;
 
+    /** See {@link VersalRules#findUnroutedInvertedPins} (sorted) */
+    private long[] unroutedInvertedPins = new long[0];
+
     /** The net of routing that only reserves resources */
     private static final String DUMMY_ROUTE_NET = "GLOBAL_DUMMY_ROUTE";
 
@@ -231,6 +234,9 @@ public final class RouteStatusEngine {
         }
         findPartitionPins();
         sitePins.computeSitePinKeys();
+        if (staticEntry[0] >= 0 && design.getDevice().getSeries() == Series.Versal) {
+            unroutedInvertedPins = VersalRules.findUnroutedInvertedPins(design, entries, staticEntry[0]);
+        }
         Map<Integer, Integer> sharedRouting = VersalRules.shareClockBufferRouting(design, entries, flatNetlist);
         addStaticLoadSitePins();
         int missingTies = getMissingTies();
@@ -656,6 +662,7 @@ public final class RouteStatusEngine {
      */
     private static boolean isTiedInsideSite(SiteInst si, BELPin belPin, Net net) {
         int siteWire = belPin.getSiteWireIndex();
+        boolean inverted = false;
         for (int depth = 0; depth < MAX_SITE_ROUTING_DEPTH && si.getNetFromSiteWireIndex(siteWire) == net; depth++) {
             BELPin driver = null;
             for (BELPin pin : si.getSiteWirePins(siteWire)) {
@@ -665,8 +672,12 @@ public final class RouteStatusEngine {
                 }
             }
             if (driver == null || driver.isSitePort()) {
-                return false;
+                // (in Versal devices, the site pin of an inverter is on VCC, whose routing leads to it:
+                // see VersalRules.findUnroutedInvertedPins())
+                return driver != null && inverted
+                        && si.getSite().getTile().getDevice().getSeries() == Series.Versal;
             }
+            inverted |= driver.getBELName().contains("INV");
             SitePIP sitePIP = si.getUsedSitePIP(driver.getBEL());
             if (sitePIP == null) {
                 return true;
@@ -912,7 +923,8 @@ public final class RouteStatusEngine {
         int drivers = flat.leafDrivers + flat.placedPortDrivers + flat.blackBoxDrivers;
         int loads = flat.getLoads();
         boolean hasUnplacedPorts = flat.unplacedPortDrivers + flat.unplacedPortLoads > 0;
-        if (hasUnplacedPorts && flat.firstSite != null && isIOSite(flat.firstSite)) {
+        if (hasUnplacedPorts && flat.firstSite != null && isIOSite(flat.firstSite)
+                && !flat.isFirstPinOutputBufferInput()) {
             // A port connected to an I/O buffer is placed on its pad (even if that is not stored)
             drivers += flat.unplacedPortDrivers;
             loads += flat.unplacedPortLoads;
@@ -1063,9 +1075,9 @@ public final class RouteStatusEngine {
         boolean usesInputSitePin = entries.sitePinKeys[entry] != null;
         if (usesInputSitePin && net != null && net.getType() == NetType.GND
                 && design.getDevice().getSeries() == Series.Versal) {
-            // (in Versal devices, GND is tied off at optional inverters: their site pins need no
-            // routing)
-            usesInputSitePin = hasRoutableSitePinNotToInverter(net);
+            // (in Versal devices, GND is tied off at optional inverters: their site pins need the
+            // routing of VCC, if any)
+            usesInputSitePin = unroutedInvertedPins.length > 0 || hasRoutableSitePinNotToInverter(net);
         } else if (usesInputSitePin && net != null && net.isStaticNet()) {
             usesInputSitePin = Arrays.stream(entries.sitePinKeys[entry])
                     .anyMatch((key) -> StaticRouting.needsRouting(NodeKeys.getNode(key, design.getDevice())));
@@ -1103,16 +1115,8 @@ public final class RouteStatusEngine {
     private static boolean hasRoutableSitePinNotToInverter(Net net) {
         for (SiteInst si : net.getSiteInsts()) {
             for (String siteWire : si.getSiteWiresFromNet(net)) {
-                BELPin sitePort = null;
-                boolean toInverterOnly = true;
-                for (BELPin pin : si.getSiteWirePins(siteWire)) {
-                    if (pin.isSitePort()) {
-                        sitePort = pin.isOutput() ? pin : sitePort;
-                    } else if (pin.isInput() && !pin.getBELName().contains("INV")) {
-                        toInverterOnly = false;
-                    }
-                }
-                if (sitePort != null && !toInverterOnly) {
+                BELPin sitePort = SiteRouting.getInputSitePort(si, siteWire);
+                if (sitePort != null && !SiteRouting.leadsToInvertersOnly(si, siteWire)) {
                     Node node = getSitePinNode(si, sitePort.getName());
                     if (node == null || StaticRouting.needsRouting(node)) {
                         return true;
@@ -1189,6 +1193,10 @@ public final class RouteStatusEngine {
                         && !StaticRouting.needsRouting(NodeKeys.getNode(key, design.getDevice()))).toArray();
                 notLoads = concat(notLoads, unroutable);
                 notLoads = sortedDistinct(notLoads, notLoads.length);
+                if (net.getType() == NetType.GND && unroutedInvertedPins.length > 0) {
+                    notLoads = Arrays.stream(notLoads)
+                            .filter((key) -> Arrays.binarySearch(unroutedInvertedPins, key) < 0).toArray();
+                }
             }
             graph.analyze(net, aliases, isStatic, sitePinKeys, notLoads, partitionPinKeys, placedSource);
         } else if (graph.leafSinks != null && hasStaleSitePin(net, aliases, graph.leafSinks)) {

@@ -23,6 +23,7 @@
 package com.xilinx.rapidwright.util.routestatus;
 
 import static com.xilinx.rapidwright.util.routestatus.NodeKeys.concat;
+import static com.xilinx.rapidwright.util.routestatus.NodeKeys.nodeKey;
 import static com.xilinx.rapidwright.util.routestatus.NodeKeys.sortedDistinct;
 import static com.xilinx.rapidwright.util.routestatus.SiteRouting.getLogicalCell;
 import static com.xilinx.rapidwright.util.routestatus.SiteRouting.getSiteTypes;
@@ -30,23 +31,28 @@ import static com.xilinx.rapidwright.util.routestatus.SiteRouting.getSiteTypes;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 
 import com.xilinx.rapidwright.design.Cell;
 import com.xilinx.rapidwright.design.Design;
 import com.xilinx.rapidwright.design.Net;
+import com.xilinx.rapidwright.design.NetType;
 import com.xilinx.rapidwright.design.SiteInst;
 import com.xilinx.rapidwright.device.BELPin;
 import com.xilinx.rapidwright.device.IntentCode;
 import com.xilinx.rapidwright.device.Node;
 import com.xilinx.rapidwright.device.Series;
+import com.xilinx.rapidwright.device.SitePIP;
 import com.xilinx.rapidwright.device.SitePin;
 import com.xilinx.rapidwright.device.SiteTypeEnum;
 import com.xilinx.rapidwright.edif.EDIFHierCellInst;
 import com.xilinx.rapidwright.edif.EDIFHierNet;
 import com.xilinx.rapidwright.edif.EDIFHierPortInst;
+import com.xilinx.rapidwright.util.ParallelismTools;
 import com.xilinx.rapidwright.util.Utils;
 
 /**
@@ -138,6 +144,66 @@ final class VersalRules {
             }
         }
         return routed;
+    }
+
+    /**
+     * GND on an input with an optional inverter is made from VCC at the inverter, although the site
+     * routing of GND goes on to the site pin: the site pin is not one of GND (nor in conflict with VCC)
+     * if the routing of VCC leads to it. If not, GND needs routing if a placed cell uses it there.
+     * Removes the site pins of the first kind from those of GND.
+     * @param gndEntry The entry of GND.
+     * @return The sorted keys of the nodes of the site pins of the second kind (only one if GND has no routing at
+     *         all, as it is then unrouted anyway).
+     */
+    static long[] findUnroutedInvertedPins(Design design, Entries entries, int gndEntry) {
+        Net gnd = entries.nets.get(gndEntry);
+        if (gnd == null || entries.sitePinKeys[gndEntry] == null) {
+            return new long[0];
+        }
+        Net vcc = design.getNet(Net.VCC_NET);
+        long[] vccEnds = (vcc == null) ? new long[0] : ParallelismTools.stream(vcc.getPIPs())
+                .map((pip) -> pip.isReversed() ? pip.getStartNode() : pip.getEndNode())
+                .filter(Objects::nonNull).mapToLong(NodeKeys::nodeKey).sorted().toArray();
+        Set<Long> onVcc = new HashSet<>();
+        Set<Long> unrouted = new HashSet<>();
+        for (SiteInst si : gnd.getSiteInsts()) {
+            for (String siteWire : si.getSiteWiresFromNet(gnd)) {
+                BELPin sitePort = SiteRouting.getInputSitePort(si, siteWire);
+                if (sitePort == null || !SiteRouting.leadsToInvertersOnly(si, siteWire)) {
+                    continue;
+                }
+                Node node = SiteRouting.getSitePinNode(si, sitePort.getName());
+                if (node == null) {
+                    continue;
+                }
+                if (Arrays.binarySearch(vccEnds, nodeKey(node)) >= 0) {
+                    onVcc.add(nodeKey(node));
+                } else if ((gnd.hasPIPs() || unrouted.isEmpty())
+                        && !(GLOBAL_CLOCK_BUFFER_SITE_TYPES.contains(si.getSiteTypeEnum())
+                                && sitePort.getName().matches("I[01]?"))
+                        && invertsForPlacedCell(si, siteWire) && StaticRouting.needsRouting(node)) {
+                    // (the clock input of a clock buffer needs no routing for GND)
+                    unrouted.add(nodeKey(node));
+                }
+            }
+        }
+        if (!onVcc.isEmpty()) {
+            long[] keys = Arrays.stream(entries.sitePinKeys[gndEntry]).filter((key) -> !onVcc.contains(key)).toArray();
+            entries.sitePinKeys[gndEntry] = keys.length == 0 ? null : keys;
+        }
+        return unrouted.stream().mapToLong(Long::longValue).sorted().toArray();
+    }
+
+    /** Checks whether GND leads from a site wire through a used inverter to a placed cell. */
+    private static boolean invertsForPlacedCell(SiteInst si, String siteWire) {
+        for (BELPin pin : si.getSiteWirePins(siteWire)) {
+            SitePIP sitePIP = pin.isSitePort() ? null : si.getUsedSitePIP(pin);
+            if (sitePIP != null && SiteRouting.reachesPlacedCellPin(si, sitePIP.getOutputPin().getSiteWireName(),
+                    NetType.GND)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /**
