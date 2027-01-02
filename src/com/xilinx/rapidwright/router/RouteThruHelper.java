@@ -24,10 +24,16 @@
 package com.xilinx.rapidwright.router;
 
 import java.io.File;
+import java.io.IOException;
+import java.io.UncheckedIOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.nio.file.Paths;
+import java.nio.file.StandardCopyOption;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Map.Entry;
+import java.util.UUID;
 
 import com.esotericsoftware.kryo.io.Input;
 import com.esotericsoftware.kryo.io.Output;
@@ -68,14 +74,31 @@ public class RouteThruHelper {
     }
 
     private void writeFile() {
-        try (Output out = FileTools.getKryoZstdOutputStream(getSerializedFileName(device.getName()))) {
-            out.writeInt(routeThrus.size());
-            for (Entry<TileTypeEnum, HashSet<Integer>> e : routeThrus.entrySet()) {
-                out.writeString(e.getKey().toString());
-                out.writeInt(e.getValue().size());
-                for (Integer i : e.getValue()) {
-                    out.writeInt(i);
+        Path file = Paths.get(getSerializedFileName(device.getName()));
+        // Others may read or write this file at the same time: never leave it partly written
+        Path tmp = file.resolveSibling("." + file.getFileName() + "." + UUID.randomUUID() + ".part");
+        try {
+            try (Output out = FileTools.getKryoZstdOutputStream(tmp.toString())) {
+                out.writeInt(routeThrus.size());
+                for (Entry<TileTypeEnum, HashSet<Integer>> e : routeThrus.entrySet()) {
+                    out.writeString(e.getKey().toString());
+                    out.writeInt(e.getValue().size());
+                    for (Integer i : e.getValue()) {
+                        out.writeInt(i);
+                    }
                 }
+            }
+            Files.move(tmp, file, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+        } catch (IOException e) {
+            // A file that is open cannot be replaced on Windows: keep it, it has the same contents
+            if (!Files.exists(file)) {
+                throw new UncheckedIOException(e);
+            }
+        } finally {
+            try {
+                Files.deleteIfExists(tmp);
+            } catch (IOException e) {
+                // Leave it, as it is only a temporary file
             }
         }
     }
